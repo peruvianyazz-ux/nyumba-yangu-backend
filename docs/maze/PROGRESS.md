@@ -940,3 +940,9 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Validation: tsc PASS; npm test 1175 pass, 0 fail. Browser (Chromium, 390/820/1440, synthetic account, mocked permissions response, owner and manager): payment settings hidden for manager, no horizontal overflow. Not committed as tests.
 - Open: other payment/eTIMS buttons, Sales/Purchases/Inventory actions, subscription screens; cashier/accountant/auditor browser runs.
 - Open (backend): a vendor registered after migration 0023 has no `businesses` row and gets 403 BUSINESS_INACTIVE from `requireBusiness` (reproduced in a test env with production settings).
+
+## PR #300 CI test fixes (23 Dec 2026)
+- Done: updated five stale or faulty tests to match sign-in-only sessions, the household-promotion block and staff-token revocation (401). No application code changed.
+- Files: tests/a3-signin-session, maze-workflows, task-04a3-server-staff-token, task-h4-test-accounts-guard (.test.ts).
+- Validation (local, Node 22): npm test 1183 pass, 0 fail; tsc, build, Worker dry run, D1 migration checks, secret scan, dependency audit, Python tests PASS.
+- Open: server.ts refuses sign-in-only sessions but has no company-login route, so vendor password logins there cannot reach business APIs.

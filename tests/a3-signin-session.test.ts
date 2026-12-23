@@ -240,6 +240,10 @@ test('dashboard_only login opens a sign-in-only session with no vault envelope',
 
 test('vendor email verification also returns a sign-in-only session', async () => {
   const { sqlite, req } = await setup();
+  // A verified admin must already exist, or this vendor is promoted to the first admin.
+  sqlite.prepare(
+    "INSERT INTO users (uid, username, salt, iterations, hash, admin, role, msg_visible, approved, email, email_verified, pending, created, created_ts) VALUES ('adm_a3c', 'adm_a3c', '', 0, 'unused', 1, 'admin', 1, 1, 'admin@example.com', 1, 0, ?, 0)"
+  ).run(new Date().toISOString());
   const email = 'cowner.pending@example.com';
   const code = '123456';
   sqlite.prepare("UPDATE users SET email = NULL, email_verified = 0, pending = 1, pending_email = ? WHERE uid = 'biz_c'").run(email);
@@ -268,8 +272,10 @@ test('vendor password login always requires company sign-in, even without dashbo
   assert.equal(res.status, 200);
   assert.equal(res.json.signin_only, true);
   assert.equal(res.json.vault_envelope, null);
-  const rows = sqlite.prepare("SELECT scope FROM sessions WHERE uid = 'biz_c'").all() as Array<{ scope: string }>;
-  assert.ok(rows.every((r) => r.scope === 'signin'));
+  // setup() seeds a full-scope fixture session, so check only the one this login created.
+  const rows = sqlite.prepare("SELECT scope FROM sessions WHERE uid = 'biz_c' AND digest != ?").all(sha256Hex(FULL)) as Array<{ scope: string }>;
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].scope, 'signin');
 });
 
 test('consumer password login remains full scope', async () => {

@@ -674,11 +674,9 @@ test('04A-3: server.ts and Worker return identical answers for valid, forged, ex
       headers: { 'x-staff-token': nodeManagerToken },
       body: { id: 'stf_new_cash_3', name: 'Stale Token Cashier', role: 'cashier', active: false },
     });
-    // The stale token is denied after the role change. The permission guard may
-    // reject it as 403 before token revocation is surfaced as 401; both runtimes
-    // must agree and neither may permit the mutation.
-    assert.equal(revokedManagerToken.worker.status, 403);
-    assert.equal(revokedManagerToken.node.status, 403);
+    // The stale token is rejected as revoked, identically on both runtimes.
+    assert.equal(revokedManagerToken.worker.status, 401);
+    assert.equal(revokedManagerToken.node.status, 401);
     assert.deepEqual(revokedManagerToken.node.json, revokedManagerToken.worker.json);
     assert.equal((revokedManagerToken.node.json as { code?: string }).code, 'STAFF_TOKEN_REVOKED');
 

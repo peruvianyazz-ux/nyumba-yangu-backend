@@ -4118,7 +4118,7 @@ test('30-day Growth Trial, 3-stage non-destructive downgrade, staff auto-pause/r
   const freshUser = makeTestUser({
     uid: 'ven_trial_fresh',
     username: 'kibera_duka',
-    role: 'consumer',
+    role: 'vendor',
   });
   await kv.saveIfUnchanged(USERS_KEY, fingerprint(null), encodePayload({ users: [admin, freshUser] }, false));
   await kv.set(USER_RECORD_PREFIX + freshUser.uid, JSON.stringify(freshUser));
