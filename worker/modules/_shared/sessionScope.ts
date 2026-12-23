@@ -1,3 +1,5 @@
+import type { Env } from '../../index.ts';
+import { verifyStaffToken } from './staffToken.ts';
 import { SESSION_IDLE_CLAUSE } from './sessionPolicy.ts';
 
 /**
@@ -26,4 +28,34 @@ export async function firstWithSessionScope<T>(
     }
     throw err;
   }
+}
+
+/**
+ * After company sign-in a session is only usable with the signed-in person's staff token, so a second
+ * tab or a reopened browser lands on company sign-in instead of inheriting the account's full access.
+ */
+export async function staffTokenState(
+  db: Env['DB'],
+  request: Request,
+  digest: string,
+  ownerUid: string
+): Promise<'ok' | 'missing' | 'invalid'> {
+  let row: { staff_required?: number } | null;
+  try {
+    row = await db.prepare('SELECT staff_required FROM sessions WHERE digest = ?').bind(digest).first<{ staff_required?: number }>();
+  } catch (err) {
+    if (/no such column/i.test(err instanceof Error ? err.message : String(err))) return 'ok';
+    throw err;
+  }
+  if (!Number(row?.staff_required)) return 'ok';
+  const token = String(request.headers.get('x-staff-token') || '').trim();
+  if (!token) return 'missing';
+  const claims = await verifyStaffToken(digest, token, ownerUid);
+  if (!claims) return 'invalid';
+  const staff = await db
+    .prepare('SELECT active, credentials_version FROM shop_staff WHERE shop_uid = ? AND id = ?')
+    .bind(ownerUid, claims.sid)
+    .first<{ active: number; credentials_version: number | null }>();
+  const current = Number(staff?.credentials_version ?? 1) || 1;
+  return staff && Number(staff.active) === 1 && (claims.cv ?? 1) === current ? 'ok' : 'invalid';
 }

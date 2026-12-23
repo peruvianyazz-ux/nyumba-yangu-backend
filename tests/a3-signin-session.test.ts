@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
 import workerApp from '../worker/index.ts';
 import { signStaffToken, STAFF_TOKEN_TTL_SECONDS } from '../worker/modules/_shared/staffToken.ts';
 import { hashPasswordArgon2id } from '../src/shared/passwordHash.ts';
@@ -9,8 +10,7 @@ import { ROUTE_POLICIES } from '../worker/modules/_shared/routePolicies.ts';
 import { applySqliteMigrations } from './helpers/sqliteMigrations.ts';
 import { createSqliteD1Adapter } from './helpers/testDb.ts';
 
-// A-3c: sign-in-only sessions (a checked-out device) cannot reach any data until a role signs in.
-// The account holder's own login is always a full session: owners are never asked for a company ID.
+// A-3c: sign-in-only sessions (dashboard_only login) cannot reach any data until a role signs in.
 
 const CASHIER_PIN = '4821';
 const ACCOUNTANT_PIN = '5932';
@@ -208,25 +208,37 @@ async function setup() {
   seedWorkerStaff(sqlite, { businessId: 'biz_c', staffId: 'st_c', name: 'Cash', role: 'cashier', pin: CASHIER_PIN });
   const req = (method: string, path: string, token?: string, body?: unknown, headers: Record<string, string> = {}) =>
     workerReq(env, { method: method as 'GET' | 'POST', path, token, headers, body: body as Record<string, unknown> | undefined });
-  // Sign in as the account holder, then check out: the device drops to sign-in only.
-  const checkedOutSession = async () => {
-    const res = await req('POST', '/api/sign-in', undefined, { username: 'cowner', password: PASSWORD, web_cookie: false });
+  const dashboardLogin = async () => {
+    const res = await req('POST', '/api/sign-in', undefined, { username: 'cowner', password: PASSWORD, dashboard_only: true, web_cookie: false });
     assert.equal(res.status, 200, JSON.stringify(res.json));
-    const out = await req('POST', '/api/business/staff/checkout', String(res.json.token), {});
-    assert.equal(out.status, 200, JSON.stringify(out.json));
     return res;
   };
-  return { sqlite, env, req, checkedOutSession };
+  return { sqlite, env, req, dashboardLogin };
 }
 
-// The session a login just created (setup() also seeds a fixture session under FULL).
-function loginScope(sqlite: DatabaseSync) {
-  const rows = sqlite.prepare("SELECT scope FROM sessions WHERE uid = 'biz_c' AND digest != ?").all(sha256Hex(FULL)) as Array<{ scope: string }>;
-  assert.equal(rows.length, 1);
-  return rows[0].scope;
-}
+test('vendor-session migration downgrades existing full sessions to sign-in-only', async () => {
+  const { sqlite } = await setup();
+  sqlite.prepare("UPDATE sessions SET scope = 'full' WHERE uid = 'biz_c'").run();
+  const migration = readFileSync(
+    new URL('../migrations/0103_vendor_sessions_require_company_login.sql', import.meta.url),
+    'utf8'
+  );
+  sqlite.exec(migration);
+  const rows = sqlite.prepare("SELECT scope FROM sessions WHERE uid = 'biz_c'").all() as Array<{ scope: string }>;
+  assert.ok(rows.length > 0);
+  assert.ok(rows.every((row) => row.scope === 'signin'));
+});
 
-test('owner email verification opens a full session', async () => {
+test('dashboard_only login opens a sign-in-only session with no vault envelope', async () => {
+  const { sqlite, dashboardLogin } = await setup();
+  const res = await dashboardLogin();
+  assert.equal(res.json.signin_only, true);
+  assert.ok(!JSON.stringify(res.json).toLowerCase().includes('vault_envelope') || res.json.vault_envelope == null);
+  const row = sqlite.prepare("SELECT scope FROM sessions WHERE uid = 'biz_c' ORDER BY created DESC LIMIT 1").get() as { scope: string };
+  assert.equal(row.scope, 'signin');
+});
+
+test('vendor email verification also returns a sign-in-only session', async () => {
   const { sqlite, req } = await setup();
   // A verified admin must already exist, or this vendor is promoted to the first admin.
   sqlite.prepare(
@@ -248,18 +260,22 @@ test('owner email verification opens a full session', async () => {
     web_cookie: false,
   });
   assert.equal(res.status, 200, JSON.stringify(res.json));
-  assert.notEqual(res.json.signin_only, true);
-  assert.equal(loginScope(sqlite), 'full');
+  assert.equal(res.json.signin_only, true);
+  assert.equal(res.json.vault_envelope, null);
+  const row = sqlite.prepare("SELECT scope FROM sessions WHERE uid = 'biz_c' ORDER BY created DESC LIMIT 1").get() as { scope: string };
+  assert.equal(row.scope, 'signin');
 });
 
-test('owner password login never asks for a company ID, even from clients that send dashboard_only', async () => {
-  for (const extra of [{}, { dashboard_only: true }]) {
-    const { sqlite, req } = await setup();
-    const res = await req('POST', '/api/sign-in', undefined, { username: 'cowner', password: PASSWORD, web_cookie: false, ...extra });
-    assert.equal(res.status, 200);
-    assert.notEqual(res.json.signin_only, true);
-    assert.equal(loginScope(sqlite), 'full');
-  }
+test('vendor password login always requires company sign-in, even without dashboard_only', async () => {
+  const { sqlite, req } = await setup();
+  const res = await req('POST', '/api/sign-in', undefined, { username: 'cowner', password: PASSWORD, web_cookie: false });
+  assert.equal(res.status, 200);
+  assert.equal(res.json.signin_only, true);
+  assert.equal(res.json.vault_envelope, null);
+  // setup() seeds a full-scope fixture session, so check only the one this login created.
+  const rows = sqlite.prepare("SELECT scope FROM sessions WHERE uid = 'biz_c' AND digest != ?").all(sha256Hex(FULL)) as Array<{ scope: string }>;
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].scope, 'signin');
 });
 
 test('consumer password login remains full scope', async () => {
@@ -292,8 +308,8 @@ test('household profile settings cannot promote the account to Business', async 
 });
 
 test('a sign-in-only session is refused on every authenticated route policy and legacy data routes', async () => {
-  const { req, checkedOutSession } = await setup();
-  const token = String((await checkedOutSession()).json.token);
+  const { req, dashboardLogin } = await setup();
+  const token = String((await dashboardLogin()).json.token);
   assert.ok(token.length > 10);
   const concrete = (p: string) => p.replace(/:[A-Za-z]+/g, 'x');
   const paths = Object.entries(ROUTE_POLICIES)
@@ -314,8 +330,8 @@ test('a sign-in-only session is refused on every authenticated route policy and 
 });
 
 test('the sign-in-only session can still read /api/session (flagged) and sign out', async () => {
-  const { req, checkedOutSession } = await setup();
-  const token = String((await checkedOutSession()).json.token);
+  const { req, dashboardLogin } = await setup();
+  const token = String((await dashboardLogin()).json.token);
   const me = await req('GET', '/api/session', token);
   assert.equal(me.status, 200);
   assert.equal(me.json.signin_only, true);
@@ -324,8 +340,8 @@ test('the sign-in-only session can still read /api/session (flagged) and sign ou
 });
 
 test('sign-in-only sessions cannot use the legacy PIN route to bypass company login', async () => {
-  const { sqlite, req, checkedOutSession } = await setup();
-  const token = String((await checkedOutSession()).json.token);
+  const { sqlite, req, dashboardLogin } = await setup();
+  const token = String((await dashboardLogin()).json.token);
   const bypass = await req('POST', '/api/business/staff/verify-pin', token, { staff_id: 'st_c', pin: CASHIER_PIN });
   assert.equal(bypass.status, 403);
   assert.equal(bypass.json.code, 'SIGNIN_REQUIRED');
@@ -334,14 +350,37 @@ test('sign-in-only sessions cannot use the legacy PIN route to bypass company lo
 });
 
 
-test('owner login still works on a legacy sessions schema without the scope column', async () => {
+test('the sign-in-only session expires within 12 hours', async () => {
+  const { sqlite, dashboardLogin } = await setup();
+  await dashboardLogin();
+  const row = sqlite.prepare("SELECT expires FROM sessions WHERE scope = 'signin' LIMIT 1").get() as { expires: number };
+  assert.ok(row.expires - Math.floor(Date.now() / 1000) <= 12 * 3600 + 5);
+});
+
+
+test('legacy sessions schema fails closed for vendor login when scope column is missing', async () => {
   const { sqlite, req } = await setup();
   try {
     sqlite.exec('ALTER TABLE sessions DROP COLUMN scope');
-    const res = await req('POST', '/api/sign-in', undefined, { username: 'cowner', password: PASSWORD, web_cookie: false });
-    assert.equal(res.status, 200, JSON.stringify(res.json));
-    assert.notEqual(res.json.signin_only, true);
+
+    const normal = await req('POST', '/api/sign-in', undefined, {
+      username: 'cowner',
+      password: PASSWORD,
+      web_cookie: false,
+    });
+    assert.equal(normal.status, 503, JSON.stringify(normal.json));
+    assert.equal(normal.json.code, 'SESSION_SCOPE_MIGRATION_REQUIRED');
+
+    const dashboardOnly = await req('POST', '/api/sign-in', undefined, {
+      username: 'cowner',
+      password: PASSWORD,
+      dashboard_only: true,
+      web_cookie: false,
+    });
+    assert.equal(dashboardOnly.status, 503, JSON.stringify(dashboardOnly.json));
+    assert.equal(dashboardOnly.json.code, 'SESSION_SCOPE_MIGRATION_REQUIRED');
   } finally {
     sqlite.close();
   }
 });
+
