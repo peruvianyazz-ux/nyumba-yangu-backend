@@ -27,6 +27,7 @@ export const StaffDeviceGate: React.FC<StaffDeviceGateProps> = ({ session, onSig
   const justSet = useRef<{ companyId: string; password: string } | null>(null);
   const [continueError, setContinueError] = useState('');
   const [statusError, setStatusError] = useState('');
+  const [statusRetry, setStatusRetry] = useState(0);
   const background = verticalBackgroundImage(normalizeBusinessVerticalId(session.vendor_profile?.business_type));
 
   // Owner proceeds straight into the owner interface with the password they just set.
@@ -57,7 +58,7 @@ export const StaffDeviceGate: React.FC<StaffDeviceGateProps> = ({ session, onSig
         else setStatusError('We could not check your company setup. Please retry; your company ID has not been issued yet.');
       });
     return () => { cancelled = true; };
-  }, [session.token]);
+  }, [session.token, statusRetry]);
   return (
   <main
     className="min-h-screen flex items-center justify-center bg-[var(--maze-canvas)] p-4"
@@ -67,7 +68,7 @@ export const StaffDeviceGate: React.FC<StaffDeviceGateProps> = ({ session, onSig
       {statusError ? (
         <section role="alert" className="space-y-3">
           <p className="text-sm text-[var(--maze-danger)]">{statusError}</p>
-          <button type="button" onClick={() => { setStatusError(''); setSetupOpen(null); }} className="w-full min-h-[44px] rounded-full bg-[var(--maze-accent)] text-[var(--maze-accent-ink,#fff)] font-semibold">Retry company setup check</button>
+          <button type="button" onClick={() => { setStatusError(''); setSetupOpen(null); setStatusRetry((value) => value + 1); }} className="w-full min-h-[44px] rounded-full bg-[var(--maze-accent)] text-[var(--maze-accent-ink,#fff)] font-semibold">Retry company setup check</button>
         </section>
       ) : setupOpen === null ? null : setupOpen ? (
         <>
