@@ -362,7 +362,9 @@ import {
   StaffManagerModal,
   type PosReceiptData,
 } from './BusinessModals.tsx';
-import { ProfilePageEditor } from './business/ProfilePageEditor.tsx';
+import { CompanyBrandBanner, CompanyDashboardWidget, useCompanyBranding } from './business/CompanyBrand.tsx';
+import { StaffRolesCard } from './business/StaffRolesCard.tsx';
+import { brandCssVars } from '../shared/orgRegistry/branding.ts';
 import { OwnerCompanySetup } from './business/OwnerCompanySetup.tsx';
 import { CameraPhotoModal } from './CameraPhotoModal.tsx';
 import { ProductThumbnail, resolveRenderableMediaUrl } from './ProductThumbnail.tsx';
@@ -1062,6 +1064,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   );
 
   const isCashierLocked = Boolean(activeCashier && activeCashier.role === 'cashier');
+  const { branding, role: signedInRole, reload: reloadBranding } = useCompanyBranding(session.token, activeCashier?.id ?? '');
+  const actorRole = activeCashier?.role ?? signedInRole ?? 'owner';
   const isReadOnlyFinanceRole = Boolean(
     activeCashier && (activeCashier.role === 'accountant' || activeCashier.role === 'auditor')
   );
@@ -1942,7 +1946,11 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     () => normalizeBusinessVerticalId(profile.business_type),
     [profile.business_type]
   );
-  const vertical = useMemo(() => getBusinessVertical(activeVerticalId), [activeVerticalId]);
+  const brandPrimary = brandCssVars(branding?.colors ?? [])['--brand-1'];
+  const vertical = useMemo(() => {
+    const base = getBusinessVertical(activeVerticalId);
+    return brandPrimary ? { ...base, theme: { ...base.theme, primaryHex: brandPrimary } } : base;
+  }, [activeVerticalId, brandPrimary]);
   const isWholesalerOrSupplier = useMemo(
     () =>
       activeVerticalId === 'Wholesalers & Distributors' ||
@@ -6684,7 +6692,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       const res = await api.saveStaffMember(session.token, payload);
       if (res.state_version) stateVersionRef.current = res.state_version;
       setStaff(res.staff || []);
-      onNotify(payload.action === 'delete' ? 'Staff member removed' : 'Staff PIN saved');
+      onNotify(payload.action === 'delete' ? 'Staff member removed' : 'Staff member saved');
     } finally {
       setSaving(false);
     }
@@ -7793,13 +7801,19 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       : 0;
 
   return (
-    <div className="min-h-screen warm-bento-canvas text-[#111827] flex flex-col pb-[calc(5.75rem+env(safe-area-inset-bottom,0px))] lg:pb-8">
+    <div
+      data-company-brand={branding?.colors.length ? '' : undefined}
+      style={brandCssVars(branding?.colors ?? []) as React.CSSProperties}
+      className="min-h-screen warm-bento-canvas text-[#111827] flex flex-col pb-[calc(5.75rem+env(safe-area-inset-bottom,0px))] lg:pb-8"
+    >
       {/* Top Bar: Crisp 3-Zone Floating Navigation */}
       <FloatingNav barClassName="maze-header-shell maze-glass" spacerClassName="h-[70px]">
         <div className="maze-header-inner">
           {/* Zone 1: Brand Left */}
           <div className="flex items-center gap-2.5 min-w-0 flex-1 lg:flex-none">
-            {profile.icon ? (
+            {branding?.logo ? (
+              <img src={branding.logo} alt="" className="w-8 h-8 sm:w-9 sm:h-9 rounded-[10px] object-contain bg-white shrink-0" />
+            ) : profile.icon ? (
               <StoreAvatar
                 icon={profile.icon}
                 name={profile.shop_name || session.username}
@@ -7817,7 +7831,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
             )}
             <div className="min-w-0 flex-1">
               <span className="text-[13px] sm:text-base font-bold tracking-tight text-[#0F172A] dark:text-white truncate block leading-tight">
-                {vertical.appTitle}
+                {branding?.company_name || vertical.appTitle}
               </span>
               <span className="hidden xl:block text-[11px] font-medium text-[#4A4A4E] dark:text-[#D4D4D8] leading-none truncate max-w-[185px]">
                 {profile.shop_name ||
@@ -8082,6 +8096,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
       {/* Main Content */}
       <main className="maze-container px-3 sm:px-6 pt-5 flex-1 space-y-5">
+        <CompanyBrandBanner branding={branding} />
         {/* Mandatory Shop Location Card (Hidden in Cashier Lock Mode) */}
         {!isCashierLocked && (!locationComplete || editingLocation) && (
           <section className="bento-glass border-[#BCE6C6] p-5 space-y-4">
@@ -8621,7 +8636,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     type="button"
                     onClick={() => selectTab('sales')}
                     style={{
-                      backgroundColor: tab === 'sales' ? vertical.theme.primaryHex : '#0F5132',
+                      backgroundColor: tab === 'sales' ? vertical.theme.primaryHex : 'var(--brand-2, #0F5132)',
                     }}
                     className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-[8px] text-xs font-semibold text-white hover:opacity-95 min-h-[40px] min-w-0 transition-opacity"
                   >
@@ -18050,6 +18065,15 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
             {/* ACCOUNTING, IFRS DOUBLE-ENTRY ERP, KRA TAX JAR & AFFILIATE STOREFRONT */}
             {tab === 'erp' && !isCashierLocked && (
+              <StaffRolesCard
+                staff={staff}
+                actorRole={actorRole}
+                onAssign={(member, role) => handleSaveStaff({ action: 'save', id: member.id, name: member.name, role, active: member.active })}
+                onManageStaff={() => setStaffModalOpen(true)}
+              />
+            )}
+
+            {tab === 'erp' && !isCashierLocked && (
               <BusinessErpPanel
                 sessionToken={session.token}
                 businessUid={session.uid}
@@ -18085,7 +18109,14 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
             {tab === 'more' && !isCashierLocked && (
               <div id="more-hub-section" className="max-w-5xl w-full mx-auto space-y-4 sm:space-y-5">
                 {/* Public business page editor. Hidden while a cashier holds the counter; the server enforces staff.manage on every save. */}
-                {!activeCashier && <ProfilePageEditor token={session.token} canManage />}
+                {!activeCashier && (actorRole === 'owner' || actorRole === 'admin') && (
+                  <CompanyDashboardWidget
+                    token={session.token}
+                    branding={branding}
+                    defaultName={profile.shop_name || ''}
+                    onSaved={reloadBranding}
+                  />
+                )}
                 {!activeCashier && <OwnerCompanySetup token={session.token} />}
                 {/* Clean Shop Profile Header */}
                 <section className="bg-[#FFFFFF] border border-[#E2E8F0] rounded-[8px] p-4 sm:p-5 flex items-center justify-between gap-3">
@@ -19358,7 +19389,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         }}
         onClose={() => setStaffModalOpen(false)}
         onSaveStaff={handleSaveStaff}
-        actorRole={activeCashier?.role ?? 'owner'}
+        actorRole={actorRole}
         onIssueCredentials={(member) => api.issueStaffCredentials(session.token, member.id)}
         onLockToCashier={(member) => {
           setStaffModalOpen(false);

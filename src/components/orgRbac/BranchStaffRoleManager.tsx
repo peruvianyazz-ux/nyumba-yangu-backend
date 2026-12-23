@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { SearchableSelect } from '../SearchableSelect.tsx';
 import { Building2, CheckCircle2, GitBranch, Layers, Plus, Shield, Users, X } from 'lucide-react';
 import { ApiHttpError } from '../../lib/api.ts';
 import {
@@ -706,30 +707,22 @@ export const BranchStaffRoleManager: React.FC<BranchStaffRoleManagerProps> = ({
                   Assign Scoped Staff Role
                 </h4>
                 <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
-                  <select
+                  <SearchableSelect
+                    ariaLabel="Staff member"
                     value={subjectUid}
-                    onChange={(e) => setSubjectUid(e.target.value)}
-                    className="min-h-[38px] rounded-xl border border-slate-300 bg-white px-2.5 text-xs"
-                  >
-                    {staffOptions.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.name} ({s.role})
-                      </option>
-                    ))}
-                  </select>
-                  <select
+                    options={staffOptions.map((s) => ({ value: s.id, label: `${s.name} (${s.role})` }))}
+                    onChange={setSubjectUid}
+                    emptyLabel="Search"
+                    includeEmpty={false}
+                  />
+                  <SearchableSelect
+                    ariaLabel="Role"
                     value={roleId}
-                    onChange={(e) => setRoleId(e.target.value)}
-                    className="min-h-[38px] rounded-xl border border-slate-300 bg-white px-2.5 text-xs"
-                  >
-                    {(rbacData?.roles || [])
-                      .filter((r) => r.code !== 'admin')
-                      .map((r) => (
-                        <option key={r.id} value={r.id}>
-                          {r.name}
-                        </option>
-                      ))}
-                  </select>
+                    options={(rbacData?.roles || []).filter((r) => r.code !== 'admin').map((r) => ({ value: r.id, label: r.name }))}
+                    onChange={setRoleId}
+                    emptyLabel="Search"
+                    includeEmpty={false}
+                  />
                   <select
                     value={scopeType}
                     onChange={(e) => setScopeType(e.target.value as OrgScopeType)}

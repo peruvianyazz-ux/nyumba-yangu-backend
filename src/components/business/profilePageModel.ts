@@ -1,9 +1,10 @@
+import { parseColors, parseDetails, type BrandDetail } from '../../shared/orgRegistry/branding.ts';
 // Pure logic for the owner's public page editor (A-3ui). Server contract:
 // docs/maze/business-dashboard-contract.md (profile-page GET and PUT).
 import type { I18nKey } from '../../lib/i18n.ts';
 
 export const PROFILE_SECTION_KEYS = ['about', 'hours', 'contact', 'location', 'announcements', 'products', 'signin'] as const;
-export const PROFILE_PUBLIC_FIELDS = ['headline', 'tagline', 'about', 'theme', 'sections'] as const;
+export const PROFILE_PUBLIC_FIELDS = ['headline', 'tagline', 'about', 'theme', 'sections', 'company_name', 'logo', 'colors', 'details'] as const;
 export type ProfileSectionKey = (typeof PROFILE_SECTION_KEYS)[number];
 export type ProfilePublicFieldKey = (typeof PROFILE_PUBLIC_FIELDS)[number];
 
@@ -19,6 +20,10 @@ export interface ProfileEditorState {
   sections: ProfileSectionKey[];
   publicFields: ProfilePublicFieldKey[];
   published: boolean;
+  companyName?: string;
+  logo?: string;
+  colors?: string[];
+  details?: BrandDetail[];
 }
 
 /** Raw row from GET /api/v2/business/profile-page. JSON columns arrive as strings. */
@@ -31,6 +36,10 @@ export interface ProfileRow {
   sections_json?: string | null;
   public_fields_json?: string | null;
   published?: number | boolean | null;
+  company_name?: string | null;
+  logo?: string | null;
+  colors_json?: string | null;
+  details_json?: string | null;
 }
 
 const HEX = /^#[0-9a-fA-F]{6}$/;
@@ -69,6 +78,10 @@ export function toEditorState(row: ProfileRow | null): ProfileEditorState {
     sections: parseList(row?.sections_json, PROFILE_SECTION_KEYS),
     publicFields: parseList(row?.public_fields_json, PROFILE_PUBLIC_FIELDS),
     published: row?.published === 1 || row?.published === true,
+    companyName: row?.company_name || '',
+    logo: row?.logo || '',
+    colors: parseColors(row?.colors_json).length ? parseColors(row?.colors_json) : parseColors([theme.accent]),
+    details: parseDetails(row?.details_json),
   };
 }
 
@@ -96,6 +109,10 @@ export function toSaveBody(state: ProfileEditorState): ProfileValidation {
       sections: state.sections,
       public_fields: state.publicFields,
       published: state.published,
+      company_name: (state.companyName || '').trim(),
+      logo: state.logo || '',
+      colors: state.colors || [],
+      details: state.details || [],
     },
   };
 }

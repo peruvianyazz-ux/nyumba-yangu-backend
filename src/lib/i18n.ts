@@ -110,8 +110,8 @@ export const UI_VOCABULARY_EN = {
   'publicpage.about': 'About',
 
   // Owner profile page editor (A-3ui)
-  'profile.title': 'Public business page',
-  'profile.description': 'Choose what visitors can see. Only fields you mark public are shown.',
+  'profile.title': 'Company dashboard',
+  'profile.description': 'Your staff see this on every company computer. Visitors see it only if you publish the page.',
   'profile.slug': 'Web address',
   'profile.headline': 'Headline',
   'profile.tagline': 'Tagline',

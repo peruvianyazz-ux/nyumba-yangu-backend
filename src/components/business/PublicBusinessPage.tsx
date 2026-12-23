@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { api } from '../../lib/api';
 import { t } from '../../lib/i18n';
+import { DETAIL_LABELS, isLogoDataUrl, type DetailKey } from '../../shared/orgRegistry/branding';
 import { publicTitle, safeColour, visibleSections, type PublicBusinessPayload } from './publicBusinessModel';
 
 /** Route match for the public business page: /b/<slug>. Returns the lower-case slug or null. */
@@ -54,6 +55,12 @@ export const PublicBusinessPage: React.FC<{ slug: string }> = ({ slug }) => {
     >
       <div className="mx-auto max-w-3xl space-y-6">
         <header className="space-y-2">
+          {page.colors?.length ? (
+            <div aria-hidden="true" className="flex h-1.5 overflow-hidden rounded-full">
+              {page.colors.map((c, i) => <span key={i} className="flex-1" style={{ backgroundColor: safeColour(c) }} />)}
+            </div>
+          ) : null}
+          {isLogoDataUrl(page.logo) && <img src={page.logo} alt="" className="h-20 w-20 rounded-2xl object-contain bg-white" />}
           <h1 className="text-2xl font-bold text-slate-900">{publicTitle(page)}</h1>
           {page.tagline && page.tagline.trim() && (
             <p className="text-sm text-slate-600">{page.tagline}</p>
@@ -71,6 +78,17 @@ export const PublicBusinessPage: React.FC<{ slug: string }> = ({ slug }) => {
             </section>
           ) : null
         )}
+        {page.about && !sections.includes('about') && <p className="whitespace-pre-line text-sm text-slate-700">{page.about}</p>}
+        {page.details?.length ? (
+          <dl className="rounded-2xl bg-white p-5 space-y-2 text-sm">
+            {page.details.map((d) => (
+              <div key={d.key}>
+                <dt className="font-semibold text-slate-900">{DETAIL_LABELS[d.key as DetailKey] ?? d.key}</dt>
+                <dd className="text-slate-700 break-words">{d.value}</dd>
+              </div>
+            ))}
+          </dl>
+        ) : null}
       </div>
     </main>
   );

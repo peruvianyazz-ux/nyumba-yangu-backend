@@ -851,3 +851,33 @@ html[data-theme="dark"] .bento-glass {
 .storefront-container { width:100%; max-width:var(--container-max,1440px); margin-inline:auto; padding-inline:16px; }
 @media (min-width:768px) { .storefront-container { padding-inline:32px; } }
 @media (min-width:1024px) { .storefront-container { padding-inline:48px; } }
+
+/* Company colours chosen by the owner replace the default greens inside that company's workspace. */
+[data-company-brand] .bg-\[\#2EAB48\] { background-color: var(--brand-1); }
+[data-company-brand] .bg-\[\#248F3B\] { background-color: var(--brand-1); }
+[data-company-brand] .bg-\[\#0F5132\] { background-color: var(--brand-2); }
+[data-company-brand] .bg-\[\#0B3D26\] { background-color: var(--brand-2); }
+[data-company-brand] .text-\[\#2EAB48\] { color: var(--brand-1); }
+[data-company-brand] .text-\[\#248F3B\] { color: var(--brand-1); }
+[data-company-brand] .text-\[\#0F5132\] { color: var(--brand-2); }
+[data-company-brand] .text-\[\#0B3D26\] { color: var(--brand-2); }
+[data-company-brand] .border-\[\#2EAB48\] { border-color: var(--brand-1); }
+[data-company-brand] .border-\[\#248F3B\] { border-color: var(--brand-1); }
+[data-company-brand] .border-\[\#0F5132\] { border-color: var(--brand-2); }
+[data-company-brand] .border-\[\#0B3D26\] { border-color: var(--brand-2); }
+[data-company-brand] .accent-\[\#2EAB48\] { accent-color: var(--brand-1); }
+[data-company-brand] .accent-\[\#248F3B\] { accent-color: var(--brand-1); }
+[data-company-brand] .accent-\[\#0F5132\] { accent-color: var(--brand-2); }
+[data-company-brand] .accent-\[\#0B3D26\] { accent-color: var(--brand-2); }
+[data-company-brand] .hover\:bg-\[\#2EAB48\]:hover { background-color: var(--brand-2); }
+[data-company-brand] .hover\:bg-\[\#248F3B\]:hover { background-color: var(--brand-2); }
+[data-company-brand] .hover\:bg-\[\#0F5132\]:hover { background-color: var(--brand-2); }
+[data-company-brand] .hover\:bg-\[\#0B3D26\]:hover { background-color: var(--brand-2); }
+[data-company-brand] .bg-\[\#ECF9F0\] { background-color: color-mix(in srgb, var(--brand-3) 10%, white); }
+[data-company-brand] .bg-\[\#ECFDF5\] { background-color: color-mix(in srgb, var(--brand-3) 10%, white); }
+[data-company-brand] .border-\[\#BCE6C6\] { border-color: color-mix(in srgb, var(--brand-3) 35%, white); }
+[data-company-brand] .border-\[\#A7F3D0\] { border-color: color-mix(in srgb, var(--brand-3) 35%, white); }
+:is([data-theme="dark"], [data-maze-theme="dark"], .dark) [data-company-brand] .text-\[\#2EAB48\] { color: color-mix(in srgb, var(--brand-1) 45%, white); }
+:is([data-theme="dark"], [data-maze-theme="dark"], .dark) [data-company-brand] .text-\[\#248F3B\] { color: color-mix(in srgb, var(--brand-1) 45%, white); }
+:is([data-theme="dark"], [data-maze-theme="dark"], .dark) [data-company-brand] .text-\[\#0F5132\] { color: color-mix(in srgb, var(--brand-2) 45%, white); }
+:is([data-theme="dark"], [data-maze-theme="dark"], .dark) [data-company-brand] .text-\[\#0B3D26\] { color: color-mix(in srgb, var(--brand-2) 45%, white); }
