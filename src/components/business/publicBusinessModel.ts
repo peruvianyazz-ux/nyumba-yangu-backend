@@ -7,6 +7,10 @@ export interface PublicBusinessPayload {
   about?: string;
   theme?: { accent?: string; surface?: string };
   sections?: string[];
+  company_name?: string;
+  logo?: string;
+  colors?: string[];
+  details?: Array<{ key: string; value: string }>;
 }
 
 const HEX = /^#[0-9a-fA-F]{6}$/;
@@ -28,5 +32,5 @@ export function safeColour(v: unknown): string | undefined {
 }
 
 export function publicTitle(page: PublicBusinessPayload): string {
-  return (page.headline && page.headline.trim()) || page.slug;
+  return (page.company_name && page.company_name.trim()) || (page.headline && page.headline.trim()) || page.slug;
 }

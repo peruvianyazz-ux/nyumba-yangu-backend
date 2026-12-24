@@ -957,3 +957,8 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Done: business accounts no longer see the household switch; platform admin keeps it. Signed-out screen still offers both sign-in types.
 - Validation (local): npm test 1188 pass, 0 fail, 2 skipped; tsc, build, migration check, secret scan, local D1 apply PASS. Browser testing NOT RUN.
 - Open: new roles only get permissions that are enforced today, so several see little. Other vertical job titles have no permissions defined and are not in the staff list. server.ts not updated.
+
+## Company dashboard branding and sign-in fix (24 Dec 2026)
+- Fixed: on the website, company ID sign-in left users stuck because the staff token was not sent with cookie sign-in (introduced by PR 301).
+- Done: owner-only company name, logo, description, up to 3 colours and business details, shown on the company sign-in screen, workspace and published page. Settings shows a small widget that opens a full page. Searchable role assignment in the ERP, staff screen and branch role screen. Migration 0106 (additive).
+- Validation (local): npm test 1191 pass, 0 fail, 2 skipped; tsc, build, migration check, secret scan PASS. Phone-size Chromium run of owner setup, branding save, add staff, change role: PASS. Live site, native apps, desktop layout and public page in browser: NOT RUN.

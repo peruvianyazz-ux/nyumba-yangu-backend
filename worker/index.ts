@@ -1,4 +1,5 @@
 import { canManageRole, isAssignableRole } from '../src/shared/orgRbac/assignableRoles.ts';
+import { isLogoDataUrl, parseColors, parseDetails } from '../src/shared/orgRegistry/branding.ts';
 import { firstWithSessionScope, staffTokenState } from './modules/_shared/sessionScope.ts';
 import { validateShopperIdentity } from '../src/shared/shopperIdentity.ts';
 import { attachListingRatings } from './modules/marketplaceReviews/routes.ts';
@@ -10737,6 +10738,37 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           .bind(ctx.business_id, member.id)
           .run();
         return json({ ok: true });
+      }
+
+      if (pathname === '/api/business/branding' && request.method === 'GET') {
+        // The company's look, shown on every computer signed in to this company, including before staff sign-in.
+        const { user } = await requireSession(request, env, undefined, { allowSignin: true });
+        const vendor = parseVendorProfile(user.vendor_profile);
+        if (user.role !== 'vendor' || !vendor) {
+          return json({ error: 'A Business account is required.', code: 'BUSINESS_ACCOUNT_REQUIRED' }, 403);
+        }
+        const row = await env.DB.prepare(
+          'SELECT company_name, logo, about, theme_json, colors_json, details_json FROM business_profile_pages WHERE business_id = ? LIMIT 1'
+        ).bind(user.uid).first<Record<string, string | null>>();
+        let colors = parseColors(row?.colors_json);
+        if (!colors.length) {
+          try { colors = parseColors([JSON.parse(row?.theme_json || '{}').accent]); } catch { colors = []; }
+        }
+        // The signed-in person's role, so screens offer only what it may do. The server still enforces it.
+        const actorRole = await resolveStaffActorForBusiness(
+          env.DB, request, { uid: user.uid, role: user.role, admin: user.admin }, { env }
+        ).then((a) => a.actorRole).catch(() => null);
+        return json({
+          ok: true,
+          actor_role: actorRole,
+          branding: {
+            company_name: row?.company_name || vendor.shop_name || '',
+            logo: isLogoDataUrl(row?.logo) ? row!.logo : '',
+            description: row?.about || '',
+            colors,
+            details: parseDetails(row?.details_json).filter((d) => d.public).map(({ key, value }) => ({ key, value })),
+          },
+        });
       }
 
       if (pathname === '/api/business/staff/signin-options' && request.method === 'GET') {

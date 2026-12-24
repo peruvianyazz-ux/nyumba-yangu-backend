@@ -4,6 +4,8 @@ import { normalizeBusinessVerticalId, verticalBackgroundImage } from '../../shar
 import { api, ApiHttpError } from '../../lib/api.ts';
 import { setStaffToken } from '../../lib/staffSession.ts';
 import { t } from '../../lib/i18n.ts';
+import { CompanyBrandBanner, useCompanyBranding } from './CompanyBrand.tsx';
+import { brandCssVars } from '../../shared/orgRegistry/branding.ts';
 import { OwnerCompanySetup } from './OwnerCompanySetup.tsx';
 import { RoleSignInPanel } from './RoleSignInPanel.tsx';
 
@@ -30,6 +32,7 @@ export const StaffDeviceGate: React.FC<StaffDeviceGateProps> = ({ session, onSig
   const [statusRetry, setStatusRetry] = useState(0);
   // Lost ID or password: the owner sets a new one from this screen.
   const [recovering, setRecovering] = useState(false);
+  const { branding } = useCompanyBranding(session.token);
   const background = verticalBackgroundImage(normalizeBusinessVerticalId(session.vendor_profile?.business_type));
 
   // Owner proceeds straight into the owner interface with the password they just set.
@@ -64,9 +67,13 @@ export const StaffDeviceGate: React.FC<StaffDeviceGateProps> = ({ session, onSig
   return (
   <main
     className="min-h-screen flex items-center justify-center bg-[var(--maze-canvas)] p-4"
-    style={background ? { backgroundImage: `url(${background})`, backgroundSize: 'cover', backgroundPosition: 'center' } : undefined}
+    style={{
+      ...brandCssVars(branding?.colors ?? []),
+      ...(background ? { backgroundImage: `url(${background})`, backgroundSize: 'cover', backgroundPosition: 'center' } : {}),
+    } as React.CSSProperties}
   >
     <div className="w-full max-w-sm space-y-6 rounded-[20px] bg-[var(--maze-surface)] p-6 border border-[var(--maze-border)]">
+      <CompanyBrandBanner branding={branding} />
       {statusError ? (
         <section role="alert" className="space-y-3">
           <p className="text-sm text-[var(--maze-danger)]">{statusError}</p>

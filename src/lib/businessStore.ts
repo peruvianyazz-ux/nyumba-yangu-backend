@@ -1,4 +1,5 @@
 import { computeWeightedAverageCost } from '../shared/erpAccounting.ts';
+import { currentStaffToken } from './staffSession.ts';
 import {
   calculateEtimsLineTax,
   defaultEtimsConfig,
@@ -499,6 +500,8 @@ async function requestV2<T>(
   if (effectiveToken) {
     headers.Authorization = `Bearer ${effectiveToken}`;
   }
+  const staffTok = currentStaffToken();
+  if (staffTok && !headers['x-store-key']) headers['x-staff-token'] = staffTok;
 
   const controller =
     typeof timeoutMs === 'number' && timeoutMs > 0 && typeof AbortController !== 'undefined'

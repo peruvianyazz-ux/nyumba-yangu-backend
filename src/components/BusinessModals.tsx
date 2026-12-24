@@ -1,3 +1,4 @@
+import { SearchableSelect } from './SearchableSelect.tsx';
 import { manageableRoles } from '../shared/orgRbac/assignableRoles.ts';
 import type { BlindCloseReceipt } from '../shared/types';
 import React, { useEffect, useMemo, useState } from 'react';
@@ -1550,7 +1551,7 @@ export const StaffManagerModal: React.FC<{
           >
             <h4 className="text-xs font-bold uppercase tracking-wide text-slate-700 flex items-center gap-1.5">
               <UserPlus className="w-3.5 h-3.5 text-[#2EAB48]" />
-              {editId ? 'Update Staff Member' : 'Add Cashier / Manager'}
+              {editId ? 'Update Staff Member' : 'Add staff member'}
             </h4>
             {error && (
               <div className="text-xs text-[#D92B2B] bg-red-50 border border-red-200 rounded-lg px-3 py-2 space-y-1.5">
@@ -1581,15 +1582,14 @@ export const StaffManagerModal: React.FC<{
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">Role</label>
-                <select
+                <SearchableSelect
+                  ariaLabel="Role"
                   value={role}
-                  onChange={(e) => setRole(e.target.value as VendorStaffRole)}
-                  className="w-full min-h-[40px] rounded-xl border border-slate-300 bg-white px-3 text-xs"
-                >
-                  {manageableRoles(actorRole).map((r) => (
-                    <option key={r.id} value={r.id}>{r.title}</option>
-                  ))}
-                </select>
+                  options={manageableRoles(actorRole).map((r) => ({ value: r.id, label: r.title }))}
+                  onChange={(next) => setRole(next as VendorStaffRole)}
+                  emptyLabel="Search roles"
+                  includeEmpty={false}
+                />
               </div>
             </div>
             <div className="flex justify-end gap-2">
@@ -1608,7 +1608,7 @@ export const StaffManagerModal: React.FC<{
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#2EAB48] hover:bg-[#248F3B] text-white text-xs font-semibold min-h-[38px]"
               >
                 <Plus className="w-3.5 h-3.5" />
-                {saving ? 'Saving...' : editId ? 'Update Staff' : 'Save Staff PIN'}
+                {saving ? 'Saving...' : editId ? 'Update Staff' : 'Save staff'}
               </button>
             </div>
           </form>

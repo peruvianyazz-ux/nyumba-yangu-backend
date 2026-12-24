@@ -322,7 +322,8 @@ async function requestJson<T>(
   if (effectiveToken && !extraHeaders?.['x-store-key']) {
     headers.Authorization = `Bearer ${effectiveToken}`;
   }
-  if (effectiveToken && !extraHeaders?.['x-store-key']) {
+  // Not tied to effectiveToken: the website signs in by cookie, and the staff token must still be sent.
+  if (!extraHeaders?.['x-store-key']) {
     const staffTok = currentStaffToken();
     if (staffTok && !headers['x-staff-token']) headers['x-staff-token'] = staffTok;
   }
@@ -383,6 +384,12 @@ function makeClientIdemKey(prefix: string): string {
   return `${prefix}_${rand}`;
 }
 
+/** Calls that build their own headers need the staff token too. */
+export function withStaffToken(headers: Record<string, string>): void {
+  const staffTok = currentStaffToken();
+  if (staffTok) headers['x-staff-token'] = staffTok;
+}
+
 async function requestText(
   method: 'GET',
   path: string,
@@ -393,11 +400,9 @@ async function requestText(
     'X-Requested-With': 'maze-web',
   };
   const effectiveToken = token || getStoredToken();
-  if (effectiveToken) {
-    headers.Authorization = `Bearer ${effectiveToken}`;
-    const staffTok = currentStaffToken();
-    if (staffTok) headers['x-staff-token'] = staffTok;
-  }
+  if (effectiveToken) headers.Authorization = `Bearer ${effectiveToken}`;
+  const staffTok = currentStaffToken();
+  if (staffTok) headers['x-staff-token'] = staffTok;
   assertFrontendApiReady();
   let response: Response;
   try {
@@ -642,6 +647,7 @@ export const api = {
     assertFrontendApiReady();
     const effectiveToken = token || getStoredToken();
     if (effectiveToken) headers.Authorization = `Bearer ${effectiveToken}`;
+    withStaffToken(headers);
     const response = await fetch(resolveApiUrl('/api/vault/push'), {
       method: 'POST',
       headers,
@@ -691,6 +697,7 @@ export const api = {
     assertFrontendApiReady();
     const effectiveToken = token || getStoredToken();
     if (effectiveToken) headers.Authorization = `Bearer ${effectiveToken}`;
+    withStaffToken(headers);
     const bodyCopy = new Uint8Array(encryptedBytes.byteLength);
     bodyCopy.set(encryptedBytes);
     const resp = await fetch(resolveApiUrl(`/api/vault/files/${encodeURIComponent(fileId)}`), {
@@ -713,6 +720,7 @@ export const api = {
     };
     const effectiveToken = token || getStoredToken();
     if (effectiveToken) headers.Authorization = `Bearer ${effectiveToken}`;
+    withStaffToken(headers);
     const resp = await fetch(resolveApiUrl(`/api/vault/files/${encodeURIComponent(fileId)}`), {
       method: 'GET',
       headers,
@@ -1895,6 +1903,11 @@ export const api = {
       `/api/v2/business/${encodeURIComponent(slug)}/public`,
       undefined,
       null
+    ),
+
+  getBranding: (token: string | null) =>
+    requestJson<{ ok: boolean; actor_role: string | null; branding: import('../shared/orgRegistry/branding.ts').CompanyBranding }>(
+      'GET', '/api/business/branding', undefined, token
     ),
 
   getProfilePage: (token: string | null) =>

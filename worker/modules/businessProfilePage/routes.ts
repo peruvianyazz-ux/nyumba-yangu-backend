@@ -11,7 +11,7 @@ export const businessProfilePageModule: WorkerModule = {
       const slug = normalizeProfileSlug(params.slug);
       if (!slug) throw new GuardError(404, 'NOT_FOUND', 'Page not found.');
       const row = await env.DB.prepare(
-        `SELECT p.slug, p.headline, p.tagline, p.about, p.theme_json, p.sections_json, p.public_fields_json
+        `SELECT p.slug, p.headline, p.tagline, p.about, p.theme_json, p.sections_json, p.public_fields_json, p.company_name, p.logo, p.colors_json, p.details_json
          FROM business_profile_pages p
          JOIN businesses b ON b.id = p.business_id
          WHERE p.slug = ? AND p.business_id = b.id AND p.published = 1 AND UPPER(COALESCE(b.status, 'ACTIVE')) = 'ACTIVE'
@@ -27,7 +27,7 @@ export const businessProfilePageModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'staff.manage');
       const row = await env.DB.prepare(
-        `SELECT slug, headline, tagline, about, theme_json, sections_json, public_fields_json, published, updated_at
+        `SELECT slug, headline, tagline, about, theme_json, sections_json, public_fields_json, published, updated_at, company_name, logo, colors_json, details_json
          FROM business_profile_pages WHERE business_id = ? LIMIT 1`
       ).bind(ctx.business_id).first<Record<string, unknown>>();
       return jsonResponse({ ok: true, page: row ?? null });
@@ -36,6 +36,9 @@ export const businessProfilePageModule: WorkerModule = {
     router.put('/api/v2/business/profile-page', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'staff.manage');
+      if (ctx.role !== 'owner' && ctx.role !== 'admin') {
+        throw new GuardError(403, 'OWNER_ONLY', 'Only the owner can change the company dashboard.');
+      }
       const checked = validateProfilePage(await readJsonBody(request));
       if (!checked.ok) throw new GuardError(400, checked.code, checked.message);
       const v = checked.value;
@@ -51,15 +54,18 @@ export const businessProfilePageModule: WorkerModule = {
       try {
         await env.DB.prepare(
           `INSERT INTO business_profile_pages
-             (business_id, slug, headline, tagline, about, theme_json, sections_json, public_fields_json, published, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             (business_id, slug, headline, tagline, about, theme_json, sections_json, public_fields_json, published, created_at, updated_at,
+              company_name, logo, colors_json, details_json)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(business_id) DO UPDATE SET
              slug = excluded.slug, headline = excluded.headline, tagline = excluded.tagline, about = excluded.about,
              theme_json = excluded.theme_json, sections_json = excluded.sections_json,
-             public_fields_json = excluded.public_fields_json, published = excluded.published, updated_at = excluded.updated_at`
+             public_fields_json = excluded.public_fields_json, published = excluded.published, updated_at = excluded.updated_at,
+             company_name = excluded.company_name, logo = excluded.logo, colors_json = excluded.colors_json, details_json = excluded.details_json`
         )
           .bind(ctx.business_id, v.slug, v.headline, v.tagline, v.about, JSON.stringify(v.theme),
-            JSON.stringify(v.sections), JSON.stringify(v.publicFields), v.published ? 1 : 0, now, now)
+            JSON.stringify(v.sections), JSON.stringify(v.publicFields), v.published ? 1 : 0, now, now,
+            v.companyName, v.logo, JSON.stringify(v.colors), JSON.stringify(v.details))
           .run();
       } catch (err) {
         if (/unique/i.test(err instanceof Error ? err.message : '')) {
