@@ -1678,7 +1678,7 @@ export const PinSwitchModal: React.FC<{
               ) : (
                 <Lock className="w-4 h-4 text-[#2EAB48]" />
               )}
-              {isLocked ? 'Switch Cashier / Unlock' : 'Lock Counter to a Staff Member'}
+              {isLocked ? 'Switch Cashier / Unlock' : 'Lock till'}
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
               {isLocked
@@ -1788,7 +1788,7 @@ export const PinSwitchModal: React.FC<{
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#2EAB48] hover:bg-[#248F3B] text-white text-xs font-semibold"
           >
             <ShieldCheck className="w-3.5 h-3.5" />
-            {busy ? 'Checking...' : isLocked ? 'Verify & Switch' : 'Lock Counter'}
+            {busy ? 'Checking...' : isLocked ? 'Verify & Switch' : 'Lock till'}
           </button>
         </div>
       </form>

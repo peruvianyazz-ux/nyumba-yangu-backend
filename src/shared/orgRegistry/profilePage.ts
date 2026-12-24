@@ -34,7 +34,7 @@ export function normalizeProfileSlug(v: unknown): string | null {
 export function validateProfilePage(body: Record<string, unknown>): ProfileValidation {
   const slug = normalizeProfileSlug(body.slug);
   if (slug !== null && (!/^[a-z0-9](?:[a-z0-9-]{1,38})[a-z0-9]$/.test(slug) || RESERVED_SLUGS.has(slug))) {
-    return { ok: false, code: 'INVALID_SLUG', message: 'Use 3 to 40 letters, digits or hyphens; this name is not available.' };
+    return { ok: false, code: 'INVALID_SLUG', message: RESERVED_SLUGS.has(slug) ? 'That page link name is reserved. Choose another.' : 'The page link name needs 3 to 40 letters, numbers or hyphens.' };
   }
   const themeIn = (body.theme && typeof body.theme === 'object' ? body.theme : {}) as Record<string, unknown>;
   const colour = (v: unknown): string | null | 'bad' => (v == null || v === '' ? null : typeof v === 'string' && HEX.test(v) ? v.toUpperCase() : 'bad');

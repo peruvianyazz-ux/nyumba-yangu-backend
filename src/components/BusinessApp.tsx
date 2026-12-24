@@ -7951,10 +7951,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
               <>
                 <ActionButton
                   type="button"
-                  hint="Lock the POS counter to a cashier PIN."
+                  hint="Lock the till to a staff member."
                   onClick={() => setPinModalOpen(true)}
-                  aria-label="Lock Counter to Cashier PIN"
-                  title="Lock Counter to Cashier PIN"
+                  aria-label="Lock till"
+                  title="Lock till"
                   style={{
                     backgroundColor: vertical.theme.tintBgCss,
                     borderColor: vertical.theme.tintBorderCss,
@@ -8068,18 +8068,6 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   Home
                 </ActionButton>
               )}
-              <ActionButton
-                type="button"
-                hint="Change your business vertical type."
-                onClick={() => selectTab('more')}
-                className="px-2.5 py-1 rounded-[6px] border bg-[#FFFFFF] hover:bg-[#F8FAFC] font-semibold text-[11px] whitespace-nowrap transition-colors"
-                style={{
-                  borderColor: vertical.theme.tintBorderCss,
-                  color: vertical.theme.tintTextHex,
-                }}
-              >
-                Type
-              </ActionButton>
               <ActionButton
                 type="button"
                 hint="Edit your shop name and storefront location."
@@ -18200,7 +18188,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     >
                       <Lock className="w-4 h-4 shrink-0" style={{ color: vertical.theme.primaryHex }} />
                       <span className="text-xs font-semibold text-[#0F172A] leading-tight">
-                        Cashier PIN Lock
+                        Lock till
                       </span>
                     </button>
 
@@ -18238,14 +18226,6 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     )}
                   </div>
                 </section>
-
-                {/* Business Type Selector */}
-                <BusinessTypeSelectorGrid
-                  activeType={activeVerticalId}
-                  saving={saving}
-                  defaultExpanded={false}
-                  onSelect={handleSelectBusinessType}
-                />
 
                 {/* Store Operations & Management — Crisp 2-col Mobile Grid */}
                 <section className="space-y-2">
@@ -18327,7 +18307,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           </span>
                         </div>
                         <span className="text-xs font-semibold text-[#0F172A] leading-snug">
-                          Staff &amp; Till PINs
+                          Staff
                         </span>
                       </button>
                     )}

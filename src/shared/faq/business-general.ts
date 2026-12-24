@@ -12,7 +12,7 @@ export const BUSINESS_GENERAL_FAQ: FaqEntry[] = [
       'Will I lose my data if I change business type?',
     ],
     answer:
-      'Open More and choose the Business Type Grid to switch between the 21 business workspaces. Your shop sign-in details and billing history stay as they are.',
+      'The business type is chosen once, when the business is set up, and cannot be switched afterwards. Adding another business is planned for later.',
     answerSw:
       'Fungua Zaidi kisha uchague Gridi ya Aina ya Biashara ili kubadilisha kati ya sehemu 21 za biashara. Taarifa za kuingia za duka lako na historia ya malipo hubaki kama zilivyo.',
     related: ['business-shop-location'],

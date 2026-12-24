@@ -124,7 +124,7 @@ test('Consumer and ERP shells mount FloatingNav and preserve every navigation it
   assert.match(businessSource, /<FloatingNav\b/);
   assert.match(businessSource, /aria-label="Business navigation"/);
   assert.match(businessSource, /aria-label="Search Maze"/);
-  assert.match(businessSource, /aria-label="Lock Counter to Cashier PIN"/);
+  assert.match(businessSource, /aria-label="Lock till"/);
   assert.match(businessSource, /aria-label="POS Sync"/);
   assert.match(businessSource, /aria-label="Messages"/);
   assert.match(businessSource, /SyncBadge/);

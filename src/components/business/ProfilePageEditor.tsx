@@ -6,6 +6,7 @@ import { compressToWebpUnderLimit } from '../../lib/imageCompression.ts';
 import {
   PROFILE_LIMITS,
   toEditorState,
+  toPageSlug,
   toSaveBody,
   type ProfileEditorState,
   type ProfileRow,
@@ -58,8 +59,16 @@ export const ProfilePageEditor: React.FC<ProfilePageEditorProps> = ({ token, can
     e.preventDefault();
     setError('');
     setMessage('');
+    const slug = toPageSlug(state.slug || (state.published ? state.companyName || '' : ''));
+    if (slug !== state.slug) patch({ slug });
+    if (slug && slug.length < 3) {
+      setMessage('');
+      setError('Use at least 3 letters or numbers for the page link name.');
+      return;
+    }
     const checked = toSaveBody({
       ...state,
+      slug,
       sections: Array.from(new Set([...state.sections, 'about' as const])),
       publicFields: Array.from(new Set([...state.publicFields, 'company_name', 'logo', 'colors', 'about', 'theme', 'details', 'sections'] as const)),
     });
@@ -148,7 +157,18 @@ export const ProfilePageEditor: React.FC<ProfilePageEditorProps> = ({ token, can
       </fieldset>
       <label className="block text-sm">
         <span className="block mb-1 font-medium">{t('profile.slug')}</span>
-        <input className={field} value={state.slug} disabled={busy} onChange={(e) => patch({ slug: e.target.value })} />
+        <input
+          className={field}
+          value={state.slug}
+          disabled={busy}
+          autoCapitalize="none"
+          placeholder="your-shop-name"
+          onChange={(e) => patch({ slug: e.target.value })}
+          onBlur={() => patch({ slug: toPageSlug(state.slug) })}
+        />
+        <span className="mt-1 block text-xs text-[var(--maze-text-muted)] break-all">
+          Your Maze page: /b/{toPageSlug(state.slug) || 'your-shop-name'}. Your own website goes in Website above.
+        </span>
       </label>
       <label className="flex items-center gap-2 text-sm min-h-[32px]">
         <input type="checkbox" checked={state.published} disabled={busy} onChange={() => patch({ published: !state.published })} />

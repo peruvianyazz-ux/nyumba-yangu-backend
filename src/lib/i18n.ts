@@ -112,7 +112,7 @@ export const UI_VOCABULARY_EN = {
   // Owner profile page editor (A-3ui)
   'profile.title': 'Company dashboard',
   'profile.description': 'Your staff see this on every company computer. Visitors see it only if you publish the page.',
-  'profile.slug': 'Web address',
+  'profile.slug': 'Page link name',
   'profile.headline': 'Headline',
   'profile.tagline': 'Tagline',
   'profile.about': 'About',

@@ -115,7 +115,7 @@ export const PLATFORM_AND_GENERAL_DOCS: DocSectionItem[] = [
     summary:
       'Maze® Business provides 21 specialized workspaces tailored to Kenyan retail, food, transport, services, health, agriculture, energy, connectivity, and property.',
     steps: [
-      'Switch Business Type Anytime: Open More -> Business Type Grid to switch between all 21 workspaces without losing core shop credentials or billing history.',
+      'Business Type: chosen once when you set up the business. Running another business from the same account is planned for later.',
       'Set Shop Location (Required for Public Shelf): Pick County, search Town/Centre (or tap Use GPS Location), enter Exact Street/Building/Stall, and add an optional Contact Phone, Till/Paybill, and Bank Hint.',
       'Store Icon / WebP Logo: Pick one of 33 crisp gradient store emblems (zero extra storage) or upload a custom photo — Maze® automatically compresses it to <8 KB WebP for fast loading on Vendor Prices and Messages.',
     ],
