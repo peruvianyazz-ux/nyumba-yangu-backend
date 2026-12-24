@@ -962,3 +962,7 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Fixed: on the website, company ID sign-in left users stuck because the staff token was not sent with cookie sign-in (introduced by PR 301).
 - Done: owner-only company name, logo, description, up to 3 colours and business details, shown on the company sign-in screen, workspace and published page. Settings shows a small widget that opens a full page. Searchable role assignment in the ERP, staff screen and branch role screen. Migration 0106 (additive).
 - Validation (local): npm test 1191 pass, 0 fail, 2 skipped; tsc, build, migration check, secret scan PASS. Phone-size Chromium run of owner setup, branding save, add staff, change role: PASS. Live site, native apps, desktop layout and public page in browser: NOT RUN.
+
+## More tab clean-up and page link name (24 Dec 2026)
+- Done: business type picker and header "Type" button removed once a type is chosen; "Cashier PIN Lock" renamed "Lock till"; "Staff & Till PINs" renamed "Staff"; typed web addresses are converted to a valid page link name. Household switch already hidden from non-admin accounts.
+- Validation (local): npm test 1192 pass, 0 fail, 2 skipped; tsc, build, secret scan PASS; phone-size Chromium check of the More tab (non-admin owner), saving the page and opening it: PASS. Live site NOT RUN.

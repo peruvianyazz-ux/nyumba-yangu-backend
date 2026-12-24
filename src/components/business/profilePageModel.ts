@@ -89,6 +89,21 @@ export type ProfileValidation =
   | { ok: true; body: Record<string, unknown> }
   | { ok: false; messageKey: I18nKey };
 
+/** Turns whatever the owner types (a shop name or a web address) into a valid page link name. */
+export function toPageSlug(input: string): string {
+  return input
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, '')
+    .replace(/^www\./, '')
+    .replace(/\/.*$/, '')
+    .replace(/(\.(co|or|ac|go|ne))?\.(ke|com|org|net)$/, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+/, '')
+    .slice(0, 40)
+    .replace(/-+$/, '');
+}
+
 /** Client-side checks that mirror the server. The server still decides; its message is shown on failure. */
 export function toSaveBody(state: ProfileEditorState): ProfileValidation {
   const accent = state.accent.trim();
@@ -96,7 +111,7 @@ export function toSaveBody(state: ProfileEditorState): ProfileValidation {
   if ((accent && !HEX.test(accent)) || (surface && !HEX.test(surface))) {
     return { ok: false, messageKey: 'profile.error.colour' };
   }
-  const slug = state.slug.trim().toLowerCase();
+  const slug = toPageSlug(state.slug);
   if (state.published && !slug) return { ok: false, messageKey: 'profile.error.slug_required' };
   return {
     ok: true,

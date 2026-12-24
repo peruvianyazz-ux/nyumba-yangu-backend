@@ -1207,7 +1207,7 @@ export const DEFAULT_SETUP_GUIDE =
   '- Track pantry stock levels and depletion cadences, log purchases, and review color-coded Calendar dots (Blue = Bought, Red = Depleted, Green = Planned Trip/Event).\n' +
   '- Plan Shopping Trips with Kenyan Matatu/Bus fare estimates, compare Verified live store prices vs. unverified community benchmarks, browse Promotions & Offers, run Single-Store or 2-Store Basket Optimization, log Habits & Events, and export A4 PDF statements.\n\n' +
   '4. Maze® Business (21 Workspaces), POS & KRA eTIMS Highlights\n' +
-  '- Open More -> Business Type Grid to switch across 21 custom industry workspaces (Retail Shopping, Services/Salons, Travelling & Transport/SACCO, Food & Cafes, Fresh Groceries, Building & Hardware, Electronics, Clothes & Shoes, Fashion, Furniture, Home Accessories, Kitchen, School/Bookshop, Events & Planners, Utilities & Tools, Real Estate, ISPs & Fiber, Energy/Fuel/Solar, Wholesalers & Distributors, Agrovet & Farm, Pharmacy & Chemists).\n' +
+  '- A business keeps the business type chosen at setup; it cannot be switched afterwards. Adding another business is planned for later.\n' +
   '- Queue barcode or manual SKU lookups into a unified Customer Cart, settle Cash, M-Pesa Express STK/C2B Till, Card ECR, Wallet QR, Split Payments, Customer Credit, or PesaLink/EFT/RTGS Bank Transfers, lock counter tills with 4-digit Cashier PINs, configure KRA eTIMS OSCU/VSCU Tax Bands, protect margins with Stock Safety Buffers & Price Visibility Shields, connect Read-Only ERP batch sync, and publish M-Pesa Express Promotions.';
 
 export const DEFAULT_PRIVACY_POLICY =

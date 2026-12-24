@@ -1,10 +1,11 @@
-import { describe, it } from 'node:test';
+import { describe, it, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createElement as h } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { PublicBusinessPage, parsePublicBusinessSlug } from './PublicBusinessPage.tsx';
 import { publicTitle, safeColour, visibleSections } from './publicBusinessModel.ts';
 import { t } from '../../lib/i18n.ts';
+import { toPageSlug } from './profilePageModel.ts';
 
 describe('public business page route', () => {
   it('matches /b/<slug> only, lower-cased', () => {
@@ -38,4 +39,10 @@ describe('public page content rules', () => {
     assert.equal(publicTitle({ slug: 'shop', headline: '  ' }), 'shop');
     assert.equal(publicTitle({ slug: 'shop', headline: 'Shop Ltd' }), 'Shop Ltd');
   });
+});
+
+test('a typed web address becomes a valid page link name', () => {
+  assert.equal(toPageSlug('Kileleshwafreshmart.ke'), 'kileleshwafreshmart');
+  assert.equal(toPageSlug('https://www.My Shop.co.ke/home'), 'my-shop');
+  assert.equal(toPageSlug('  '), '');
 });
