@@ -9,8 +9,8 @@ const blueprintPath = path.resolve(process.cwd(), 'firebase-blueprint.json');
 test('firestore.rules enforces Eight Pillars and Dirty Dozen protections', () => {
   const rules = fs.readFileSync(rulesPath, 'utf8');
   const blueprint = JSON.parse(fs.readFileSync(blueprintPath, 'utf8')) as {
-    entities: Record<string, { properties: Record<string, { maxLength?: number; pattern?: string }> }>;
-    firestore: Record<string, unknown>;
+    entities: Record<string, { properties: Record<string, { maxLength?: number; pattern?: string }> }>,
+    firestore: Record<string, unknown>,
   };
 
   // Pillar 1 / Safety Net
@@ -36,4 +36,24 @@ test('firestore.rules enforces Eight Pillars and Dirty Dozen protections', () =>
   assert.match(rules, /sign_in_provider == 'phone'/);
   // No client write to admins
   assert.match(rules, /match \/admins\/\{userId\}[\s\S]*allow create, update, delete: if false;/);
+});
+
+test('F-01 admin authorization: claims + admins-record path, legacy email retained only for the migration window', () => {
+  const rules = fs.readFileSync(rulesPath, 'utf8');
+
+  // Canonical replacement path: the custom claim set via the Admin SDK AND
+  // a provisioned admins/{uid} document. Both must hold — the claim alone is
+  // not sufficient, and neither the record alone is.
+  assert.match(rules, /request\.auth\.token\.admin == true/);
+  assert.match(
+    rules,
+    /request\.auth\.token\.admin == true\s*&&\s*exists\(\S+admins\/\$\(request\.auth\.uid\)\)\)/,
+  );
+
+  // The legacy hard-coded email fallback may exist ONLY during the stage-1
+  // migration window and must carry the stage-2 removal marker. Stage 2
+  // (security/f01-stage2-remove-legacy-email) inverts these assertions:
+  // the address and the marker must be gone. Keep the window short.
+  assert.match(rules, /LEGACY-F01: remove in stage 2/);
+  assert.match(rules, /mazeverif@gmail\.com/);
 });
