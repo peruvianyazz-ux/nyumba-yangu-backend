@@ -43,26 +43,16 @@ service cloud.firestore {
     // Firebase Admin SDK by scripts/provision-admin-claims.ts) AND a
     // provisioned admins/{uid} document. Both must hold. Changing a user's
     // email address can never grant or preserve administrator privileges:
-    // the canonical path never consults request.auth.token.email.
+    // authorization never consults request.auth.token.email.
     //
-    // LEGACY MIGRATION WINDOW (F-01 stage 1): the hard-coded email fallback
-    // below is RETAINED TEMPORARILY so platform administration is not lost
-    // while claims are provisioned for every administrator. It is removed by
-    // F-01 stage 2 (security/f01-stage2-remove-legacy-email).
-    // Mandatory order: stage 1 deploy -> provision claims -> verify ->
-    // stage 2 deploy. Keep the window as short as possible.
-    // See docs/security/f01-admin-authz-runbook.md.
+    // The legacy hard-coded email fallback was removed by F-01 stage 2 after
+    // the claims path was deployed and verified (see
+    // docs/security/f01-admin-authz-runbook.md). Do not reintroduce any
+    // email-based authorization path.
     function isAdmin() {
       return isVerifiedIdentity() && (
-        (
-          request.auth.token.admin == true &&
-          exists(/databases/$(database)/documents/admins/$(request.auth.uid))
-        ) ||
-        (
-          // LEGACY-F01: remove in stage 2 (security/f01-stage2-remove-legacy-email)
-          request.auth.token.email_verified == true &&
-          request.auth.token.email == 'mazeverif@gmail.com'
-        )
+        request.auth.token.admin == true &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
     }
 

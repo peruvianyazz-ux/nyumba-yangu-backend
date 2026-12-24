@@ -38,22 +38,22 @@ test('firestore.rules enforces Eight Pillars and Dirty Dozen protections', () =>
   assert.match(rules, /match \/admins\/\{userId\}[\s\S]*allow create, update, delete: if false;/);
 });
 
-test('F-01 admin authorization: claims + admins-record path, legacy email retained only for the migration window', () => {
+test('F-01 admin authorization: claims + admins-record only, no email path remains', () => {
   const rules = fs.readFileSync(rulesPath, 'utf8');
 
-  // Canonical replacement path: the custom claim set via the Admin SDK AND
-  // a provisioned admins/{uid} document. Both must hold — the claim alone is
-  // not sufficient, and neither the record alone is.
+  // Canonical path: the custom claim set via the Admin SDK AND a provisioned
+  // admins/{uid} document. Both must hold.
   assert.match(rules, /request\.auth\.token\.admin == true/);
   assert.match(
     rules,
     /request\.auth\.token\.admin == true\s*&&\s*exists\(\S+admins\/\$\(request\.auth\.uid\)\)\)/,
   );
 
-  // The legacy hard-coded email fallback may exist ONLY during the stage-1
-  // migration window and must carry the stage-2 removal marker. Stage 2
-  // (security/f01-stage2-remove-legacy-email) inverts these assertions:
-  // the address and the marker must be gone. Keep the window short.
-  assert.match(rules, /LEGACY-F01: remove in stage 2/);
-  assert.match(rules, /mazeverif@gmail\.com/);
+  // The legacy hard-coded email fallback is fully removed.
+  assert.doesNotMatch(rules, /mazeverif@gmail\.com/);
+  // Authorization must not branch on any email value (email_verified is an
+  // identity-assurance check, not an authorization value — allowed).
+  assert.doesNotMatch(rules, /request\.auth\.token\.email ==/);
+  // The migration-window marker must be gone too.
+  assert.doesNotMatch(rules, /LEGACY-F01/);
 });
