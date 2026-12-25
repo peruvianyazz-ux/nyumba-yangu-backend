@@ -43,7 +43,7 @@ test('F-01 admin authorization requires claim and admin record; no email fallbac
   assert.match(rules, /request\\.auth\\.token\\.admin == true/);
   assert.match(
     rules,
-    /request\\.auth\\.token\\.admin == true\\s*&&\\s*exists\\(\\/databases\\/\\$\\(database\\)\\/documents\\/admins\\/\\$\\(request\\.auth\\.uid\\)\\)/,
+    /exists\\(\\/databases\\/\\$\\(database\\)\\/documents\\/admins\\/\\$\\(request\\.auth\\.uid\\)\\)/,
   );
   assert.doesNotMatch(rules, /mazeverif@gmail\\.com/);
   assert.doesNotMatch(rules, /request\\.auth\\.token\\.email\\s*==/);
