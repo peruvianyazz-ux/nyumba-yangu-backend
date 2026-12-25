@@ -238,6 +238,12 @@ const V2_BOOTSTRAP_STEPS: readonly BootstrapStep[] = [
       "CREATE INDEX IF NOT EXISTS idx_legal_entities_biz ON legal_entities (business_id, is_default DESC)",
       "CREATE TABLE IF NOT EXISTS businesses ( id TEXT PRIMARY KEY, owner_uid TEXT NOT NULL UNIQUE, organisation_id TEXT NOT NULL, legal_entity_id TEXT NOT NULL, business_type TEXT, display_name TEXT NOT NULL, default_branch_id TEXT NOT NULL DEFAULT 'main', status TEXT NOT NULL DEFAULT 'ACTIVE', created_at TEXT NOT NULL, updated_at TEXT NOT NULL )",
       "CREATE INDEX IF NOT EXISTS idx_businesses_org ON businesses (organisation_id, id)",
+      "CREATE TABLE IF NOT EXISTS customer_order_codes ( id TEXT PRIMARY KEY, business_id TEXT NOT NULL, branch_id TEXT NOT NULL DEFAULT 'main', customer_id TEXT NOT NULL, order_id TEXT, code TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'USED', 'VOIDED')), created_by TEXT, created_at TEXT NOT NULL, last_used_at TEXT, UNIQUE (business_id, code) )",
+      "CREATE INDEX IF NOT EXISTS idx_customer_order_codes_customer ON customer_order_codes (business_id, customer_id, created_at DESC)",
+      "CREATE TABLE IF NOT EXISTS customer_order_code_archives ( id TEXT PRIMARY KEY, business_id TEXT NOT NULL, period TEXT NOT NULL, code_count INTEGER NOT NULL, first_used_at TEXT NOT NULL, last_used_at TEXT NOT NULL, payload_gz_b64 TEXT NOT NULL, created_at TEXT NOT NULL )",
+      "CREATE INDEX IF NOT EXISTS idx_order_code_archives_biz ON customer_order_code_archives (business_id, period)",
+      "CREATE TABLE IF NOT EXISTS business_group_settings ( business_id TEXT PRIMARY KEY, consolidation_enabled INTEGER NOT NULL DEFAULT 0 CHECK (consolidation_enabled IN (0, 1)), updated_by TEXT, updated_at TEXT NOT NULL )",
+      "CREATE TRIGGER IF NOT EXISTS trg_businesses_business_type_locked BEFORE UPDATE OF business_type ON businesses FOR EACH ROW WHEN OLD.business_type IS NOT NULL AND TRIM(OLD.business_type) <> '' AND NEW.business_type IS NOT OLD.business_type BEGIN SELECT RAISE(ABORT, 'business_type is permanent: register a separate business for a different type'); END",
       "CREATE TABLE IF NOT EXISTS branches ( business_id TEXT NOT NULL, id TEXT NOT NULL, legal_entity_id TEXT NOT NULL, code TEXT NOT NULL, name TEXT NOT NULL, county TEXT, town TEXT, address TEXT, phone TEXT, is_default INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (business_id, id) )",
       "CREATE INDEX IF NOT EXISTS idx_branches_biz_active ON branches (business_id, active, is_default DESC)",
       "CREATE TABLE IF NOT EXISTS warehouses ( business_id TEXT NOT NULL, id TEXT NOT NULL, branch_id TEXT NOT NULL DEFAULT 'main', code TEXT NOT NULL, name TEXT NOT NULL, is_default INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (business_id, id) )",
@@ -251,7 +257,39 @@ const V2_BOOTSTRAP_STEPS: readonly BootstrapStep[] = [
       "CREATE TABLE IF NOT EXISTS role_permissions ( role_id TEXT NOT NULL, permission_key TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (role_id, permission_key) )",
       "CREATE TABLE IF NOT EXISTS role_assignments ( id TEXT PRIMARY KEY, business_id TEXT NOT NULL, subject_uid TEXT NOT NULL, subject_type TEXT NOT NULL DEFAULT 'user' CHECK (subject_type IN ('user', 'staff')), staff_id TEXT, role_id TEXT NOT NULL, scope_type TEXT NOT NULL CHECK (scope_type IN ('organisation', 'entity', 'business', 'branch')), scope_id TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, created_by TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE (business_id, subject_uid, role_id, scope_type, scope_id) )",
       "CREATE INDEX IF NOT EXISTS idx_role_assignments_biz_subject ON role_assignments (business_id, subject_uid, active)",
-      "CREATE INDEX IF NOT EXISTS idx_role_assignments_biz_scope ON role_assignments (business_id, scope_type, scope_id, active)"
+      "CREATE INDEX IF NOT EXISTS idx_role_assignments_biz_scope ON role_assignments (business_id, scope_type, scope_id, active)",
+      "CREATE TABLE IF NOT EXISTS role_assignment_events ( id TEXT PRIMARY KEY, business_id TEXT NOT NULL, assignment_id TEXT NOT NULL, subject_uid TEXT NOT NULL, role_id TEXT NOT NULL, event_type TEXT NOT NULL CHECK (event_type IN ('created', 'updated', 'suspended', 'revoked', 'reactivated')), from_status TEXT, to_status TEXT NOT NULL, starts_at TEXT, expires_at TEXT, actor_uid TEXT NOT NULL, created_at TEXT NOT NULL )",
+      "CREATE INDEX IF NOT EXISTS idx_role_assignment_events_biz_assignment ON role_assignment_events (business_id, assignment_id, created_at)"
+    ]
+  },
+  {
+    "kind": "alter",
+    "alters": [
+      {
+        "table": "role_assignments",
+        "column": "status",
+        "sql": "ALTER TABLE role_assignments ADD COLUMN status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'suspended', 'revoked'))"
+      },
+      {
+        "table": "role_assignments",
+        "column": "starts_at",
+        "sql": "ALTER TABLE role_assignments ADD COLUMN starts_at TEXT"
+      },
+      {
+        "table": "role_assignments",
+        "column": "expires_at",
+        "sql": "ALTER TABLE role_assignments ADD COLUMN expires_at TEXT"
+      },
+      {
+        "table": "role_assignments",
+        "column": "status_changed_at",
+        "sql": "ALTER TABLE role_assignments ADD COLUMN status_changed_at TEXT"
+      },
+      {
+        "table": "role_assignments",
+        "column": "status_changed_by",
+        "sql": "ALTER TABLE role_assignments ADD COLUMN status_changed_by TEXT"
+      }
     ]
   },
   {
@@ -347,6 +385,7 @@ const V2_BOOTSTRAP_STEPS: readonly BootstrapStep[] = [
       "CREATE INDEX IF NOT EXISTS idx_vendor_sale_lines_biz_entity_branch ON vendor_sale_lines (business_id, legal_entity_id, branch_id)",
       "INSERT OR IGNORE INTO roles (id, business_id, code, name, description, is_system, created_at) VALUES ('owner', NULL, 'owner', 'Business Owner', 'Full access across owned organisation, entities, businesses, and branches.', 1, '2026-12-06T00:00:00Z'), ('admin', NULL, 'admin', 'Platform Admin', 'Full system and multi-tenant administrative privileges.', 1, '2026-12-06T00:00:00Z'), ('manager', NULL, 'manager', 'Branch Manager', 'Operational management including voids, discounts, approvals, ledger posting, and staff.', 1, '2026-12-06T00:00:00Z'), ('cashier', NULL, 'cashier', 'POS Cashier', 'Checkout sales, shift handling, and basic sync reads within assigned scope.', 1, '2026-12-06T00:00:00Z'), ('accountant', NULL, 'accountant', 'Accountant', 'Financial reporting, ledger posting, purchase approvals, and read-only sales audit.', 1, '2026-12-06T00:00:00Z'), ('auditor', NULL, 'auditor', 'Auditor', 'Read-only access to reports, sales, and ledger audit trails.', 1, '2026-12-06T00:00:00Z')",
       "INSERT OR IGNORE INTO role_permissions (role_id, permission_key, created_at) VALUES ('admin', 'sales.create', '2026-12-06T00:00:00Z'), ('admin', 'sales.read', '2026-12-06T00:00:00Z'), ('admin', 'sales.void', '2026-12-06T00:00:00Z'), ('admin', 'sales.discount', '2026-12-06T00:00:00Z'), ('admin', 'purchases.create', '2026-12-06T00:00:00Z'), ('admin', 'purchases.approve', '2026-12-06T00:00:00Z'), ('admin', 'inventory.adjust', '2026-12-06T00:00:00Z'), ('admin', 'ledger.post', '2026-12-06T00:00:00Z'), ('admin', 'reports.view', '2026-12-06T00:00:00Z'), ('admin', 'staff.manage', '2026-12-06T00:00:00Z'), ('admin', 'branches.manage', '2026-12-06T00:00:00Z'), ('admin', 'shifts.manage', '2026-12-06T00:00:00Z'), ('admin', 'sync.read', '2026-12-06T00:00:00Z'), ('admin', 'sync.write', '2026-12-06T00:00:00Z'), ('admin', 'migration.read', '2026-12-06T00:00:00Z'), ('admin', 'migration.write', '2026-12-06T00:00:00Z'), ('admin', 'admin.*', '2026-12-06T00:00:00Z'), ('admin', 'platform.*', '2026-12-06T00:00:00Z'), ('owner', 'sales.create', '2026-12-06T00:00:00Z'), ('owner', 'sales.read', '2026-12-06T00:00:00Z'), ('owner', 'sales.void', '2026-12-06T00:00:00Z'), ('owner', 'sales.discount', '2026-12-06T00:00:00Z'), ('owner', 'purchases.create', '2026-12-06T00:00:00Z'), ('owner', 'purchases.approve', '2026-12-06T00:00:00Z'), ('owner', 'inventory.adjust', '2026-12-06T00:00:00Z'), ('owner', 'ledger.post', '2026-12-06T00:00:00Z'), ('owner', 'reports.view', '2026-12-06T00:00:00Z'), ('owner', 'staff.manage', '2026-12-06T00:00:00Z'), ('owner', 'branches.manage', '2026-12-06T00:00:00Z'), ('owner', 'shifts.manage', '2026-12-06T00:00:00Z'), ('owner', 'sync.read', '2026-12-06T00:00:00Z'), ('owner', 'sync.write', '2026-12-06T00:00:00Z'), ('owner', 'migration.read', '2026-12-06T00:00:00Z'), ('owner', 'migration.write', '2026-12-06T00:00:00Z'), ('manager', 'sales.create', '2026-12-06T00:00:00Z'), ('manager', 'sales.read', '2026-12-06T00:00:00Z'), ('manager', 'sales.void', '2026-12-06T00:00:00Z'), ('manager', 'sales.discount', '2026-12-06T00:00:00Z'), ('manager', 'purchases.create', '2026-12-06T00:00:00Z'), ('manager', 'purchases.approve', '2026-12-06T00:00:00Z'), ('manager', 'inventory.adjust', '2026-12-06T00:00:00Z'), ('manager', 'ledger.post', '2026-12-06T00:00:00Z'), ('manager', 'reports.view', '2026-12-06T00:00:00Z'), ('manager', 'staff.manage', '2026-12-06T00:00:00Z'), ('manager', 'branches.manage', '2026-12-06T00:00:00Z'), ('manager', 'shifts.manage', '2026-12-06T00:00:00Z'), ('manager', 'sync.read', '2026-12-06T00:00:00Z'), ('manager', 'sync.write', '2026-12-06T00:00:00Z'), ('manager', 'migration.read', '2026-12-06T00:00:00Z'), ('cashier', 'sales.create', '2026-12-06T00:00:00Z'), ('cashier', 'sales.read', '2026-12-06T00:00:00Z'), ('cashier', 'shifts.manage', '2026-12-06T00:00:00Z'), ('cashier', 'sync.read', '2026-12-06T00:00:00Z'), ('cashier', 'sync.write', '2026-12-06T00:00:00Z'), ('accountant', 'sales.read', '2026-12-06T00:00:00Z'), ('accountant', 'purchases.approve', '2026-12-06T00:00:00Z'), ('accountant', 'ledger.post', '2026-12-06T00:00:00Z'), ('accountant', 'reports.view', '2026-12-06T00:00:00Z'), ('accountant', 'sync.read', '2026-12-06T00:00:00Z'), ('accountant', 'migration.read', '2026-12-06T00:00:00Z'), ('auditor', 'sales.read', '2026-12-06T00:00:00Z'), ('auditor', 'reports.view', '2026-12-06T00:00:00Z'), ('auditor', 'sync.read', '2026-12-06T00:00:00Z'), ('auditor', 'migration.read', '2026-12-06T00:00:00Z')",
+      "INSERT OR IGNORE INTO role_permissions (role_id, permission_key, created_at) VALUES ('owner', 'settings.api_credentials', '2026-12-21T00:00:00Z'), ('owner', 'settings.subscription', '2026-12-21T00:00:00Z'), ('owner', 'till.variance_view', '2026-12-21T00:00:00Z'), ('owner', 'group.consolidation_manage', '2026-12-21T00:00:00Z')",
       "INSERT OR IGNORE INTO organisations (id, owner_uid, name, status, created_at, updated_at) SELECT 'org_' || u.uid, u.uid, COALESCE( CASE WHEN json_valid(u.vendor_profile) = 1 THEN NULLIF(TRIM(CAST(json_extract(u.vendor_profile, '$.shop_name') AS TEXT)), '') ELSE NULL END, u.username ), 'ACTIVE', COALESCE(NULLIF(u.created, ''), '2026-12-06T00:00:00Z'), '2026-12-06T00:00:00Z' FROM users u WHERE u.role = 'vendor' OR u.admin = 1 OR EXISTS ( SELECT 1 FROM vendor_states vs WHERE vs.uid = u.uid )",
       "INSERT OR IGNORE INTO legal_entities ( id, organisation_id, business_id, legal_name, kra_pin, registration_no, tax_regime, verification_status, is_default, created_at, updated_at ) SELECT 'ent_' || u.uid, 'org_' || u.uid, u.uid, COALESCE( CASE WHEN json_valid(u.vendor_profile) = 1 THEN NULLIF(TRIM(CAST(json_extract(u.vendor_profile, '$.shop_name') AS TEXT)), '') ELSE NULL END, u.username ), NULL, NULL, CASE WHEN json_valid(u.vendor_profile) = 1 THEN NULLIF(TRIM(CAST(json_extract(u.vendor_profile, '$.tax_regime') AS TEXT)), '') ELSE NULL END, 'NEEDS_VERIFICATION', 1, COALESCE(NULLIF(u.created, ''), '2026-12-06T00:00:00Z'), '2026-12-06T00:00:00Z' FROM users u WHERE u.role = 'vendor' OR u.admin = 1 OR EXISTS ( SELECT 1 FROM vendor_states vs WHERE vs.uid = u.uid )",
       "INSERT OR IGNORE INTO businesses ( id, owner_uid, organisation_id, legal_entity_id, business_type, display_name, default_branch_id, status, created_at, updated_at ) SELECT u.uid, u.uid, 'org_' || u.uid, 'ent_' || u.uid, CASE WHEN json_valid(u.vendor_profile) = 1 THEN NULLIF(TRIM(CAST(json_extract(u.vendor_profile, '$.business_type') AS TEXT)), '') ELSE NULL END, COALESCE( CASE WHEN json_valid(u.vendor_profile) = 1 THEN NULLIF(TRIM(CAST(json_extract(u.vendor_profile, '$.shop_name') AS TEXT)), '') ELSE NULL END, u.username ), 'main', 'ACTIVE', COALESCE(NULLIF(u.created, ''), '2026-12-06T00:00:00Z'), '2026-12-06T00:00:00Z' FROM users u WHERE u.role = 'vendor' OR u.admin = 1 OR EXISTS ( SELECT 1 FROM vendor_states vs WHERE vs.uid = u.uid )",
@@ -355,7 +394,7 @@ const V2_BOOTSTRAP_STEPS: readonly BootstrapStep[] = [
       "INSERT OR IGNORE INTO departments ( business_id, id, branch_id, code, name, active, created_at, updated_at ) SELECT b.id, 'general', 'main', 'GEN', 'General Counter', 1, b.created_at, b.updated_at FROM businesses b",
       "INSERT OR IGNORE INTO terminals ( business_id, id, branch_id, department_id, code, name, device_id, etims_scu_id, verification_status, active, created_at, updated_at ) SELECT b.id, 'till_main', 'main', 'general', 'TILL-01', 'Main Till', NULL, NULL, 'NEEDS_VERIFICATION', 1, b.created_at, b.updated_at FROM businesses b",
       "INSERT OR IGNORE INTO role_assignments ( id, business_id, subject_uid, subject_type, staff_id, role_id, scope_type, scope_id, active, created_by, created_at, updated_at ) SELECT 'ra_owner_' || b.id, b.id, b.owner_uid, 'user', NULL, CASE WHEN u.admin = 1 THEN 'admin' ELSE 'owner' END, 'business', b.id, 1, b.owner_uid, b.created_at, b.updated_at FROM businesses b JOIN users u ON u.uid = b.owner_uid",
-      "INSERT OR IGNORE INTO role_assignments ( id, business_id, subject_uid, subject_type, staff_id, role_id, scope_type, scope_id, active, created_by, created_at, updated_at ) SELECT 'ra_staff_' || s.id, s.shop_uid, s.id, 'staff', s.id, CASE WHEN LOWER(s.role) IN ('owner', 'manager', 'cashier', 'accountant', 'auditor') THEN LOWER(s.role) ELSE 'cashier' END, 'business', s.shop_uid, s.active, s.shop_uid, COALESCE(NULLIF(s.created, ''), '2026-12-06T00:00:00Z'), '2026-12-06T00:00:00Z' FROM shop_staff s",
+      "INSERT OR IGNORE INTO role_assignments ( id, business_id, subject_uid, subject_type, staff_id, role_id, scope_type, scope_id, active, created_by, created_at, updated_at ) SELECT 'ra_staff_' || s.id, s.shop_uid, s.id, 'staff', s.id, CASE WHEN LOWER(s.role) IN ('owner', 'manager', 'cashier', 'accountant', 'auditor', 'hr_manager', 'it_admin', 'procurement', 'stock_controller', 'operations_manager', 'branch_manager', 'supervisor', 'sales_attendant', 'customer_service') THEN LOWER(s.role) ELSE 'cashier' END, 'business', s.shop_uid, s.active, s.shop_uid, COALESCE(NULLIF(s.created, ''), '2026-12-06T00:00:00Z'), '2026-12-06T00:00:00Z' FROM shop_staff s",
       "UPDATE journal_entries SET legal_entity_id = COALESCE(legal_entity_id, 'ent_' || business_id), branch_id = COALESCE(NULLIF(branch_id, ''), 'main') WHERE legal_entity_id IS NULL OR branch_id IS NULL",
       "UPDATE vendor_sales SET legal_entity_id = COALESCE(legal_entity_id, 'ent_' || business_id), branch_id = COALESCE(NULLIF(branch_id, ''), 'main') WHERE legal_entity_id IS NULL",
       "UPDATE vendor_sale_lines SET legal_entity_id = COALESCE(legal_entity_id, 'ent_' || business_id), branch_id = COALESCE(NULLIF(branch_id, ''), 'main') WHERE legal_entity_id IS NULL",
@@ -3386,285 +3425,7 @@ const V2_BOOTSTRAP_STEPS: readonly BootstrapStep[] = [
       "CREATE INDEX IF NOT EXISTS idx_fixed_assets_dep_sched ON fixed_assets (status, last_depreciated_ym, business_id, branch_id)",
       "CREATE INDEX IF NOT EXISTS idx_re_leases_rent_sched ON re_leases (last_billed_period_ym, billing_day, start_date, end_date, business_id, branch_id) WHERE status = 'ACTIVE'",
       "CREATE INDEX IF NOT EXISTS idx_price_alerts_status_updated ON price_alerts (status, updated_at DESC)",
-      "CREATE INDEX IF NOT EXISTS idx_partners_sync_sched ON partners (status, last_feed_sync_at ASC, feed_format, feed_url, id, business_id, branch_id, sync_interval_minutes) WHERE status = 'ACTIVE' AND feed_url IS NOT NULL",
-      "CREATE TABLE IF NOT EXISTS marketplace_product_reviews ( id TEXT PRIMARY KEY, listing_id TEXT NOT NULL, vendor_uid TEXT NOT NULL, reviewer_uid TEXT NOT NULL, rating INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5), review_text TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'published' CHECK (status IN ('published', 'hidden')), created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE (listing_id, reviewer_uid) )",
-      "CREATE INDEX IF NOT EXISTS idx_marketplace_product_reviews_listing ON marketplace_product_reviews (listing_id, status, created_at DESC)",
-      "CREATE INDEX IF NOT EXISTS idx_marketplace_product_reviews_vendor ON marketplace_product_reviews (vendor_uid, status, created_at DESC)",
-      "CREATE INDEX IF NOT EXISTS idx_3way_match_biz_supplier ON procurement_three_way_matches (business_id, supplier_id)",
-      "CREATE INDEX IF NOT EXISTS idx_accounting_sched_lines_schedule_pending_seq ON accounting_schedule_lines (business_id, schedule_id, status, seq, release_date)",
-      "CREATE TABLE IF NOT EXISTS business_profile_pages ( business_id TEXT PRIMARY KEY, headline TEXT, tagline TEXT, about TEXT, theme_json TEXT NOT NULL DEFAULT '{}', sections_json TEXT NOT NULL DEFAULT '[]', public_fields_json TEXT NOT NULL DEFAULT '[]', published INTEGER NOT NULL DEFAULT 0 CHECK (published IN (0, 1)), created_at TEXT NOT NULL, updated_at TEXT NOT NULL )",
-      "CREATE TABLE IF NOT EXISTS org_departments ( business_id TEXT NOT NULL, id TEXT NOT NULL, branch_id TEXT NOT NULL DEFAULT 'main', code TEXT NOT NULL, name TEXT NOT NULL, parent_department_id TEXT, reports_to_role TEXT, active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)), created_at TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (business_id, id), UNIQUE (business_id, branch_id, code) )",
-      "CREATE INDEX IF NOT EXISTS idx_org_departments_parent ON org_departments (business_id, parent_department_id)",
-      "CREATE TABLE IF NOT EXISTS approval_grants ( business_id TEXT NOT NULL, id TEXT NOT NULL, branch_id TEXT NOT NULL DEFAULT 'main', action TEXT NOT NULL, terminal_id TEXT, requester_staff_id TEXT NOT NULL, approver_staff_id TEXT NOT NULL, expires_at TEXT NOT NULL, used_at TEXT, created_at TEXT NOT NULL, PRIMARY KEY (business_id, id) )",
-      "CREATE INDEX IF NOT EXISTS idx_approval_grants_open ON approval_grants (business_id, requester_staff_id, expires_at)",
-      "CREATE TABLE IF NOT EXISTS professional_licences ( business_id TEXT NOT NULL, id TEXT NOT NULL, staff_id TEXT NOT NULL, licence_type TEXT NOT NULL, licence_number TEXT NOT NULL, issued_at TEXT, expires_at TEXT NOT NULL, verified_by TEXT, verified_at TEXT, status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'suspended', 'revoked')), created_at TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (business_id, id), UNIQUE (business_id, staff_id, licence_type, licence_number) )",
-      "CREATE INDEX IF NOT EXISTS idx_professional_licences_staff ON professional_licences (business_id, staff_id, licence_type)"
-    ]
-  },
-  {
-    "kind": "alter",
-    "alters": [
-      {
-        "table": "role_assignments",
-        "column": "department_id",
-        "sql": "ALTER TABLE role_assignments ADD COLUMN department_id TEXT"
-      },
-      {
-        "table": "role_assignments",
-        "column": "approval_limit_minor",
-        "sql": "ALTER TABLE role_assignments ADD COLUMN approval_limit_minor INTEGER"
-      },
-      {
-        "table": "shop_staff",
-        "column": "credentials_version",
-        "sql": "ALTER TABLE shop_staff ADD COLUMN credentials_version INTEGER NOT NULL DEFAULT 1"
-      },
-      {
-        "table": "ad_campaigns",
-        "column": "published_at",
-        "sql": "ALTER TABLE ad_campaigns ADD COLUMN published_at TEXT"
-      },
-      {
-        "table": "ad_campaigns",
-        "column": "standard_edit_deadline",
-        "sql": "ALTER TABLE ad_campaigns ADD COLUMN standard_edit_deadline TEXT"
-      },
-      {
-        "table": "ad_campaigns",
-        "column": "ad_tier",
-        "sql": "ALTER TABLE ad_campaigns ADD COLUMN ad_tier TEXT NOT NULL DEFAULT 'standard'"
-      },
-      {
-        "table": "ad_campaigns",
-        "column": "premium_edit_until",
-        "sql": "ALTER TABLE ad_campaigns ADD COLUMN premium_edit_until TEXT"
-      },
-      {
-        "table": "ad_campaigns",
-        "column": "advertisement_version",
-        "sql": "ALTER TABLE ad_campaigns ADD COLUMN advertisement_version INTEGER NOT NULL DEFAULT 1"
-      },
-      {
-        "table": "ad_campaigns",
-        "column": "last_edited_at",
-        "sql": "ALTER TABLE ad_campaigns ADD COLUMN last_edited_at TEXT"
-      }
-    ]
-  },
-  {
-    "kind": "batch",
-    "statements": [
-      "CREATE TABLE IF NOT EXISTS ad_campaign_versions ( business_id TEXT NOT NULL, campaign_id TEXT NOT NULL, version INTEGER NOT NULL, snapshot_json TEXT NOT NULL, edited_by TEXT, edited_at TEXT NOT NULL, PRIMARY KEY (business_id, campaign_id, version) )"
-    ]
-  },
-  {
-    "kind": "alter",
-    "alters": [
-      {
-        "table": "events",
-        "column": "promotion_status",
-        "sql": "ALTER TABLE events ADD COLUMN promotion_status TEXT NOT NULL DEFAULT 'none'"
-      },
-      {
-        "table": "events",
-        "column": "promoted_until",
-        "sql": "ALTER TABLE events ADD COLUMN promoted_until TEXT"
-      },
-      {
-        "table": "events",
-        "column": "promotion_entitlement_id",
-        "sql": "ALTER TABLE events ADD COLUMN promotion_entitlement_id TEXT"
-      }
-    ]
-  },
-  {
-    "kind": "batch",
-    "statements": [
-      "CREATE TABLE IF NOT EXISTS tenant_usage_daily ( business_id TEXT NOT NULL, day TEXT NOT NULL, requests INTEGER NOT NULL DEFAULT 0, rows_written INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL, PRIMARY KEY (business_id, day) )",
-      "CREATE VIEW IF NOT EXISTS v_active_stock_reservations AS SELECT 'STOCK' AS reservation_domain, id AS reservation_id, business_id, branch_id, warehouse_id, sku_id, qty_reserved - qty_fulfilled AS qty FROM stock_reservations WHERE status IN ('ACTIVE', 'PARTIAL') AND qty_reserved > qty_fulfilled UNION ALL SELECT 'HARDWARE' AS reservation_domain, id AS reservation_id, business_id, branch_id, warehouse_id, sku_id, qty_reserved_milli / 1000.0 AS qty FROM hw_stock_reservations WHERE status = 'ACTIVE' AND qty_reserved_milli > 0",
-      "CREATE TRIGGER IF NOT EXISTS trg_stock_reservations_capacity_insert BEFORE INSERT ON stock_reservations WHEN NEW.status IN ('ACTIVE', 'PARTIAL') AND EXISTS ( SELECT 1 FROM vendor_stock_levels WHERE business_id = NEW.business_id AND branch_id = NEW.branch_id AND warehouse_id = NEW.warehouse_id AND sku_id = NEW.sku_id AND deleted_at IS NULL ) BEGIN SELECT CASE WHEN COALESCE((SELECT qty FROM vendor_stock_levels WHERE business_id = NEW.business_id AND branch_id = NEW.branch_id AND warehouse_id = NEW.warehouse_id AND sku_id = NEW.sku_id AND deleted_at IS NULL LIMIT 1), 0) + 0.000001 < COALESCE((SELECT SUM(qty) FROM v_active_stock_reservations WHERE business_id = NEW.business_id AND branch_id = NEW.branch_id AND warehouse_id = NEW.warehouse_id AND sku_id = NEW.sku_id), 0) + CASE WHEN NEW.qty_reserved > NEW.qty_fulfilled THEN NEW.qty_reserved - NEW.qty_fulfilled ELSE 0 END THEN RAISE(ABORT, 'STOCK_RESERVATION_CAPACITY_EXCEEDED') END",
-      "END",
-      "CREATE TRIGGER IF NOT EXISTS trg_stock_reservations_capacity_update BEFORE UPDATE OF qty_reserved, qty_fulfilled, status ON stock_reservations WHEN NEW.status IN ('ACTIVE', 'PARTIAL') AND (CASE WHEN NEW.qty_reserved > NEW.qty_fulfilled THEN NEW.qty_reserved - NEW.qty_fulfilled ELSE 0 END) > (CASE WHEN OLD.status IN ('ACTIVE', 'PARTIAL') AND OLD.qty_reserved > OLD.qty_fulfilled THEN OLD.qty_reserved - OLD.qty_fulfilled ELSE 0 END) AND EXISTS ( SELECT 1 FROM vendor_stock_levels WHERE business_id = NEW.business_id AND branch_id = NEW.branch_id AND warehouse_id = NEW.warehouse_id AND sku_id = NEW.sku_id AND deleted_at IS NULL ) BEGIN SELECT CASE WHEN COALESCE((SELECT qty FROM vendor_stock_levels WHERE business_id = NEW.business_id AND branch_id = NEW.branch_id AND warehouse_id = NEW.warehouse_id AND sku_id = NEW.sku_id AND deleted_at IS NULL LIMIT 1), 0) + 0.000001 < COALESCE((SELECT SUM(qty) FROM v_active_stock_reservations WHERE business_id = NEW.business_id AND branch_id = NEW.branch_id AND warehouse_id = NEW.warehouse_id AND sku_id = NEW.sku_id AND NOT (reservation_domain = 'STOCK' AND reservation_id = OLD.id)), 0) + CASE WHEN NEW.qty_reserved > NEW.qty_fulfilled THEN NEW.qty_reserved - NEW.qty_fulfilled ELSE 0 END THEN RAISE(ABORT, 'STOCK_RESERVATION_CAPACITY_EXCEEDED') END",
-      "END",
-      "CREATE TRIGGER IF NOT EXISTS trg_hw_stock_reservations_capacity_insert BEFORE INSERT ON hw_stock_reservations WHEN NEW.status = 'ACTIVE' AND EXISTS ( SELECT 1 FROM vendor_stock_levels WHERE business_id = NEW.business_id AND branch_id = NEW.branch_id AND warehouse_id = NEW.warehouse_id AND sku_id = NEW.sku_id AND deleted_at IS NULL ) BEGIN SELECT CASE WHEN COALESCE((SELECT qty FROM vendor_stock_levels WHERE business_id = NEW.business_id AND branch_id = NEW.branch_id AND warehouse_id = NEW.warehouse_id AND sku_id = NEW.sku_id AND deleted_at IS NULL LIMIT 1), 0) + 0.000001 < COALESCE((SELECT SUM(qty) FROM v_active_stock_reservations WHERE business_id = NEW.business_id AND branch_id = NEW.branch_id AND warehouse_id = NEW.warehouse_id AND sku_id = NEW.sku_id), 0) + NEW.qty_reserved_milli / 1000.0 THEN RAISE(ABORT, 'STOCK_RESERVATION_CAPACITY_EXCEEDED') END",
-      "END",
-      "CREATE TRIGGER IF NOT EXISTS trg_hw_stock_reservations_capacity_update BEFORE UPDATE OF qty_reserved_milli, status ON hw_stock_reservations WHEN NEW.status = 'ACTIVE' AND NEW.qty_reserved_milli > CASE WHEN OLD.status = 'ACTIVE' THEN OLD.qty_reserved_milli ELSE 0 END AND EXISTS ( SELECT 1 FROM vendor_stock_levels WHERE business_id = NEW.business_id AND branch_id = NEW.branch_id AND warehouse_id = NEW.warehouse_id AND sku_id = NEW.sku_id AND deleted_at IS NULL ) BEGIN SELECT CASE WHEN COALESCE((SELECT qty FROM vendor_stock_levels WHERE business_id = NEW.business_id AND branch_id = NEW.branch_id AND warehouse_id = NEW.warehouse_id AND sku_id = NEW.sku_id AND deleted_at IS NULL LIMIT 1), 0) + 0.000001 < COALESCE((SELECT SUM(qty) FROM v_active_stock_reservations WHERE business_id = NEW.business_id AND branch_id = NEW.branch_id AND warehouse_id = NEW.warehouse_id AND sku_id = NEW.sku_id AND NOT (reservation_domain = 'HARDWARE' AND reservation_id = OLD.id)), 0) + NEW.qty_reserved_milli / 1000.0 THEN RAISE(ABORT, 'STOCK_RESERVATION_CAPACITY_EXCEEDED') END",
-      "END"
-    ]
-  },
-  {
-    "kind": "alter",
-    "alters": [
-      {
-        "table": "business_profile_pages",
-        "column": "slug",
-        "sql": "ALTER TABLE business_profile_pages ADD COLUMN slug TEXT"
-      }
-    ]
-  },
-  {
-    "kind": "batch",
-    "statements": [
-      "CREATE UNIQUE INDEX IF NOT EXISTS ux_business_profile_pages_slug ON business_profile_pages (slug) WHERE slug IS NOT NULL"
-    ]
-  },
-  {
-    "kind": "alter",
-    "alters": [
-      {
-        "table": "sessions",
-        "column": "scope",
-        "sql": "ALTER TABLE sessions ADD COLUMN scope TEXT NOT NULL DEFAULT 'full' CHECK (scope IN ('full', 'signin'))"
-      },
-      {
-        "table": "shop_staff",
-        "column": "company_id",
-        "sql": "ALTER TABLE shop_staff ADD COLUMN company_id TEXT"
-      },
-      {
-        "table": "shop_staff",
-        "column": "password_salt",
-        "sql": "ALTER TABLE shop_staff ADD COLUMN password_salt TEXT"
-      },
-      {
-        "table": "shop_staff",
-        "column": "password_hash",
-        "sql": "ALTER TABLE shop_staff ADD COLUMN password_hash TEXT"
-      },
-      {
-        "table": "shop_staff",
-        "column": "password_set_at",
-        "sql": "ALTER TABLE shop_staff ADD COLUMN password_set_at INTEGER"
-      },
-      {
-        "table": "shop_staff",
-        "column": "contract_end",
-        "sql": "ALTER TABLE shop_staff ADD COLUMN contract_end TEXT"
-      },
-      {
-        "table": "shop_staff",
-        "column": "lock_stage",
-        "sql": "ALTER TABLE shop_staff ADD COLUMN lock_stage INTEGER NOT NULL DEFAULT 0"
-      },
-      {
-        "table": "shop_staff",
-        "column": "failed_attempts",
-        "sql": "ALTER TABLE shop_staff ADD COLUMN failed_attempts INTEGER NOT NULL DEFAULT 0"
-      },
-      {
-        "table": "shop_staff",
-        "column": "locked_until",
-        "sql": "ALTER TABLE shop_staff ADD COLUMN locked_until INTEGER"
-      },
-      {
-        "table": "shop_staff",
-        "column": "permanently_locked",
-        "sql": "ALTER TABLE shop_staff ADD COLUMN permanently_locked INTEGER NOT NULL DEFAULT 0"
-      }
-    ]
-  },
-  {
-    "kind": "batch",
-    "statements": [
-      "CREATE UNIQUE INDEX IF NOT EXISTS idx_shop_staff_company_id ON shop_staff (shop_uid, company_id)",
-      "CREATE TABLE IF NOT EXISTS business_security_settings ( business_id TEXT PRIMARY KEY, device_session_hours INTEGER NOT NULL DEFAULT 720 CHECK (device_session_hours IN (24, 168, 720, 2160)), updated_at TEXT NOT NULL, updated_by TEXT NOT NULL )"
-    ]
-  },
-  {
-    "kind": "alter",
-    "alters": [
-      {
-        "table": "sessions",
-        "column": "last_active_sec",
-        "sql": "ALTER TABLE sessions ADD COLUMN last_active_sec INTEGER"
-      },
-      {
-        "table": "sessions",
-        "column": "risk_tier",
-        "sql": "ALTER TABLE sessions ADD COLUMN risk_tier TEXT NOT NULL DEFAULT 'normal' CHECK (risk_tier IN ('high', 'normal'))"
-      },
-      {
-        "table": "role_assignments",
-        "column": "status",
-        "sql": "ALTER TABLE role_assignments ADD COLUMN status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'suspended', 'revoked'))"
-      },
-      {
-        "table": "role_assignments",
-        "column": "starts_at",
-        "sql": "ALTER TABLE role_assignments ADD COLUMN starts_at TEXT"
-      },
-      {
-        "table": "role_assignments",
-        "column": "expires_at",
-        "sql": "ALTER TABLE role_assignments ADD COLUMN expires_at TEXT"
-      },
-      {
-        "table": "role_assignments",
-        "column": "status_changed_at",
-        "sql": "ALTER TABLE role_assignments ADD COLUMN status_changed_at TEXT"
-      },
-      {
-        "table": "role_assignments",
-        "column": "status_changed_by",
-        "sql": "ALTER TABLE role_assignments ADD COLUMN status_changed_by TEXT"
-      }
-    ]
-  },
-  {
-    "kind": "batch",
-    "statements": [
-      "CREATE TABLE IF NOT EXISTS role_assignment_events ( id TEXT PRIMARY KEY, business_id TEXT NOT NULL, assignment_id TEXT NOT NULL, subject_uid TEXT NOT NULL, role_id TEXT NOT NULL, event_type TEXT NOT NULL CHECK (event_type IN ('created', 'updated', 'suspended', 'revoked', 'reactivated')), from_status TEXT, to_status TEXT NOT NULL, starts_at TEXT, expires_at TEXT, actor_uid TEXT NOT NULL, created_at TEXT NOT NULL )",
-      "CREATE INDEX IF NOT EXISTS idx_role_assignment_events_biz_assignment ON role_assignment_events (business_id, assignment_id, created_at)",
-      "CREATE TRIGGER IF NOT EXISTS trg_businesses_business_type_locked BEFORE UPDATE OF business_type ON businesses FOR EACH ROW WHEN OLD.business_type IS NOT NULL AND TRIM(OLD.business_type) <> '' AND NEW.business_type IS NOT OLD.business_type BEGIN SELECT RAISE(ABORT, 'business_type is permanent: register a separate business for a different type'); END",
-      "CREATE TABLE IF NOT EXISTS business_group_settings ( business_id TEXT PRIMARY KEY, consolidation_enabled INTEGER NOT NULL DEFAULT 0 CHECK (consolidation_enabled IN (0, 1)), updated_by TEXT, updated_at TEXT NOT NULL )",
-      "CREATE TABLE IF NOT EXISTS customer_order_codes ( id TEXT PRIMARY KEY, business_id TEXT NOT NULL, branch_id TEXT NOT NULL DEFAULT 'main', customer_id TEXT NOT NULL, order_id TEXT, code TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'USED', 'VOIDED')), created_by TEXT, created_at TEXT NOT NULL, last_used_at TEXT, UNIQUE (business_id, code) )",
-      "CREATE INDEX IF NOT EXISTS idx_customer_order_codes_customer ON customer_order_codes (business_id, customer_id, created_at DESC)",
-      "CREATE TABLE IF NOT EXISTS customer_order_code_archives ( id TEXT PRIMARY KEY, business_id TEXT NOT NULL, period TEXT NOT NULL, code_count INTEGER NOT NULL, first_used_at TEXT NOT NULL, last_used_at TEXT NOT NULL, payload_gz_b64 TEXT NOT NULL, created_at TEXT NOT NULL )",
-      "CREATE INDEX IF NOT EXISTS idx_order_code_archives_biz ON customer_order_code_archives (business_id, period)",
-      "INSERT OR IGNORE INTO role_permissions (role_id, permission_key, created_at) VALUES ('owner', 'settings.api_credentials', '2026-12-21T00:00:00Z'), ('owner', 'settings.subscription', '2026-12-21T00:00:00Z'), ('owner', 'till.variance_view', '2026-12-21T00:00:00Z'), ('owner', 'group.consolidation_manage', '2026-12-21T00:00:00Z')",
-      "UPDATE sessions SET scope = 'signin' WHERE scope = 'full' AND uid IN ( SELECT uid FROM users WHERE role = 'vendor' AND COALESCE(admin, 0) = 0 )"
-    ]
-  },
-  {
-    "kind": "alter",
-    "alters": [
-      {
-        "table": "sessions",
-        "column": "staff_required",
-        "sql": "ALTER TABLE sessions ADD COLUMN staff_required INTEGER NOT NULL DEFAULT 0"
-      }
-    ]
-  },
-  {
-    "kind": "batch",
-    "statements": [
-      "INSERT OR IGNORE INTO roles (id, business_id, code, name, description, is_system, created_at) VALUES ('hr_manager', NULL, 'hr_manager', 'HR Director / Manager', 'Core job role', 1, '2026-12-23T00:00:00Z'), ('it_admin', NULL, 'it_admin', 'IT & Systems Administrator', 'Core job role', 1, '2026-12-23T00:00:00Z'), ('procurement', NULL, 'procurement', 'Procurement Officer', 'Core job role', 1, '2026-12-23T00:00:00Z'), ('stock_controller', NULL, 'stock_controller', 'Stock / Inventory Controller', 'Core job role', 1, '2026-12-23T00:00:00Z'), ('operations_manager', NULL, 'operations_manager', 'Operations Manager', 'Core job role', 1, '2026-12-23T00:00:00Z'), ('branch_manager', NULL, 'branch_manager', 'Branch / Site Manager', 'Core job role', 1, '2026-12-23T00:00:00Z'), ('supervisor', NULL, 'supervisor', 'Supervisor / Team Lead', 'Core job role', 1, '2026-12-23T00:00:00Z'), ('sales_attendant', NULL, 'sales_attendant', 'Sales Attendant / Frontline Associate', 'Core job role', 1, '2026-12-23T00:00:00Z'), ('customer_service', NULL, 'customer_service', 'Customer Service Officer', 'Core job role', 1, '2026-12-23T00:00:00Z')",
-      "INSERT OR IGNORE INTO role_permissions (role_id, permission_key, created_at) VALUES ('hr_manager', 'staff.manage', '2026-12-23T00:00:00Z'), ('it_admin', 'sync.read', '2026-12-23T00:00:00Z'), ('it_admin', 'sync.write', '2026-12-23T00:00:00Z'), ('operations_manager', 'reports.view', '2026-12-23T00:00:00Z'), ('operations_manager', 'purchases.approve', '2026-12-23T00:00:00Z'), ('branch_manager', 'reports.view', '2026-12-23T00:00:00Z'), ('branch_manager', 'sales.read', '2026-12-23T00:00:00Z'), ('branch_manager', 'shifts.manage', '2026-12-23T00:00:00Z'), ('supervisor', 'shifts.manage', '2026-12-23T00:00:00Z'), ('sales_attendant', 'sales.read', '2026-12-23T00:00:00Z'), ('customer_service', 'sales.read', '2026-12-23T00:00:00Z')"
-    ]
-  },
-  {
-    "kind": "alter",
-    "alters": [
-      {
-        "table": "business_profile_pages",
-        "column": "company_name",
-        "sql": "ALTER TABLE business_profile_pages ADD COLUMN company_name TEXT"
-      },
-      {
-        "table": "business_profile_pages",
-        "column": "logo",
-        "sql": "ALTER TABLE business_profile_pages ADD COLUMN logo TEXT"
-      },
-      {
-        "table": "business_profile_pages",
-        "column": "colors_json",
-        "sql": "ALTER TABLE business_profile_pages ADD COLUMN colors_json TEXT NOT NULL DEFAULT '[]'"
-      },
-      {
-        "table": "business_profile_pages",
-        "column": "details_json",
-        "sql": "ALTER TABLE business_profile_pages ADD COLUMN details_json TEXT NOT NULL DEFAULT '[]'"
-      }
+      "CREATE INDEX IF NOT EXISTS idx_partners_sync_sched ON partners (status, last_feed_sync_at ASC, feed_format, feed_url, id, business_id, branch_id, sync_interval_minutes) WHERE status = 'ACTIVE' AND feed_url IS NOT NULL"
     ]
   },
   {

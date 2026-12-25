@@ -28,3 +28,11 @@ Next step: get explicit approval to build, then release 1 of the batch 3 plan (c
 - Batch 2.1 review and fixes (private): https://claude.ai/artifact/Db3xDdTNUjmhXPxBegXELC
 - Batch 3 screens (private): https://claude.ai/artifact/QZNwJGHkaAeQGE1shF7YtX
 - Batch 3 implementation plan (private): https://claude.ai/artifact/UBtKExrce66nSv8edfripw
+
+## Release 1: read-only standard categories (25 Dec 2026)
+- Branch feat/taxonomy-release-1. Migration 0107 (additive), publish step for platform admins, category browser under More. Not merged, not deployed.
+- After merge: a platform admin presses Publish in the admin console.
+- Recovery: redeploy the previous Worker; it does not read the new tables. Do not drop them.
+- Validation: npm test 1194 pass, 0 fail, 2 skipped; tsc, build, migration check, secret scan PASS; Chromium layout check of the browser at phone, tablet and desktop sizes PASS. Admin Publish button in a browser NOT RUN; native apps NOT RUN; live site NOT RUN.
+- Note: scripts/generate-v2-schema-bootstrap.ts output does not match the committed bootstrap file and breaks local bootstrap. The 0107 block was appended by hand. Do not regenerate the whole file until the script is fixed.
+- Not included yet: Kiswahili translations.
