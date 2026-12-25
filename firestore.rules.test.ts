@@ -47,7 +47,7 @@ test('F-01 admin authorization: claims + admins-record path, legacy email retain
   assert.match(rules, /request\.auth\.token\.admin == true/);
   assert.match(
     rules,
-    /request\.auth\.token\.admin == true\s*&&\s*exists\(\S+admins\/\$\(request\.auth\.uid\)\)\)/,
+    /request\.auth\.token\.admin == true\s*&&\s*exists\(\s*\/databases\/\$\(database\)\/documents\/admins\/\$\(request\.auth\.uid\)\s*\)/,
   );
 
   // The legacy hard-coded email fallback may exist ONLY during the stage-1
