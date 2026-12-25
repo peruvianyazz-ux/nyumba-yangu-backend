@@ -30,7 +30,15 @@
  */
 import fs from 'node:fs';
 import process from 'node:process';
-import * as admin from 'firebase-admin';
+import {
+  applicationDefault,
+  cert,
+  getApps,
+  initializeApp,
+  type App,
+} from 'firebase-admin/app';
+import { getAuth, type UserRecord } from 'firebase-admin/auth';
+import { FieldValue, getFirestore } from 'firebase-admin/firestore';
 
 type Command = 'create-doc' | 'provision' | 'verify' | 'revoke';
 
@@ -47,27 +55,22 @@ function die(msg: string): never {
   process.exit(1);
 }
 
-function initApp(): admin.app.App {
-  if (admin.apps.length > 0) return admin.apps[0]!;
+function initApp(): App {
+  if (getApps().length > 0) return getApps()[0]!;
   const saPath = process.env.SERVICE_ACCOUNT_JSON;
-  return admin.initializeApp(
-    saPath
-      ? {
-          credential: admin.credential.cert(
-            JSON.parse(fs.readFileSync(saPath, 'utf8')) as Record<string, string>,
-          ),
-        }
-      : {},
-  );
+  return initializeApp({
+    credential: saPath
+      ? cert(JSON.parse(fs.readFileSync(saPath, 'utf8')) as Parameters<typeof cert>[0])
+      : applicationDefault(),
+  });
 }
 
 function adminsDoc(uid: string) {
-  return admin.firestore().collection('admins').doc(uid);
+  return getFirestore().collection('admins').doc(uid);
 }
 
-async function getUserOrDie(uid: string): Promise<admin.auth.UserRecord> {
-  return admin
-    .auth()
+async function getUserOrDie(uid: string): Promise<UserRecord> {
+  return getAuth()
     .getUser(uid)
     .catch(() => die(`UID "${uid}" does not resolve to a Firebase Auth user in this project`));
 }
@@ -86,7 +89,7 @@ async function createDoc(uid: string, by: string): Promise<void> {
   }
   await adminsDoc(uid).set({
     uid,
-    grantedAt: admin.firestore.FieldValue.serverTimestamp(),
+    grantedAt: FieldValue.serverTimestamp(),
     grantedBy: by,
   });
   console.log(`OK: created admins/${uid} (for ${user.email ?? 'no email'}, granted by ${by}).`);
@@ -104,10 +107,10 @@ async function provision(uid: string, expectedEmail?: string): Promise<void> {
       `admins/${uid} is missing — run "create-doc" first. Refusing to set the claim without the record.`,
     );
   }
-  await admin.auth().setCustomUserClaims(uid, { ...(user.customClaims ?? {}), admin: true });
+  await getAuth().setCustomUserClaims(uid, { ...(user.customClaims ?? {}), admin: true });
   // Existing ID tokens do not carry the new claim: revoke sessions so the
   // administrator signs in again and receives a token that includes it.
-  await admin.auth().revokeRefreshTokens(uid);
+  await getAuth().revokeRefreshTokens(uid);
   console.log(
     `OK: { admin: true } claim set for ${uid} (${user.email ?? 'no email'}); refresh tokens revoked — the administrator must sign in again.`,
   );
@@ -132,11 +135,16 @@ async function verify(uid: string): Promise<void> {
 }
 
 async function revoke(uid: string): Promise<void> {
+  await getUserOrDie(uid);
+  // Fail closed: remove the Firestore authorization record first. Since
+  // isAdmin() requires BOTH the record and the custom claim, this immediately
+  // denies admin access even if a later Auth operation fails.
+  await adminsDoc(uid).delete();
   const user = await getUserOrDie(uid);
   const { admin: _admin, ...rest } = user.customClaims ?? {};
-  await admin.auth().setCustomUserClaims(uid, rest);
-  await admin.auth().revokeRefreshTokens(uid);
-  console.log(`OK: admin claim removed from ${uid} and refresh tokens revoked.`);
+  await getAuth().setCustomUserClaims(uid, rest);
+  await getAuth().revokeRefreshTokens(uid);
+  console.log(`OK: admin access revoked, refresh tokens revoked, and admins/${uid} deleted.`);
 }
 
 async function main(): Promise<void> {
