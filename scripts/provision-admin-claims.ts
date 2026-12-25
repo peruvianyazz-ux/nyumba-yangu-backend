@@ -135,12 +135,11 @@ async function verify(uid: string): Promise<void> {
 }
 
 async function revoke(uid: string): Promise<void> {
-  await getUserOrDie(uid);
+  const user = await getUserOrDie(uid);
   // Fail closed: remove the Firestore authorization record first. Since
   // isAdmin() requires BOTH the record and the custom claim, this immediately
   // denies admin access even if a later Auth operation fails.
   await adminsDoc(uid).delete();
-  const user = await getUserOrDie(uid);
   const { admin: _admin, ...rest } = user.customClaims ?? {};
   await getAuth().setCustomUserClaims(uid, rest);
   await getAuth().revokeRefreshTokens(uid);
