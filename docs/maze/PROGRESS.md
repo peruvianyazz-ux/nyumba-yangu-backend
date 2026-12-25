@@ -966,3 +966,11 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 ## More tab clean-up and page link name (24 Dec 2026)
 - Done: business type picker and header "Type" button removed once a type is chosen; "Cashier PIN Lock" renamed "Lock till"; "Staff & Till PINs" renamed "Staff"; typed web addresses are converted to a valid page link name. Household switch already hidden from non-admin accounts.
 - Validation (local): npm test 1192 pass, 0 fail, 2 skipped; tsc, build, secret scan PASS; phone-size Chromium check of the More tab (non-admin owner), saving the page and opening it: PASS. Live site NOT RUN.
+
+## Taxonomy batch 1 (24 Dec 2026)
+- Done: category comparison with the app; progress tracker in docs/maze/taxonomy/PROGRESS.md. Owner approval pending.
+- Validation: lint and tests NOT RUN (no code changed).
+
+## Taxonomy release 1 (25 Dec 2026)
+- Built on feat/taxonomy-release-1; details in docs/maze/taxonomy/PROGRESS.md. Waiting for owner merge approval.
+- Validation: npm test 1194 pass, 0 fail, 2 skipped; tsc, build PASS. Live site NOT RUN.

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { StandardCategoriesPanel } from './taxonomy/StandardCategoriesPanel.tsx';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -1507,6 +1508,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
           {/* 1. SUMMARY & P&L */}
           {section === 'summary' && (
             <div className="space-y-5">
+              <StandardCategoriesPanel token={session.token} />
               {/* Primary Financial Strip */}
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 tabular-nums">
                 <div className="bg-white rounded-2xl border border-slate-200 p-4">

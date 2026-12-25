@@ -69,6 +69,7 @@ import {
   X,
   CalendarDays,
   LogOut,
+  Tags,
 } from 'lucide-react';
 import { SearchWidget } from './ui/SearchWidget.tsx';
 import {
@@ -363,6 +364,7 @@ import {
   type PosReceiptData,
 } from './BusinessModals.tsx';
 import { CompanyBrandBanner, CompanyDashboardWidget, useCompanyBranding } from './business/CompanyBrand.tsx';
+import { CategoryBrowser } from './taxonomy/CategoryBrowser.tsx';
 import { StaffRolesCard } from './business/StaffRolesCard.tsx';
 import { brandCssVars } from '../shared/orgRegistry/branding.ts';
 import { OwnerCompanySetup } from './business/OwnerCompanySetup.tsx';
@@ -1064,6 +1066,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   );
 
   const isCashierLocked = Boolean(activeCashier && activeCashier.role === 'cashier');
+  const [categoriesOpen, setCategoriesOpen] = useState(false);
   const { branding, role: signedInRole, reload: reloadBranding } = useCompanyBranding(session.token, activeCashier?.id ?? '');
   const actorRole = activeCashier?.role ?? signedInRole ?? 'owner';
   const isReadOnlyFinanceRole = Boolean(
@@ -18093,6 +18096,15 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
               />
             )}
 
+            {categoriesOpen && !isCashierLocked && (
+              <CategoryBrowser
+                token={session.token}
+                businessKey={session.username}
+                businessTypeName={vertical.gridLabel}
+                onClose={() => setCategoriesOpen(false)}
+              />
+            )}
+
             {/* "MORE" SETTINGS HUB (Crisp, Decluttered, 2-Column Mobile Grid) */}
             {tab === 'more' && !isCashierLocked && (
               <div id="more-hub-section" className="max-w-5xl w-full mx-auto space-y-4 sm:space-y-5">
@@ -18190,6 +18202,15 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       <span className="text-xs font-semibold text-[#0F172A] leading-tight">
                         Lock till
                       </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setCategoriesOpen(true)}
+                      className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] px-3.5 py-3 text-left transition-colors flex items-center gap-2.5 min-h-[54px]"
+                    >
+                      <Tags className="w-4 h-4 shrink-0" strokeWidth={1.5} style={{ color: vertical.theme.primaryHex }} />
+                      <span className="text-xs font-semibold text-[#0F172A] leading-tight">Categories</span>
                     </button>
 
                     {(isWholesalerOrSupplier || incomingB2bOrders.length > 0) && (

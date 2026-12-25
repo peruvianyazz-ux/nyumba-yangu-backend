@@ -1,0 +1,24 @@
+export interface TaxonomyCategory {
+  id: string;
+  parent_id: string | null;
+  name: string;
+  sort: number;
+  item_type: string | null;
+  regulatory_group: string | null;
+  aliases: string[];
+}
+
+export interface TaxonomyCategoriesResponse {
+  published: boolean;
+  version?: string;
+  vertical_id: string;
+  categories: TaxonomyCategory[];
+}
+
+export interface AdminTaxonomyState {
+  version: string;
+  published: boolean;
+  published_at: string | null;
+  matches_app: boolean | null;
+  category_count: number;
+}

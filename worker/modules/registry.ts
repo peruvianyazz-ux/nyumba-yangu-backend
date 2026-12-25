@@ -87,6 +87,7 @@ import { adMarketplaceModule } from './adMarketplace/routes.ts';
 import { entitlementsModule } from './entitlements/routes.ts';
 import { marketplaceProductReviewsModule } from './marketplaceReviews/routes.ts';
 import { businessProfilePageModule } from './businessProfilePage/routes.ts';
+import { taxonomyModule } from './taxonomy/routes.ts';
 
 // Architecture rule: pure logic lives in src/shared, I/O lives only in worker modules.
 
@@ -291,6 +292,7 @@ export function getModuleRouter(env: Env): ModuleRouter {
 }
 
 registerModule(healthModule);
+registerModule(taxonomyModule);
 registerModule(migrationBackfillModule);
 registerModule(businessSyncModule);
 registerModule(devicesSyncModule);

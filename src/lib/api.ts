@@ -1,3 +1,4 @@
+import type { AdminTaxonomyState, TaxonomyCategoriesResponse } from '../shared/taxonomy/types.ts';
 import type {
   ActiveSessionInfo,
   AdTierId,
@@ -2188,6 +2189,14 @@ export const api = {
       unmatched: number;
       events: PosConnectorStatus['events'];
     }>('POST', '/api/business/pos/sync', { events }, null, { 'x-store-key': posApiKey }),
+
+  // Standard categories (read only for businesses)
+  taxonomyCategories: (token: string | null) =>
+    requestJson<TaxonomyCategoriesResponse>('GET', '/api/v2/business/taxonomy/categories', undefined, token),
+  adminTaxonomy: (token: string | null) =>
+    requestJson<AdminTaxonomyState>('GET', '/api/v2/admin/taxonomy', undefined, token),
+  adminPublishTaxonomy: (token: string | null) =>
+    requestJson<AdminTaxonomyState>('POST', '/api/v2/admin/taxonomy/publish', {}, token),
 
   // Admin API (strict username + email directory ONLY; zero private inspection)
   adminOverview: (token: string | null) =>
