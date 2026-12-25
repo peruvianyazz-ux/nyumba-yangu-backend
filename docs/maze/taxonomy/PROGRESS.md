@@ -5,8 +5,8 @@ Branch: docs/taxonomy-batch-1. Ask before any merge or deploy. Batches 1-3 are d
 | Batch | Work | Status |
 |---|---|---|
 | 1 | Compare category lists with app; owner approves | APPROVED 24 Dec (all 3 decisions) |
-| 2 | Database design and migration plan | Owner supplied Batch 2.1 design; review with fixes WAITING FOR APPROVAL |
-| 3 | Screen designs and rollout plan | not started |
+| 2 | Database design and migration plan | APPROVED (Batch 2.1 with six fixes) |
+| 3 | Screen designs and rollout plan | Written; WAITING FOR "start building" (25 Dec) |
 | 4 | Category foundation and business templates | not started |
 | 5 | Business customisation, existing products, bulk classification | not started |
 | 6 | Brands | not started |
@@ -17,7 +17,7 @@ Branch: docs/taxonomy-batch-1. Ask before any merge or deploy. Batches 1-3 are d
 | 11 | Regulated goods and tax classes (needs legal check) | not started |
 | 12 | Reports, taxonomy updates, final checks | not started |
 
-Next step: get approval of the Batch 2.1 fixes (private doc below), then start batch 3. The owner holds the Batch 2.1 PDF; ask them to attach it in a new session.
+Next step: get explicit approval to build, then release 1 of the batch 3 plan (core tables and read-only standard categories). Ask before every merge. The plan groups work into releases 1-9; use it instead of rows 4-12 above.
 
 ## Owner decisions (24 Dec 2026)
 - Add a new product-category field; leave the existing `category` field and tax behaviour unchanged.
@@ -26,3 +26,5 @@ Next step: get approval of the Batch 2.1 fixes (private doc below), then start b
 - Repository is public: keep the specification, detailed designs and any security findings out of it.
 - Batch 2 design doc (private): https://claude.ai/artifact/8Gitjd2CQEzJ4N3KKic8N5
 - Batch 2.1 review and fixes (private): https://claude.ai/artifact/Db3xDdTNUjmhXPxBegXELC
+- Batch 3 screens (private): https://claude.ai/artifact/QZNwJGHkaAeQGE1shF7YtX
+- Batch 3 implementation plan (private): https://claude.ai/artifact/UBtKExrce66nSv8edfripw
