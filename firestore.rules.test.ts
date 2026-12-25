@@ -40,12 +40,9 @@ test('firestore.rules enforces Eight Pillars and Dirty Dozen protections', () =>
 
 test('F-01 admin authorization requires claim and admin record; no email fallback', () => {
   const rules = fs.readFileSync(rulesPath, 'utf8');
-  assert.match(rules, /request\\.auth\\.token\\.admin == true/);
-  assert.match(
-    rules,
-    /exists\\(\\/databases\\/\\$\\(database\\)\\/documents\\/admins\\/\\$\\(request\\.auth\\.uid\\)\\)/,
-  );
-  assert.doesNotMatch(rules, /mazeverif@gmail\\.com/);
-  assert.doesNotMatch(rules, /request\\.auth\\.token\\.email\\s*==/);
-  assert.doesNotMatch(rules, /LEGACY-F01/);
+  assert.ok(rules.includes('request.auth.token.admin == true'));
+  assert.ok(rules.includes('exists(/databases/$(database)/documents/admins/$(request.auth.uid))'));
+  assert.ok(!rules.includes('mazeverif@gmail.com'));
+  assert.ok(!rules.includes('request.auth.token.email =='));
+  assert.ok(!rules.includes('LEGACY-F01'));
 });
