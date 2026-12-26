@@ -20,7 +20,6 @@ import {
   isTestAccountUid,
   isTestAccountUsername,
   TEST_ACCOUNT_COUNT,
-  TEST_ACCOUNT_DEFAULT_PASSWORD,
   type TestAccountsStatusResponse,
 } from '../src/shared/testAccounts.ts';
 import {
@@ -36,6 +35,7 @@ import {
   dummyPasswordCheck,
   hashPasswordArgon2id,
   verifyPasswordHash,
+  constantTimeEqualText,
 } from '../src/shared/passwordHash.ts';
 import {
   computeBufferedPublicUnits,
@@ -2106,6 +2106,12 @@ export class HouseholdStore {
     assertTestAccountEnabledForAuth(user.uid);
     if (user.approved === false) {
       return { user: null, error: 'Your account is awaiting admin approval.' };
+    }
+    if (isTestAccountUid(user.uid) && classifyRuntimeEnvironment().isProduction) {
+      const configuredPassword = String(process.env.DEV_ACCOUNTS_PASSWORD || '');
+      if (!constantTimeEqualText(password || '', configuredPassword)) {
+        return { user: null, error: WRONG_LOGIN };
+      }
     }
     const { ok, needsUpgrade } = await verifyPasswordHash(password || '', user, legacyPbkdf2Verifier);
     if (!ok) {
@@ -7706,7 +7712,7 @@ export class HouseholdStore {
   }
 
   async adminGetTestAccounts(user: StoredUserRecord): Promise<TestAccountsStatusResponse> {
-    const classified = assertTestAccountsAllowed();
+    assertTestAccountsAllowed();
     this.requireAdmin(user);
     const specs = buildTestAccountSpecs();
     const userMap = await this.usersByUids(specs.map((s) => s.uid));
@@ -7797,9 +7803,6 @@ export class HouseholdStore {
       ok: true,
       active_count: activeCount,
       total_count: TEST_ACCOUNT_COUNT,
-      ...(classified.isLocalOrTest
-        ? { default_password_hint: TEST_ACCOUNT_DEFAULT_PASSWORD }
-        : {}),
       accounts,
       data_counts: {
         vendor_listings: totalListings,
@@ -8008,12 +8011,23 @@ export class HouseholdStore {
       return this.adminGetTestAccounts(user);
     }
 
-    // action === 'launch' -> authorize or relaunch dev1..dev20
-    assertTestAccountProvisioningAllowed(TEST_ACCOUNT_DEFAULT_PASSWORD);
+    // action === 'launch' -> authorize or relaunch dev1..dev21.
+    // Production credentials come only from the server/Worker secret environment.
+    const runtime = classifyRuntimeEnvironment();
+    const accountPassword = String(
+      process.env.DEV_ACCOUNTS_PASSWORD ||
+      (runtime.isLocalOrTest ? 'local-only-test-account-password' : '')
+    );
+    if (accountPassword.length < 16 || accountPassword.length > 200) {
+      throw new ApiError(503, 'Configure DEV_ACCOUNTS_PASSWORD (16–200 characters) in the production secret store before activating Dev accounts.', 'MISSING_SECURITY_SECRET');
+    }
+    assertTestAccountProvisioningAllowed(accountPassword);
     await this.ensureShardedAuth();
-    await this.purgeLegacyPitchData(true);
-    await this.kv.setEx(LEGACY_PITCH_PURGE_KEY, nowUtcIso(), 86_400 * 365 * 5);
-    this.legacyPitchPurged = true;
+    if (!runtime.isProduction) {
+      await this.purgeLegacyPitchData(true);
+      await this.kv.setEx(LEGACY_PITCH_PURGE_KEY, nowUtcIso(), 86_400 * 365 * 5);
+      this.legacyPitchPurged = true;
+    }
 
     const specs = buildTestAccountSpecs();
     const conflictUidLookup = await this.kv.getMany(specs.map((s) => unameIdxKey(s.username)));
@@ -8033,7 +8047,7 @@ export class HouseholdStore {
     const hashedSpecs = await Promise.all(
       specs.map(async (spec) => ({
         spec,
-        hash: await hashPasswordArgon2id(TEST_ACCOUNT_DEFAULT_PASSWORD),
+        hash: await hashPasswordArgon2id(accountPassword),
       }))
     );
 
