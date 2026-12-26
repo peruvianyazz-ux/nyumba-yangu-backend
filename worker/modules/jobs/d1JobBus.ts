@@ -18,6 +18,7 @@ type D1Statement = ReturnType<Env['DB']['prepare']>;
 const MAX_LIST_LIMIT = 100;
 const MAX_CLAIM_LIMIT = 10;
 const MAX_BATCH_SIZE = 50;
+const ENQUEUE_LOOKUP_CHUNK_SIZE = 24;
 
 function makeJobId(): string {
   const rand =
@@ -141,14 +142,49 @@ export class D1JobBus implements JobBus {
   async enqueueBatch<T extends Record<string, unknown>>(
     inputs: Array<EnqueueJobInput<T>>
   ): Promise<EnqueueJobResult[]> {
+    const result = await this.enqueueBatchInternal(inputs, []);
+    return result.jobs;
+  }
+
+  /**
+   * Atomically commits caller-owned sidecar statements with the queued jobs.
+   * Sidecar batches are limited to one lookup chunk so every statement shares
+   * the same D1 transaction and the returned sidecar results remain indexable.
+   */
+  async enqueueBatchWithSidecar<T extends Record<string, unknown>>(
+    inputs: Array<EnqueueJobInput<T>>,
+    sidecarStatements: D1Statement[]
+  ): Promise<{ jobs: EnqueueJobResult[]; sidecarResults: unknown[] }> {
+    if (inputs.length > ENQUEUE_LOOKUP_CHUNK_SIZE) {
+      throw new RangeError(
+        `enqueueBatchWithSidecar accepts at most ${ENQUEUE_LOOKUP_CHUNK_SIZE} jobs per atomic sidecar batch.`
+      );
+    }
+    if (sidecarStatements.length > 0 && typeof this.db.batch !== 'function') {
+      throw new Error('Atomic sidecar enqueue requires D1 batch support.');
+    }
+    return this.enqueueBatchInternal(inputs, sidecarStatements);
+  }
+
+  private async enqueueBatchInternal<T extends Record<string, unknown>>(
+    inputs: Array<EnqueueJobInput<T>>,
+    sidecarStatements: D1Statement[]
+  ): Promise<{ jobs: EnqueueJobResult[]; sidecarResults: unknown[] }> {
     if (inputs.length > MAX_BATCH_SIZE) {
       throw new RangeError(`enqueueBatch accepts at most ${MAX_BATCH_SIZE} jobs per call.`);
     }
-    const boundedInputs = inputs;
-    if (boundedInputs.length === 0) return [];
+    if (inputs.length === 0) {
+      if (sidecarStatements.length > 0) {
+        if (typeof this.db.batch !== 'function') {
+          throw new Error('Atomic sidecar enqueue requires D1 batch support.');
+        }
+        return { jobs: [], sidecarResults: await this.db.batch(sidecarStatements) };
+      }
+      return { jobs: [], sidecarResults: [] };
+    }
 
     const nowIso = new Date().toISOString();
-    const prepared = boundedInputs.map((input) => {
+    const prepared = inputs.map((input) => {
       const businessId = cleanBusinessId(input.business_id);
       const branchId = cleanBranchId(input.branch_id);
       const idempotencyKey = cleanIdempotencyKey(input.idempotency_key);
@@ -193,10 +229,9 @@ export class D1JobBus implements JobBus {
     });
 
     const out: EnqueueJobResult[] = new Array(prepared.length);
-    // 24 tenant tuples keep even a cross-business batch below D1's 100-bind limit.
-    const LOOKUP_CHUNK_SIZE = 24;
-    for (let offset = 0; offset < prepared.length; offset += LOOKUP_CHUNK_SIZE) {
-      const chunk = prepared.slice(offset, offset + LOOKUP_CHUNK_SIZE);
+    let sidecarResults: unknown[] = [];
+    for (let offset = 0; offset < prepared.length; offset += ENQUEUE_LOOKUP_CHUNK_SIZE) {
+      const chunk = prepared.slice(offset, offset + ENQUEUE_LOOKUP_CHUNK_SIZE);
       const lookupKeys = chunk.map((item) =>
         JSON.parse(item.key) as [string, JobRecord['type'], string]
       );
@@ -213,38 +248,61 @@ export class D1JobBus implements JobBus {
            AND (${lookupClauses.join(' OR ')})`
       ).bind(...lookupBusinessIds, ...lookupBindings);
 
-      let rows: JobRecord[];
       if (typeof this.db.batch === 'function') {
+        const prefixStatements = offset === 0 ? sidecarStatements : [];
         const batchResults = await this.db.batch([
+          ...prefixStatements,
           ...chunk.map((item) => item.statement),
           lookupStatement,
         ]);
-        const lookupResult = batchResults[batchResults.length - 1] as { results?: JobRecord[] } | undefined;
-        rows = lookupResult?.results || [];
+        const lookupIndex = prefixStatements.length + chunk.length;
+        const lookupResult = batchResults[lookupIndex] as { results?: JobRecord[] } | undefined;
+        if (offset === 0) {
+          sidecarResults = batchResults.slice(0, prefixStatements.length);
+        }
+        const rows = lookupResult?.results || [];
+        const rowsByKey = new Map(
+          rows.map((row) => [
+            JSON.stringify([row.business_id, row.type, row.idempotency_key]),
+            row,
+          ])
+        );
+        const freshIds = new Set(chunk.map((item) => item.id));
+        const seenKeys = new Set<string>();
+        for (let i = 0; i < chunk.length; i += 1) {
+          const item = chunk[i];
+          const job = rowsByKey.get(item.key);
+          if (!job) throw new Error('Failed to persist or retrieve enqueued job.');
+          const deduplicated = !freshIds.has(job.id) || seenKeys.has(item.key);
+          seenKeys.add(item.key);
+          out[offset + i] = { job, deduplicated };
+        }
       } else {
+        if (sidecarStatements.length > 0) {
+          throw new Error('Atomic sidecar enqueue requires D1 batch support.');
+        }
         for (const item of chunk) await item.statement.run();
         const lookupResult = await lookupStatement.all<JobRecord>();
-        rows = lookupResult.results || [];
-      }
-
-      const rowsByKey = new Map(
-        rows.map((row) => [
-          JSON.stringify([row.business_id, row.type, row.idempotency_key]),
-          row,
-        ])
-      );
-      const freshIds = new Set(chunk.map((item) => item.id));
-      const seenKeys = new Set<string>();
-      for (let i = 0; i < chunk.length; i += 1) {
-        const item = chunk[i];
-        const job = rowsByKey.get(item.key);
-        if (!job) throw new Error('Failed to persist or retrieve enqueued job.');
-        const deduplicated = !freshIds.has(job.id) || seenKeys.has(item.key);
-        seenKeys.add(item.key);
-        out[offset + i] = { job, deduplicated };
+        const rows = lookupResult.results || [];
+        const rowsByKey = new Map(
+          rows.map((row) => [
+            JSON.stringify([row.business_id, row.type, row.idempotency_key]),
+            row,
+          ])
+        );
+        const freshIds = new Set(chunk.map((item) => item.id));
+        const seenKeys = new Set<string>();
+        for (let i = 0; i < chunk.length; i += 1) {
+          const item = chunk[i];
+          const job = rowsByKey.get(item.key);
+          if (!job) throw new Error('Failed to persist or retrieve enqueued job.');
+          const deduplicated = !freshIds.has(job.id) || seenKeys.has(item.key);
+          seenKeys.add(item.key);
+          out[offset + i] = { job, deduplicated };
+        }
       }
     }
-    return out;
+    return { jobs: out, sidecarResults };
   }
 
   async getById(jobId: string, businessId?: string, branchId?: string): Promise<JobRecord | null> {

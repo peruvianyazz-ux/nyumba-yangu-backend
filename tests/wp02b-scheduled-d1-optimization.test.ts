@@ -8,7 +8,7 @@ import { D1JobBus } from '../worker/modules/jobs/d1JobBus.ts';
 import { runScheduledJobsBatch } from '../worker/modules/jobs/scheduled.ts';
 import { enqueueMonthlyModelBacktestJobs } from '../worker/modules/modelGovernance/monthlyBacktestJob.ts';
 import { enqueueDuePartnerFeedSyncJobs } from '../worker/modules/partnerAffiliate/jobs.ts';
-import { enqueuePeriodicPriceAlertEvalJobs } from '../worker/modules/priceIntelligence/alertJob.ts';
+import { enqueuePeriodicPriceAlertEvalJobs, runPriceAlertEvaluation } from '../worker/modules/priceIntelligence/alertJob.ts';
 import { applySqliteMigrations } from './helpers/sqliteMigrations.ts';
 
 interface SqlMetrics {
@@ -564,6 +564,184 @@ test('3. Price alerts: hourly deduplication skips redundant writes without suppr
   // Next hour (12:00) creates a fresh hourly sweep statement cleanly
   const stmtsNextHour = await enqueuePeriodicPriceAlertEvalJobs(db as Env['DB'], '2026-12-14T12:00:00.000Z');
   assert.equal(stmtsNextHour.length, 1);
+});
+
+test('3b. Price alert inline dispatch batches delivery writes and notification jobs', async () => {
+  const sqlite = new DatabaseSync(':memory:');
+  applySqliteMigrations(sqlite);
+  const { db, metrics, resetMetrics } = createInstrumentedD1(sqlite);
+  const env = makeTestEnv(db);
+  const nowIso = '2026-12-14T13:00:00.000Z';
+
+  sqlite.prepare(
+    `INSERT INTO canonical_catalog (id, name, canonical_key, department, category, unit, ref_price)
+     VALUES ('can_alert_batch', 'Synthetic Alert Batch Product', 'synthetic_alert_batch', 'Food', 'Grains', 'unit', 400)`
+  ).run();
+  sqlite.prepare(
+    `INSERT INTO vendor_listings (
+      id, vendor_uid, vendor_username, shop_name, county, town, exact_location,
+      product, category, unit, price, units_remaining, updated, canonical_id, verified_b2b_supplier
+    ) VALUES ('lst_alert_batch', 'seller_batch', 'sellerbatch', 'Nairobi Batch Grocer', 'Nairobi', 'Westlands', 'Mall',
+      'Synthetic Alert Batch Product', 'Grains', 'unit', 340, 20, ?, 'can_alert_batch', 1)`
+  ).run(nowIso);
+
+  for (let index = 1; index <= 12; index += 1) {
+    const suffix = String(index).padStart(2, '0');
+    const channel = index % 2 === 0 ? 'email' : 'sms';
+    const contact = channel === 'email'
+      ? `buyer${suffix}@example.test`
+      : `+2547000000${suffix}`;
+    sqlite.prepare(
+      `INSERT INTO price_alerts (
+        id, business_id, branch_id, owner_uid, canonical_id, product_name_snapshot,
+        alert_type, target_price_minor, baseline_price_minor, county, channel, recipient_contact,
+        status, created_at, updated_at
+      ) VALUES (?, '__consumer__', 'main', ?, 'can_alert_batch', 'Synthetic Alert Batch Product',
+        'TARGET_PRICE', 35000, 40000, 'Nairobi', ?, ?, 'ACTIVE', ?, ?)`
+    ).run(`alert_batch_${suffix}`, `buyer_batch_${suffix}`, channel, contact, nowIso, nowIso);
+  }
+
+  resetMetrics();
+  const result = await runPriceAlertEvaluation(env, {
+    dispatchMode: 'inline',
+    nowIso,
+    limit: 20,
+  });
+  assert.equal(result.evaluated_alerts, 12);
+  assert.equal(result.triggered_count, 12);
+  assert.equal(result.delivered_inline, 12);
+  assert.equal(result.triggers.length, 12);
+  assert.equal(metrics.batchCalls, 1, 'one atomic D1 batch should commit delivery rows, alert updates and notification jobs for 12 triggers');
+  assert.ok(metrics.queriesExecuted <= 30, `expected bounded SQL statement count for 12 triggers, got ${metrics.queriesExecuted}`);
+
+  const deliveries = sqlite.prepare(
+    'SELECT id, alert_id, idempotency_key FROM price_alert_deliveries ORDER BY alert_id'
+  ).all() as Array<{ id: string; alert_id: string; idempotency_key: string }>;
+  assert.equal(deliveries.length, 12);
+  assert.equal(new Set(deliveries.map((row) => row.idempotency_key)).size, 12);
+  assert.deepEqual(
+    [...result.triggers.map((trigger) => trigger.delivery_id)].sort(),
+    deliveries.map((row) => row.id).sort(),
+    'every returned trigger must point to its persisted delivery row',
+  );
+
+  const notificationJobs = sqlite.prepare(
+    `SELECT type, idempotency_key FROM jobs
+     WHERE type IN ('notify_email', 'notify_sms') ORDER BY id`
+  ).all() as Array<{ type: string; idempotency_key: string }>;
+  assert.equal(notificationJobs.length, 12);
+  assert.equal(notificationJobs.filter((job) => job.type === 'notify_email').length, 6);
+  assert.equal(notificationJobs.filter((job) => job.type === 'notify_sms').length, 6);
+  assert.equal(new Set(notificationJobs.map((job) => job.idempotency_key)).size, 12);
+
+  const updatedAlerts = sqlite.prepare(
+    'SELECT COUNT(*) AS count FROM price_alerts WHERE last_triggered_at = ? AND last_notified_price_minor IS NOT NULL'
+  ).get(nowIso) as { count: number };
+  assert.equal(updatedAlerts.count, 12);
+  sqlite.close();
+});
+
+test('3c. Price alert inline dispatch falls back to the original per-trigger path when a D1 batch fails', async () => {
+  const sqlite = new DatabaseSync(':memory:');
+  applySqliteMigrations(sqlite);
+  const { db, metrics, resetMetrics } = createInstrumentedD1(sqlite);
+  const originalBatch = db.batch.bind(db);
+  let failNextBatch = true;
+  const wrappedDb = new Proxy(db, {
+    get(target, property) {
+      if (property === 'batch') {
+        return async (statements: Parameters<typeof target.batch>[0]) => {
+          if (failNextBatch) {
+            failNextBatch = false;
+            throw new Error('injected batch failure');
+          }
+          return originalBatch(statements);
+        };
+      }
+      const value = Reflect.get(target, property, target);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+  const env = makeTestEnv(wrappedDb);
+  const nowIso = '2026-12-14T14:00:00.000Z';
+
+  sqlite.prepare(
+    `INSERT INTO canonical_catalog (id, name, canonical_key, department, category, unit, ref_price)
+     VALUES ('can_alert_fallback', 'Synthetic Alert Fallback Product', 'synthetic_alert_fallback', 'Food', 'Grains', 'unit', 400)`
+  ).run();
+  sqlite.prepare(
+    `INSERT INTO vendor_listings (
+      id, vendor_uid, vendor_username, shop_name, county, town, exact_location,
+      product, category, unit, price, units_remaining, updated, canonical_id, verified_b2b_supplier
+    ) VALUES ('lst_alert_fallback', 'seller_fallback', 'sellerfallback', 'Nairobi Fallback Grocer', 'Nairobi', 'Westlands', 'Mall',
+      'Synthetic Alert Fallback Product', 'Grains', 'unit', 340, 20, ?, 'can_alert_fallback', 1)`
+  ).run(nowIso);
+  for (let index = 1; index <= 3; index += 1) {
+    const suffix = String(index).padStart(2, '0');
+    sqlite.prepare(
+      `INSERT INTO price_alerts (
+        id, business_id, branch_id, owner_uid, canonical_id, product_name_snapshot,
+        alert_type, target_price_minor, baseline_price_minor, county, channel, recipient_contact,
+        status, created_at, updated_at
+      ) VALUES (?, '__consumer__', 'main', ?, 'can_alert_fallback', 'Synthetic Alert Fallback Product',
+        'TARGET_PRICE', 35000, 40000, 'Nairobi', 'email', ?, 'ACTIVE', ?, ?)`
+    ).run(
+      `alert_fallback_${suffix}`,
+      `buyer_fallback_${suffix}`,
+      `fallback${suffix}@example.test`,
+      nowIso,
+      nowIso
+    );
+  }
+
+  resetMetrics();
+  const result = await runPriceAlertEvaluation(env, {
+    dispatchMode: 'inline',
+    nowIso,
+    limit: 10,
+  });
+  assert.equal(result.triggered_count, 3);
+  assert.equal(result.delivered_inline, 3);
+  assert.equal(metrics.batchCalls, 0, 'failed batch should fall back to per-trigger statements without retrying a batch');
+
+  const deliveries = sqlite.prepare(
+    'SELECT COUNT(*) AS count FROM price_alert_deliveries'
+  ).get() as { count: number };
+  const jobs = sqlite.prepare(
+    "SELECT COUNT(*) AS count FROM jobs WHERE type = 'notify_email'"
+  ).get() as { count: number };
+  assert.equal(deliveries.count, 3);
+  assert.equal(jobs.count, 3);
+  sqlite.close();
+});
+
+test('D1JobBus sidecar statements and queued jobs commit atomically', async () => {
+  const sqlite = new DatabaseSync(':memory:');
+  applySqliteMigrations(sqlite);
+  const { db } = createInstrumentedD1(sqlite);
+  sqlite.exec('CREATE TABLE sidecar_atomic_test (id TEXT PRIMARY KEY)');
+  const bus = new D1JobBus(db as unknown as Env['DB']);
+  const baseInput = {
+    business_id: 'biz-sidecar',
+    branch_id: 'main',
+    type: 'notify_email' as const,
+    payload: { to: 'atomic@example.test', subject: 'Atomic', body: 'Test' },
+  };
+
+  await bus.enqueueBatchWithSidecar(
+    [{ ...baseInput, idempotency_key: 'sidecar-atomic-success' }],
+    [db.prepare('INSERT INTO sidecar_atomic_test (id) VALUES (?)').bind('only-row')]
+  );
+  assert.equal((sqlite.prepare('SELECT COUNT(*) AS count FROM sidecar_atomic_test').get() as { count: number }).count, 1);
+  assert.equal((sqlite.prepare("SELECT COUNT(*) AS count FROM jobs WHERE idempotency_key = 'sidecar-atomic-success'").get() as { count: number }).count, 1);
+
+  await assert.rejects(() => bus.enqueueBatchWithSidecar(
+    [{ ...baseInput, idempotency_key: 'sidecar-atomic-rollback' }],
+    [db.prepare('INSERT INTO sidecar_atomic_test (id) VALUES (?)').bind('only-row')]
+  ));
+  assert.equal((sqlite.prepare('SELECT COUNT(*) AS count FROM sidecar_atomic_test').get() as { count: number }).count, 1);
+  assert.equal((sqlite.prepare("SELECT COUNT(*) AS count FROM jobs WHERE idempotency_key = 'sidecar-atomic-rollback'").get() as { count: number }).count, 0);
+  sqlite.close();
 });
 
 test('4. D1JobBus concurrent job claiming is atomic, ordered, and prevents duplicate claims across workers', async () => {
