@@ -2124,12 +2124,6 @@ export class HouseholdStore {
     if (user.approved === false) {
       return { user: null, error: 'Your account is awaiting admin approval.' };
     }
-    if (isTestAccountUid(user.uid) && classifyRuntimeEnvironment().isProduction) {
-      const configuredPassword = String(process.env.DEV_ACCOUNTS_PASSWORD || '');
-      if (!constantTimeEqualText(password || '', configuredPassword)) {
-        return { user: null, error: WRONG_LOGIN };
-      }
-    }
     const { ok, needsUpgrade } = await verifyPasswordHash(password || '', user, legacyPbkdf2Verifier);
     if (!ok) {
       return { user: null, error: WRONG_LOGIN };
