@@ -2092,6 +2092,22 @@ export class HouseholdStore {
     return mailerMode() === 'smtp' && !user.email_verified && !user.pending;
   }
 
+  private async assertProductionDevAccountsActivated(uid?: string | null): Promise<void> {
+    if (!isTestAccountUid(uid) || !classifyRuntimeEnvironment().isProduction) return;
+    const password = String(process.env.DEV_ACCOUNTS_PASSWORD || '');
+    const expected = password
+      ? crypto.createHash('sha256').update(password, 'utf8').digest('hex')
+      : '';
+    const stored = await this.kv.get('dev_accounts:production_password_fingerprint');
+    if (!expected || !stored || !constantTimeEqualText(stored, expected)) {
+      throw new ApiError(
+        403,
+        'Development test accounts have not been activated with the current production secret.',
+        'TEST_ACCOUNTS_DISABLED_IN_PRODUCTION'
+      );
+    }
+  }
+
   async verifyCredentials(
     username: string,
     password: string,
@@ -2104,6 +2120,7 @@ export class HouseholdStore {
       return { user: null, error: WRONG_LOGIN };
     }
     assertTestAccountEnabledForAuth(user.uid);
+    await this.assertProductionDevAccountsActivated(user.uid);
     if (user.approved === false) {
       return { user: null, error: 'Your account is awaiting admin approval.' };
     }
@@ -2248,6 +2265,7 @@ export class HouseholdStore {
       user = await this.findUserRecord(rec.user);
     }
     assertTestAccountEnabledForAuth(user?.uid);
+    await this.assertProductionDevAccountsActivated(user?.uid);
     return user;
   }
 
@@ -2438,6 +2456,7 @@ export class HouseholdStore {
 
     if (existing) {
       assertTestAccountEnabledForAuth(existing.uid);
+      await this.assertProductionDevAccountsActivated(existing.uid);
       if (existing.approved === false) {
         throw new ApiError(403, 'Your account is awaiting admin approval.');
       }
@@ -8112,10 +8131,15 @@ export class HouseholdStore {
             auth_provider: 'password',
             has_local_password: true,
           };
+      if (runtime.isProduction) await this.dropTokensForUid(spec.uid);
       await this.kv.set(USER_RECORD_PREFIX + spec.uid, JSON.stringify(nextUser));
       await this.syncUserDirectories(prev, nextUser);
     }
 
+    if (runtime.isProduction) {
+      const fingerprint = crypto.createHash('sha256').update(accountPassword, 'utf8').digest('hex');
+      await this.kv.set('dev_accounts:production_password_fingerprint', fingerprint);
+    }
     await this.kv.bump(VENDOR_REV_KEY);
     return this.adminGetTestAccounts(user);
   }
