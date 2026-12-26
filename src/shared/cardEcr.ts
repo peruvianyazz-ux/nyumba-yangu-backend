@@ -10,6 +10,11 @@ import type {
   UnifiedCardPaymentResult,
 } from './types.ts';
 import { SecuritySecretError } from './runtimeEnv.ts';
+import {
+  generateWebhookHandle,
+  sanitizeWebhookAuthMode,
+  type WebhookAuthMode,
+} from './webhookAuth.ts';
 
 export interface CardCryptoOptions {
   requireExplicitKek?: boolean;
@@ -291,7 +296,15 @@ export function sanitizePublicCardEcrConfig(
   const hasKey = Boolean(secrets?.api_key || stored?.has_api_key);
   const hasSecret = Boolean(secrets?.api_secret || stored?.has_api_secret);
   const webhookToken = String(stored?.webhook_token || '').trim().slice(0, 64);
-  const callbackPath = webhookToken ? `/api/card/ecr-callback/${webhookToken}` : '';
+  // F-07: token mode keeps the (provider-compatible) token in the callback path;
+  // hmac mode puts a non-secret handle in the path and authenticates via HMAC headers.
+  const authMode: WebhookAuthMode = sanitizeWebhookAuthMode(stored?.auth_mode);
+  const webhookHandle =
+    authMode === 'hmac'
+      ? String(stored?.webhook_handle || '').trim().slice(0, 64) || generateWebhookHandle()
+      : '';
+  const pathSegment = authMode === 'hmac' ? webhookHandle : webhookToken;
+  const callbackPath = pathSegment ? `/api/card/ecr-callback/${pathSegment}` : '';
   const cleanBase = String(baseUrl || '').replace(/\/+$/, '');
   const callbackUrl = callbackPath
     ? cleanBase
@@ -338,6 +351,9 @@ export function sanitizePublicCardEcrConfig(
         ? { api_key_masked: stored.api_key_masked }
         : {}),
     ...(webhookToken ? { webhook_token: webhookToken } : {}),
+    ...(authMode !== 'token' ? { auth_mode: authMode } : {}),
+    ...(webhookHandle ? { webhook_handle: webhookHandle } : {}),
+    ...(stored?.webhook_token_rotated_at ? { webhook_token_rotated_at: stored.webhook_token_rotated_at } : {}),
     ...(callbackUrl ? { callback_url: callbackUrl } : {}),
     updated: stored?.updated || '',
   };
@@ -665,4 +681,3 @@ export async function queryCloudEcrChargeStatus(params: {
 
   return { supported: false, pending: true };
 }
-
