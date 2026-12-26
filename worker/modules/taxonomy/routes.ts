@@ -1,7 +1,7 @@
 import type { Env } from '../../index.ts';
 import type { WorkerModule } from '../registry.ts';
 import { jsonResponse, requireBusiness, requirePlatformAdmin } from '../_shared/guards.ts';
-import { normalizeBusinessVerticalId } from '../../../src/shared/businessVerticals.ts';
+import { businessVertical, registerProductCategoryRoutes } from './productRoutes.ts';
 import {
   GLOBAL_TAXONOMY,
   GLOBAL_TAXONOMY_VERSION,
@@ -60,19 +60,12 @@ async function publish(env: Env, adminUid: string, checksum: string): Promise<vo
 export const taxonomyModule: WorkerModule = {
   name: 'taxonomy',
   register(router) {
+    registerProductCategoryRoutes(router);
+
     // Read only: the published categories for this business's type.
     router.get('/api/v2/business/taxonomy/categories', async ({ request, env }) => {
       const ctx = await requireBusiness(request, env);
-      const owner = await env.DB.prepare('SELECT vendor_profile FROM users WHERE uid = ? LIMIT 1')
-        .bind(ctx.business_id)
-        .first<{ vendor_profile: string | null }>();
-      let businessType: unknown;
-      try {
-        businessType = JSON.parse(owner?.vendor_profile || '{}').business_type;
-      } catch {
-        businessType = undefined;
-      }
-      const vertical = normalizeBusinessVerticalId(businessType);
+      const vertical = await businessVertical(env, ctx.business_id);
       const latest = await env.DB.prepare(
         `SELECT version_id FROM taxonomy_versions WHERE status = 'PUBLISHED' ORDER BY published_at DESC LIMIT 1`
       ).first<{ version_id: string }>();

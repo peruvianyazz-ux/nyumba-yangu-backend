@@ -806,6 +806,9 @@ export interface UnifiedCardPaymentResult {
 }
 
 export interface VendorListing {
+  /** Standard category the seller put this product in, when there is one. */
+  shelf_category?: string;
+  department?: string;
   id: string;
   vendor_uid: string;
   vendor_username: string;

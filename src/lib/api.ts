@@ -1,4 +1,4 @@
-import type { AdminTaxonomyState, TaxonomyCategoriesResponse } from '../shared/taxonomy/types.ts';
+import type { AdminTaxonomyState, ProductCategory, TaxonomyCategoriesResponse } from '../shared/taxonomy/types.ts';
 import type {
   ActiveSessionInfo,
   AdTierId,
@@ -2195,6 +2195,10 @@ export const api = {
     requestJson<TaxonomyCategoriesResponse>('GET', '/api/v2/business/taxonomy/categories', undefined, token),
   adminTaxonomy: (token: string | null) =>
     requestJson<AdminTaxonomyState>('GET', '/api/v2/admin/taxonomy', undefined, token),
+  productCategories: (token: string | null) =>
+    requestJson<{ assignments: ProductCategory[] }>('GET', '/api/v2/business/taxonomy/assignments', undefined, token),
+  setProductCategory: (token: string | null, skuIds: string[], categoryId: string | null) =>
+    requestJson<{ updated: number }>('PUT', '/api/v2/business/taxonomy/assignments', { sku_ids: skuIds, category_id: categoryId }, token),
   adminPublishTaxonomy: (token: string | null) =>
     requestJson<AdminTaxonomyState>('POST', '/api/v2/admin/taxonomy/publish', {}, token),
 

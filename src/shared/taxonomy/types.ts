@@ -22,3 +22,11 @@ export interface AdminTaxonomyState {
   matches_app: boolean | null;
   category_count: number;
 }
+
+export interface ProductCategory {
+  sku_id: string;
+  category_id: string;
+  name: string;
+  department_id: string;
+  department: string;
+}

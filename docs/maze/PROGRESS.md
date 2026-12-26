@@ -974,3 +974,6 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 ## Taxonomy release 1 (25 Dec 2026)
 - Built on feat/taxonomy-release-1; details in docs/maze/taxonomy/PROGRESS.md. Waiting for owner merge approval.
 - Validation: npm test 1194 pass, 0 fail, 2 skipped; tsc, build PASS. Live site NOT RUN.
+
+## Taxonomy release 2 (26 Dec 2026)
+- Built on feat/taxonomy-products; details in docs/maze/taxonomy/PROGRESS.md. Waiting for owner merge approval.
