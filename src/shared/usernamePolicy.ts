@@ -53,14 +53,18 @@ function decodeLeetspeakAltL(input: string): string {
   return decodeLeetspeak(input).replace(/1/g, 'l');
 }
 
+function isReservedDevAccountUsername(raw: string): boolean {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return false;
+  // Reserve official handles and common separator/zero-padding/leet lookalikes.
+  const devHandle = trimmed.toLowerCase().replace(/[^a-z0-9]/g, '').replace(/3/g, 'e');
+  return /^dev0*(?:[1-9]|1[0-9]|2[01])$/.test(devHandle);
+}
+
 export function isReservedImpersonationUsername(raw: string): boolean {
   const trimmed = String(raw || '').trim();
   if (!trimmed) return false;
-
-  // Reserve the official development identities and common separator/zero-padding
-  // variants before leetspeak normalization (which intentionally rewrites digits).
-  const devHandle = trimmed.toLowerCase().replace(/[^a-z0-9]/g, '').replace(/3/g, 'e');
-  if (/^dev0*(?:[1-9]|1[0-9]|2[01])$/.test(devHandle)) return true;
+  if (isReservedDevAccountUsername(trimmed)) return true;
 
   // Split camelCase and non-alphanumeric separators so variants like
   // "RealAdmin", "Maze_Support", "m.a.z.e", or "4dm1n" are tokenized cleanly.
@@ -122,6 +126,12 @@ export function validateUsernamePolicy(
     return {
       ok: false,
       error: 'Username must be 2-30 characters (letters, numbers, spaces, _ . -)',
+    };
+  }
+  if (isReservedDevAccountUsername(username)) {
+    return {
+      ok: false,
+      error: 'Official development account usernames are reserved.',
     };
   }
   if (!opts?.allowAdminOwned && isReservedImpersonationUsername(username)) {
