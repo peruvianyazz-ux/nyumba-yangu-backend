@@ -361,6 +361,7 @@ import {
   type PosReceiptData,
 } from './BusinessModals.tsx';
 import { CompanyBrandBanner, CompanyDashboardWidget, useCompanyBranding } from './business/CompanyBrand.tsx';
+import { ProductDetails } from './taxonomy/ProductDetails.tsx';
 import { BrandManager } from './taxonomy/BrandManager.tsx';
 import { CategoryBrowser } from './taxonomy/CategoryBrowser.tsx';
 import { CategoryChips } from './taxonomy/CategoryChips.tsx';
@@ -1066,6 +1067,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const [categoriesOpen, setCategoriesOpen] = useState(false);
   const [categoriserOpen, setCategoriserOpen] = useState(false);
   const [brandsOpen, setBrandsOpen] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const [stockDepartment, setStockDepartment] = useState('');
   const [tillDepartment, setTillDepartment] = useState('');
   const { bySku: categoryBySku } = useProductCategories(session.token, session.username);
@@ -11285,6 +11287,13 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     >
                       Brands
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => setDetailsOpen(true)}
+                      className="min-h-11 rounded-[8px] border border-[var(--maze-border)] bg-[var(--maze-surface)] px-4 text-xs font-bold text-[var(--maze-text)]"
+                    >
+                      Product details
+                    </button>
                     <div className="min-w-0 flex-1">
                       <CategoryChips
                         departments={skuDrafts.map((s) => categoryBySku.get(s.id)?.department)}
@@ -18150,6 +18159,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
             {brandsOpen && !isCashierLocked && (
               <BrandManager token={session.token} products={skus} onClose={() => setBrandsOpen(false)} />
+            )}
+
+            {detailsOpen && !isCashierLocked && (
+              <ProductDetails token={session.token} businessKey={session.username} products={skus} onClose={() => setDetailsOpen(false)} />
             )}
 
             {categoriesOpen && !isCashierLocked && (

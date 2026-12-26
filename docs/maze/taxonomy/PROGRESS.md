@@ -48,3 +48,7 @@ Next step: get explicit approval to build, then release 1 of the batch 3 plan (c
 
 ## Release 3: brands (26 Dec 2026)
 - Branch feat/taxonomy-brands, on top of PR 315. Migration 0110 (additive). Brands under Inventory, verification requests reviewed by platform admins. Product brand text is kept. Manufacturer tables are created; no screens yet. Waiting for owner merge approval.
+
+## Release 4: fields by category (26 Dec 2026)
+- Branch feat/taxonomy-fields. Migration 0111 (additive). Product details under Inventory: standard fields for general retail, plus each business's own fields. Values are checked by type; required fields cannot be cleared.
+- Differences from the plan: standard fields ship with the app instead of database template rows; values are per product only. Expiry, batch, serial and warranty stay in their existing records. Other business types get standard fields in release 8. Waiting for owner merge approval.
