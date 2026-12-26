@@ -15692,8 +15692,8 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           env.DB.prepare('DELETE FROM sessions WHERE uid = ?').bind(spec.uid)
         );
         const revokeDevApiKeys = [
-          env.DB.prepare("DELETE FROM pos_keys WHERE uid LIKE 'test_dev_%'"),
-          env.DB.prepare("DELETE FROM analytics_api_keys WHERE business_id LIKE 'test_dev_%' OR created_by LIKE 'test_dev_%'"),
+          env.DB.prepare("DELETE FROM pos_keys WHERE substr(uid, 1, 9) = 'test_dev_'"),
+          env.DB.prepare("DELETE FROM analytics_api_keys WHERE substr(business_id, 1, 9) = 'test_dev_' OR substr(created_by, 1, 9) = 'test_dev_'"),
         ];
         const activationStatements = [...stmts, ...revokeDevSessions, ...revokeDevApiKeys];
         if (typeof env.DB.batch === 'function') {
