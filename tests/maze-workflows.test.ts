@@ -1572,7 +1572,15 @@ test('adminLaunchTestAccounts updates untouched dev19/dev20 to ISPs/Energy while
     []
   );
 
-  const launchStatus = await store.adminManageTestAccounts(adminUser, 'launch');
+  const previousDevPassword = process.env.DEV_ACCOUNTS_PASSWORD;
+  process.env.DEV_ACCOUNTS_PASSWORD = LOCAL_TEST_ACCOUNT_PASSWORD;
+  let launchStatus;
+  try {
+    launchStatus = await store.adminManageTestAccounts(adminUser, 'launch');
+  } finally {
+    if (previousDevPassword === undefined) delete process.env.DEV_ACCOUNTS_PASSWORD;
+    else process.env.DEV_ACCOUNTS_PASSWORD = previousDevPassword;
+  }
   assert.equal(launchStatus.active_count, 21);
 
   const refreshedDev18 = await store.signIn('dev18', LOCAL_TEST_ACCOUNT_PASSWORD);
