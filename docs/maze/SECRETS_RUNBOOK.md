@@ -82,6 +82,21 @@ Replace the example filename with the exact filename shown when the vault was cr
 4. Check Cloudflare secret names with `npx wrangler secret list --name nyumba-yangu-backend`. This displays names, not values.
 5. Keep the old D1 key records for now. Only remove them after the application checks pass and a separate read-only query confirms exactly which legacy rows exist. Never run a broad `DELETE` against `kv_store`.
 
+## Production Dev account credential
+
+The 21 official Dev accounts use a separate shared initial credential. It is intentionally **not** part of the seven-key rotation script above.
+
+1. Deploy the application version containing the secret-gated Dev-account activation flow.
+2. In Cloudflare Dashboard, open **Workers & Pages → nyumba-yangu-backend → Settings → Variables and Secrets**.
+3. Add a value of type **Secret** named `DEV_ACCOUNTS_PASSWORD`. Use a randomly generated value of 24+ characters (the application accepts 16–200 characters). Do not put it in `wrangler.toml`, source code, GitHub variables, issues, or chat.
+4. In Maze, sign in with the platform admin account and open **Admin → Development Test Accounts**.
+5. Check that the displayed roster is the expected 21 Dev accounts, then select **Authorize / Sync dev1–dev21**. The production operation checks for username conflicts and stops safely with `409` rather than taking over a non-test user's username.
+6. Confirm the roster reports `21 / 21 Active`.
+
+Production Dev sign-in and existing sessions remain disabled until the admin activation completes. Activation stores Argon2id password hashes, revokes existing Dev sessions, and records a fingerprint of the configured secret. Changing or removing the secret blocks Dev access until the admin repeats activation with the new secret. Individual account password changes remain supported after activation.
+
+Do not use the legacy demo-data purge action in production; it is disabled by the application.
+
 ## Safety rules
 
 - Do not put any of these values in `wrangler.toml` `[vars]`; use Cloudflare's encrypted Secret type.
