@@ -5277,6 +5277,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           .bind(identifier, identifier.toLowerCase())
           .first<DbUserRow>();
         assertTestAccountEnabledForAuth(user?.uid, env);
+        if (user && isTestAccountUid(user.uid)) await assertProductionTestAccountsActivated(env);
         if (!user || user.pending || !user.email_verified || !user.email) {
           return json({ error: 'Account or verified email not found' }, 400);
         }
@@ -5311,6 +5312,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           .bind(identifier, identifier.toLowerCase())
           .first<DbUserRow>();
         assertTestAccountEnabledForAuth(user?.uid, env);
+        if (user && isTestAccountUid(user.uid)) await assertProductionTestAccountsActivated(env);
         if (newPassword.length < MIN_PASSWORD_LEN || newPassword.length > MAX_PASSWORD_LEN) {
           return json({ error: `Password must be at least ${MIN_PASSWORD_LEN} characters` }, 400);
         }
