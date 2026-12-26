@@ -400,6 +400,60 @@ test('H4.1b: production Dev activation uses only the configured secret and keeps
   );
   assert.equal(validLogin.status, 200);
 
+  // A production Dev owner must be able to complete the exact browser flow:
+  // account sign-in -> first-time company setup -> company ID/password sign-in -> /api/session restore.
+  const dashboardLogin = await workerApp.fetch(
+    new Request('https://maze.local/api/sign-in', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'dev1', password: productionPassword, dashboard_only: true }),
+    }),
+    baseEnv
+  );
+  assert.equal(dashboardLogin.status, 200, await dashboardLogin.clone().text());
+  const dashboardLoginBody = (await dashboardLogin.json()) as { token: string };
+  const ownerSetup = await workerApp.fetch(
+    new Request('https://maze.local/api/business/owner-setup', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${dashboardLoginBody.token}`,
+        'X-Requested-With': 'maze-web',
+      },
+      body: JSON.stringify({ password: 'MazeOwner2026', account_password: productionPassword }),
+    }),
+    baseEnv
+  );
+  assert.equal(ownerSetup.status, 200, await ownerSetup.clone().text());
+  const ownerSetupBody = (await ownerSetup.json()) as { company_id: string };
+  const ownerCompanyLogin = await workerApp.fetch(
+    new Request('https://maze.local/api/business/staff/company-login', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${dashboardLoginBody.token}`,
+        'X-Requested-With': 'maze-web',
+      },
+      body: JSON.stringify({ company_id: ownerSetupBody.company_id, password: 'MazeOwner2026' }),
+    }),
+    baseEnv
+  );
+  assert.equal(ownerCompanyLogin.status, 200, await ownerCompanyLogin.clone().text());
+  const ownerCompanyLoginBody = (await ownerCompanyLogin.json()) as { staff_token: string };
+  const restoredOwnerSession = await workerApp.fetch(
+    new Request('https://maze.local/api/session', {
+      headers: {
+        Authorization: `Bearer ${dashboardLoginBody.token}`,
+        'x-staff-token': ownerCompanyLoginBody.staff_token,
+      },
+    }),
+    baseEnv
+  );
+  assert.equal(restoredOwnerSession.status, 200, await restoredOwnerSession.clone().text());
+  const restoredOwnerSessionBody = (await restoredOwnerSession.json()) as { signin_only?: boolean; uid?: string };
+  assert.equal(restoredOwnerSessionBody.uid, 'test_dev_01');
+  assert.notEqual(restoredOwnerSessionBody.signin_only, true);
+
   const oldPasswordLogin = await workerApp.fetch(
     new Request('https://maze.local/api/sign-in', {
       method: 'POST',
