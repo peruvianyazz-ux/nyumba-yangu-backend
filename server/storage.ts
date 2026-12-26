@@ -2809,6 +2809,7 @@ export class HouseholdStore {
 
   async confirmEmailCode(user: StoredUserRecord, code: string, deviceLabel = 'Web Browser', dashboardOnly = false) {
     assertTestAccountEnabledForAuth(user?.uid);
+    await this.assertProductionDevAccountsActivated(user?.uid);
     const fresh = await this.userByUid(user.uid);
     const email = fresh?.pending_email;
     if (!fresh || !email) {
@@ -2851,6 +2852,7 @@ export class HouseholdStore {
     }
     const user = await this.findUserRecordByIdentifier(identifier);
     assertTestAccountEnabledForAuth(user?.uid);
+    await this.assertProductionDevAccountsActivated(user?.uid);
     if (mailerMode() === 'off') {
       throw new ApiError(503, 'Email sending is not set up on this server yet.', 'mail_off');
     }
