@@ -1,4 +1,4 @@
-import type { AdminTaxonomyState, ProductCategory, TaxonomyCategoriesResponse } from '../shared/taxonomy/types.ts';
+import type { AdminTaxonomyState, BrandList, BrandRequest, BusinessBrand, ProductCategory, TaxonomyCategoriesResponse } from '../shared/taxonomy/types.ts';
 import type {
   ActiveSessionInfo,
   AdTierId,
@@ -2199,6 +2199,17 @@ export const api = {
     requestJson<{ assignments: ProductCategory[] }>('GET', '/api/v2/business/taxonomy/assignments', undefined, token),
   setProductCategory: (token: string | null, skuIds: string[], categoryId: string | null) =>
     requestJson<{ updated: number }>('PUT', '/api/v2/business/taxonomy/assignments', { sku_ids: skuIds, category_id: categoryId }, token),
+  brands: (token: string | null) => requestJson<BrandList>('GET', '/api/v2/business/brands', undefined, token),
+  addBrand: (token: string | null, name: string) =>
+    requestJson<{ brand: BusinessBrand }>('POST', '/api/v2/business/brands', { name }, token),
+  setProductBrand: (token: string | null, skuIds: string[], brandId: string | null) =>
+    requestJson<{ updated: number }>('PUT', '/api/v2/business/brands/assignments', { sku_ids: skuIds, brand_id: brandId }, token),
+  verifyBrand: (token: string | null, brandId: string) =>
+    requestJson<{ status: string }>('POST', `/api/v2/business/brands/${encodeURIComponent(brandId)}/verify`, {}, token),
+  adminBrandRequests: (token: string | null) =>
+    requestJson<{ requests: BrandRequest[] }>('GET', '/api/v2/admin/brands/requests', undefined, token),
+  adminDecideBrand: (token: string | null, requestId: string, action: 'approve' | 'reject', name?: string) =>
+    requestJson<{ status: string }>('POST', `/api/v2/admin/brands/requests/${encodeURIComponent(requestId)}`, { action, name }, token),
   adminPublishTaxonomy: (token: string | null) =>
     requestJson<AdminTaxonomyState>('POST', '/api/v2/admin/taxonomy/publish', {}, token),
 

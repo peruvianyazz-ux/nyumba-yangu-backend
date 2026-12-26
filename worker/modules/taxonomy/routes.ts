@@ -2,6 +2,7 @@ import type { Env } from '../../index.ts';
 import type { WorkerModule } from '../registry.ts';
 import { jsonResponse, requireBusiness, requirePlatformAdmin } from '../_shared/guards.ts';
 import { businessVertical, registerProductCategoryRoutes } from './productRoutes.ts';
+import { registerBrandRoutes } from './brandRoutes.ts';
 import {
   GLOBAL_TAXONOMY,
   GLOBAL_TAXONOMY_VERSION,
@@ -61,6 +62,7 @@ export const taxonomyModule: WorkerModule = {
   name: 'taxonomy',
   register(router) {
     registerProductCategoryRoutes(router);
+    registerBrandRoutes(router);
 
     // Read only: the published categories for this business's type.
     router.get('/api/v2/business/taxonomy/categories', async ({ request, env }) => {

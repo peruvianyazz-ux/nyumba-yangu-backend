@@ -30,3 +30,20 @@ export interface ProductCategory {
   department_id: string;
   department: string;
 }
+
+export interface BusinessBrand {
+  id: string;
+  name: string;
+  status: 'TEMPORARY' | 'PENDING' | 'VERIFIED' | 'REJECTED';
+}
+
+export interface BrandList {
+  brands: BusinessBrand[];
+  assignments: Array<{ sku_id: string; brand_id: string }>;
+}
+
+export interface BrandRequest {
+  request_id: string;
+  proposed_name: string;
+  created_at: string;
+}

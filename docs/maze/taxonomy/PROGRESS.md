@@ -45,3 +45,6 @@ Next step: get explicit approval to build, then release 1 of the batch 3 plan (c
 - Recovery: redeploy the previous Worker; it ignores the new tables and columns. Do not drop them.
 - Validation: npm test 1194 pass, 1 fail (generated permissions doc was stale), 2 skipped; doc regenerated and that file re-run 8/8 PASS. tsc, build, migration check, secret scan PASS. Browser check of set categories, Inventory, Quick POS and Mall PASS; Vendor Prices screen NOT RUN; live site NOT RUN. Stock count by category in a browser PASS (with products in vendor_skus). GitHub CI PASS on 9820033.
 - Fixed 26 Dec 2026: stock count and sale categories work on standard storage (see docs/maze/PROGRESS.md).
+
+## Release 3: brands (26 Dec 2026)
+- Branch feat/taxonomy-brands, on top of PR 315. Migration 0110 (additive). Brands under Inventory, verification requests reviewed by platform admins. Product brand text is kept. Manufacturer tables are created; no screens yet. Waiting for owner merge approval.
