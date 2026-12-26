@@ -15,9 +15,10 @@ import {
 } from '../src/shared/runtimeEnv.ts';
 import { assertTestAccountEnabledForAuth } from '../src/shared/testAccounts.ts';
 
-const LOCAL_TEST_ACCOUNT_PASSWORD = 'local-only-test-account-password';
 import { applySqliteMigrations } from './helpers/sqliteMigrations.ts';
 import { createSqliteD1Adapter } from './helpers/testDb.ts';
+
+const LOCAL_TEST_ACCOUNT_PASSWORD = 'local-only-test-account-password';
 
 function sha256Hex(value: string): string {
   return crypto.createHash('sha256').update(value, 'utf8').digest('hex');
