@@ -15,7 +15,7 @@ import type {
   ModelRegistryRecord,
   SkuStockSnapshot,
 } from '../../../src/shared/analytics/types.ts';
-import { assertTestAccountEnabledForAuth } from '../../../src/shared/testAccounts.ts';
+import { assertTestAccountEnabledForAuth, assertTestAccountProductionActivated } from '../../../src/shared/testAccounts.ts';
 import type { Env } from '../../index.ts';
 import {
   GuardError,
@@ -194,6 +194,8 @@ async function resolveAnalyticsPrincipal(
     }
     assertTestAccountEnabledForAuth(keyRow.business_id, env);
     assertTestAccountEnabledForAuth(keyRow.created_by, env);
+    await assertTestAccountProductionActivated(keyRow.business_id, env.DB, env);
+    await assertTestAccountProductionActivated(keyRow.created_by, env.DB, env);
     if (!keyRow.active || keyRow.revoked_at) {
       throw new GuardError(403, 'REVOKED_ANALYTICS_KEY', 'Analytics API key has been revoked.');
     }
