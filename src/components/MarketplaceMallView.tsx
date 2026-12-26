@@ -1,3 +1,5 @@
+import { CategoryChips } from './taxonomy/CategoryChips.tsx';
+import { matchesDepartment } from '../shared/taxonomy/browse.ts';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { validateShopperIdentity } from '../shared/shopperIdentity';
 import { addSavedOrderCodes, loadSavedOrderCodes, type SavedOrderCode } from '../lib/savedOrderCodes';
@@ -351,6 +353,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
   const [selectedTown, setSelectedTown] = useState('');
   const [dealsOnly, setDealsOnly] = useState(false);
   const [wishlistOnly, setWishlistOnly] = useState(false);
+  const [mallDepartment, setMallDepartment] = useState('');
   const [wishlistIds, setWishlistIds] = useState<string[]>(() => loadWishlistIds());
   const [mallSortBy, setMallSortBy] = useState<
     'recommended' | 'lowest_price' | 'biggest_discount' | 'nearest_store'
@@ -1010,7 +1013,10 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
 
   const sortMallItems = useCallback(
     (source: VendorListing[]) => {
-      const filtered = wishlistOnly ? source.filter((item) => wishlistIds.includes(item.id)) : source;
+      const filtered = source.filter(
+        (item) =>
+          (!wishlistOnly || wishlistIds.includes(item.id)) && matchesDepartment(item.department, mallDepartment)
+      );
       if (mallSortBy === 'lowest_price') {
         return [...filtered].sort(
           (a, b) => effectiveListingUnitPrice(a).effective - effectiveListingUnitPrice(b).effective
@@ -1044,7 +1050,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
       }
       return filtered;
     },
-    [mallSortBy, selectedCounty, selectedTown, wishlistOnly, wishlistIds]
+    [mallSortBy, selectedCounty, selectedTown, wishlistOnly, wishlistIds, mallDepartment]
   );
 
   const sortedListings = useMemo(
@@ -1123,7 +1129,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
       <ProductCard
         key={item.id}
         title={item.product}
-        brand={item.category}
+        brand={item.shelf_category || item.category}
         shopName={displayShopName}
         imageUrl={resolvedThumb || undefined}
         amountMinor={amountMinor}
@@ -1599,6 +1605,12 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                     </div>
                   </div>
 
+                  <CategoryChips
+                    departments={storeListings.map((l) => l.department)}
+                    value={mallDepartment}
+                    onChange={setMallDepartment}
+                  />
+
                   {sortedStoreListings.length === 0 ? (
                     <div className="rounded-[20px] bg-[#F0F0F2] dark:bg-[#0A0A0A] p-12 text-center text-sm text-[#7A7A7E]">
                       This shop has not published items yet.
@@ -1865,6 +1877,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                       setSelectedTown('');
                       setDealsOnly(false);
                       setWishlistOnly(false);
+                      setMallDepartment('');
                     }}
                     className="text-xs font-medium text-[#7A7A7E] hover:text-[#141414] dark:hover:text-white"
                   >
@@ -1872,6 +1885,12 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                   </button>
                 )}
               </div>
+
+              <CategoryChips
+                departments={listings.map((l) => l.department)}
+                value={mallDepartment}
+                onChange={setMallDepartment}
+              />
 
               {loading ? (
                 <div className="grid w-full min-w-0 grid-cols-2 gap-2.5 sm:gap-3.5 min-[769px]:grid-cols-[repeat(auto-fill,minmax(min(100%,208px),1fr))] min-[1600px]:mx-auto min-[1600px]:max-w-[1360px]">

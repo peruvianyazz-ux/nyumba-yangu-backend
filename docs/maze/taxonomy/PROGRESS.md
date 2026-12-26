@@ -30,9 +30,17 @@ Next step: get explicit approval to build, then release 1 of the batch 3 plan (c
 - Batch 3 implementation plan (private): https://claude.ai/artifact/UBtKExrce66nSv8edfripw
 
 ## Release 1: read-only standard categories (25 Dec 2026)
-- Branch feat/taxonomy-release-1. Migration 0107 (additive), publish step for platform admins, category browser under More. Not merged, not deployed.
+- Branch feat/taxonomy-release-1. Migration 0107 (additive), publish step for platform admins, category browser under More. Merged and deployed 25 Dec (PR 308).
 - After merge: a platform admin presses Publish in the admin console.
 - Recovery: redeploy the previous Worker; it does not read the new tables. Do not drop them.
 - Validation: npm test 1194 pass, 0 fail, 2 skipped; tsc, build, migration check, secret scan PASS; Chromium layout check of the browser at phone, tablet and desktop sizes PASS. Admin Publish button in a browser NOT RUN; native apps NOT RUN; live site NOT RUN.
 - Note: scripts/generate-v2-schema-bootstrap.ts output does not match the committed bootstrap file and breaks local bootstrap. The 0107 block was appended by hand. Do not regenerate the whole file until the script is fixed.
 - Not included yet: Kiswahili translations.
+
+## Release 2: categories on products (26 Dec 2026)
+- Branch feat/taxonomy-products. Migration 0108 (additive): business categories, product links, category snapshot on sale lines (filled by the database when a line first arrives; returns copy the original).
+- Screens: set categories (bulk) from Inventory; filters in Inventory, Quick POS, stock count, Mall and Vendor Prices; count one category at a time.
+- Legacy category field and tax behaviour unchanged.
+- Limits: sale snapshot is taken by the server, so an offline sale gets the category the product has when it syncs. Mall and Vendor Prices filter the listings already loaded. Own custom categories, brands and reports by category are not built.
+- Recovery: redeploy the previous Worker; it ignores the new tables and columns. Do not drop them.
+- Validation: npm test 1194 pass, 1 fail (generated permissions doc was stale), 2 skipped; doc regenerated and that file re-run 8/8 PASS. tsc, build, migration check, secret scan PASS. Browser check of set categories, Inventory, Quick POS and Mall PASS; stock count and Vendor Prices screens NOT RUN; live site NOT RUN.

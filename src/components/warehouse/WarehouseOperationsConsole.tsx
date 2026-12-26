@@ -1,3 +1,4 @@
+import { useProductCategories } from '../taxonomy/useProductCategories.ts';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ArrowLeftRight,
@@ -284,6 +285,10 @@ export const WarehouseOperationsConsole: React.FC<WarehouseOperationsConsoleProp
     }
   };
 
+  const { bySku: categoryBySku } = useProductCategories(sessionToken ?? null, businessUid);
+  const [stkDepartment, setStkDepartment] = useState('');
+  const stkDepartments = [...new Set([...categoryBySku.values()].map((c) => c.department))].sort();
+
   const handleCreateStocktake = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
@@ -293,6 +298,9 @@ export const WarehouseOperationsConsole: React.FC<WarehouseOperationsConsoleProp
           warehouse_id: stkWh,
           session_type: stkType,
           blind_count: stkBlind,
+          ...(stkDepartment
+            ? { sku_ids: [...categoryBySku.values()].filter((c) => c.department === stkDepartment).map((c) => c.sku_id) }
+            : {}),
         },
         sessionToken
       );
@@ -890,7 +898,7 @@ export const WarehouseOperationsConsole: React.FC<WarehouseOperationsConsoleProp
           {!isReadOnlyRole && (
             <form
               onSubmit={handleCreateStocktake}
-              className="p-3 rounded-lg border border-slate-200 bg-slate-50 grid grid-cols-2 md:grid-cols-5 gap-2 text-xs items-end"
+              className="p-3 rounded-lg border border-slate-200 bg-slate-50 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2 text-xs items-end"
             >
               <div>
                 <label className="block text-[11px] text-slate-600 mb-1">Branch</label>
@@ -925,6 +933,22 @@ export const WarehouseOperationsConsole: React.FC<WarehouseOperationsConsoleProp
                 >
                   <option value="CYCLE_COUNT">Cycle Count</option>
                   <option value="FULL">Full Stocktake</option>
+                </select>
+              </div>
+              <div>
+                <label htmlFor="stk-category" className="block text-[11px] text-slate-600 mb-1">Category to count</label>
+                <select
+                  id="stk-category"
+                  value={stkDepartment}
+                  onChange={(e) => setStkDepartment(e.target.value)}
+                  className="w-full px-2.5 py-1.5 rounded border border-slate-300 bg-white"
+                >
+                  <option value="">All products</option>
+                  {stkDepartments.map((d) => (
+                    <option key={d} value={d}>
+                      {d}
+                    </option>
+                  ))}
                 </select>
               </div>
               <label className="flex items-center gap-2 px-2 py-2 text-slate-700 font-medium">

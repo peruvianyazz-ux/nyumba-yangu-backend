@@ -3,6 +3,7 @@ import { isLogoDataUrl, parseColors, parseDetails } from '../src/shared/orgRegis
 import { firstWithSessionScope, staffTokenState } from './modules/_shared/sessionScope.ts';
 import { validateShopperIdentity } from '../src/shared/shopperIdentity.ts';
 import { attachListingRatings } from './modules/marketplaceReviews/routes.ts';
+import { attachShelfCategories } from './modules/taxonomy/productRoutes.ts';
 import { deflate, inflate } from 'pako';
 import {
   Argon2BusyError,
@@ -6247,7 +6248,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         });
 
         const publishedListings = await applyCommercePublishFilterToListings(env.DB, listings);
-        const rated = await attachListingRatings(env.DB, publishedListings);
+        const rated = await attachShelfCategories(env, await attachListingRatings(env.DB, publishedListings));
 
         if (compressed) {
           const vendorsZ = encodeZ({ listings: rated });
@@ -17330,7 +17331,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           };
         });
         const liveAds = sortLiveAds(ads.filter((a) => isAdLive(a)));
-        const publishedListings = await applyCommercePublishFilterToListings(env.DB, listings);
+        const publishedListings = await attachShelfCategories(env, await applyCommercePublishFilterToListings(env.DB, listings));
         const directory = buildStorefrontDirectoryAndDeals({
           vendors,
           listings: publishedListings,
@@ -17405,7 +17406,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             updated: r.updated,
           };
         });
-        const publishedListings = await applyCommercePublishFilterToListings(env.DB, listings);
+        const publishedListings = await attachShelfCategories(env, await applyCommercePublishFilterToListings(env.DB, listings));
         const dir = buildStorefrontDirectoryAndDeals({
           vendors,
           listings: publishedListings,

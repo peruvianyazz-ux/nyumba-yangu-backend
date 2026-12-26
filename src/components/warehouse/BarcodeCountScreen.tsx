@@ -1,3 +1,6 @@
+import { useProductCategories } from '../taxonomy/useProductCategories.ts';
+import { CategoryChips } from '../taxonomy/CategoryChips.tsx';
+import { matchesDepartment } from '../../shared/taxonomy/browse.ts';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Barcode,
@@ -51,6 +54,8 @@ export const BarcodeCountScreen: React.FC<BarcodeCountScreenProps> = ({
   const [syncing, setSyncing] = useState(false);
   const [lastScannedLabel, setLastScannedLabel] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const { bySku: categoryBySku } = useProductCategories(sessionToken ?? null, uid);
+  const [department, setDepartment] = useState('');
 
   const isCountingEditable =
     !isReadOnlyRole &&
@@ -325,6 +330,14 @@ export const BarcodeCountScreen: React.FC<BarcodeCountScreenProps> = ({
         </div>
       )}
 
+      <div className="px-4">
+        <CategoryChips
+          departments={session.lines.map((ln) => categoryBySku.get(ln.sku_id)?.department)}
+          value={department}
+          onChange={setDepartment}
+        />
+      </div>
+
       <div className="overflow-x-auto max-h-96">
         <table className="w-full text-xs">
           <thead className="bg-slate-50 border-b border-slate-200 text-slate-500">
@@ -337,10 +350,13 @@ export const BarcodeCountScreen: React.FC<BarcodeCountScreenProps> = ({
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {effectiveLines.map((ln) => (
+            {effectiveLines
+              .filter((ln) => matchesDepartment(categoryBySku.get(ln.sku_id)?.department, department))
+              .map((ln) => (
               <tr key={ln.id} className="hover:bg-slate-50">
                 <td className="py-2 px-3">
                   <div className="font-semibold text-slate-900">{ln.sku_name}</div>
+                  <div className="text-[11px] text-slate-600">{categoryBySku.get(ln.sku_id)?.name || 'No category'}</div>
                   <div className="text-[11px] font-mono text-slate-500">
                     {ln.barcode || ln.sku_id}
                     {ln.pendingCountScans > 0 && (

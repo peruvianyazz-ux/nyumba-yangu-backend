@@ -365,6 +365,10 @@ import {
 } from './BusinessModals.tsx';
 import { CompanyBrandBanner, CompanyDashboardWidget, useCompanyBranding } from './business/CompanyBrand.tsx';
 import { CategoryBrowser } from './taxonomy/CategoryBrowser.tsx';
+import { CategoryChips } from './taxonomy/CategoryChips.tsx';
+import { ProductCategoriser } from './taxonomy/ProductCategoriser.tsx';
+import { useProductCategories } from './taxonomy/useProductCategories.ts';
+import { matchesDepartment } from '../shared/taxonomy/browse.ts';
 import { StaffRolesCard } from './business/StaffRolesCard.tsx';
 import { brandCssVars } from '../shared/orgRegistry/branding.ts';
 import { OwnerCompanySetup } from './business/OwnerCompanySetup.tsx';
@@ -1067,6 +1071,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
   const isCashierLocked = Boolean(activeCashier && activeCashier.role === 'cashier');
   const [categoriesOpen, setCategoriesOpen] = useState(false);
+  const [categoriserOpen, setCategoriserOpen] = useState(false);
+  const [stockDepartment, setStockDepartment] = useState('');
+  const [tillDepartment, setTillDepartment] = useState('');
+  const { bySku: categoryBySku } = useProductCategories(session.token, session.username);
   const { branding, role: signedInRole, reload: reloadBranding } = useCompanyBranding(session.token, activeCashier?.id ?? '');
   const actorRole = activeCashier?.role ?? signedInRole ?? 'owner';
   const isReadOnlyFinanceRole = Boolean(
@@ -7346,8 +7354,11 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       ) {
         return false;
       }
+      const filed = categoryBySku.get(s.id);
+      if (!matchesDepartment(filed?.department, stockDepartment)) return false;
       if (!q) return true;
       return (
+        Boolean(filed && `${filed.department} ${filed.name}`.toLowerCase().includes(q)) ||
         s.name.toLowerCase().includes(q) ||
         s.sku_code.toLowerCase().includes(q) ||
         s.category.toLowerCase().includes(q) ||
@@ -7355,7 +7366,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         s.barcode.toLowerCase().includes(q)
       );
     });
-  }, [lowStockOnly, skuDrafts, skuFilter]);
+  }, [lowStockOnly, skuDrafts, skuFilter, categoryBySku, stockDepartment]);
 
   const filteredListings = useMemo(() => {
     const q = marketSearch.trim().toLowerCase();
@@ -11266,6 +11277,23 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     </div>
                   )}
 
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setCategoriserOpen(true)}
+                      className="min-h-11 rounded-[8px] border border-[var(--maze-border)] bg-[var(--maze-surface)] px-4 text-xs font-bold text-[var(--maze-text)]"
+                    >
+                      Set categories
+                    </button>
+                    <div className="min-w-0 flex-1">
+                      <CategoryChips
+                        departments={skuDrafts.map((s) => categoryBySku.get(s.id)?.department)}
+                        value={stockDepartment}
+                        onChange={setStockDepartment}
+                      />
+                    </div>
+                  </div>
+
                   {filteredSkus.length === 0 ? (
                     <div className="rounded-xl border border-dashed border-[var(--maze-border)] p-8 text-center text-sm text-[var(--maze-text-muted)]">
                       {vertical.fields.emptyStateCopy}
@@ -11384,6 +11412,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                     </label>
                                     <span className="rounded-lg bg-[var(--maze-surface-muted)] px-2.5 py-1 font-mono text-[11px] font-semibold text-[var(--maze-text)] tabular-nums">
                                       {row.sku_code || vertical.fields.codePlaceholder}
+                                    </span>
+                                    <span className="text-[11px] font-semibold text-[var(--maze-text-muted)]">
+                                      {categoryBySku.get(row.id)?.name || 'No category'}
                                     </span>
                                     <button
                                       type="button"
@@ -12111,6 +12142,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                         }
                                         className="w-full min-w-[160px] rounded border border-slate-200 px-2 py-0.5 bg-white text-[10px] text-slate-600"
                                       />
+                                      <p className="text-[11px] font-semibold text-slate-600">
+                                        {categoryBySku.get(row.id)?.name || 'No category'}
+                                      </p>
                                       <div className="flex flex-wrap items-center gap-1.5">
                                         <button
                                           type="button"
@@ -13274,11 +13308,19 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                             Quick Tap SKU Catalog (Tap to Add to Ticket)
                           </p>
                           <span className="text-[11px] font-mono text-[#64748B] tabular-nums">
-                            Showing {Math.min(18, skus.length)} of {skus.length}
+                            {skus.length} products
                           </span>
                         </div>
+                        <CategoryChips
+                          departments={skus.map((s) => categoryBySku.get(s.id)?.department)}
+                          value={tillDepartment}
+                          onChange={setTillDepartment}
+                        />
                         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                          {skus.slice(0, 18).map((sku) => {
+                          {skus
+                            .filter((s) => matchesDepartment(categoryBySku.get(s.id)?.department, tillDepartment))
+                            .slice(0, tillDepartment ? 90 : 18)
+                            .map((sku) => {
                             const outOfStock = Number(sku.units_remaining || 0) <= 0;
                             return (
                               <button
@@ -18093,6 +18135,16 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                 }
                 onNotify={(msg, tone) => onNotify(msg, tone)}
                 onOpenUpgradeTab={!isStoreApp ? () => selectTab('more') : undefined}
+              />
+            )}
+
+            {categoriserOpen && !isCashierLocked && (
+              <ProductCategoriser
+                token={session.token}
+                businessKey={session.username}
+                businessTypeName={vertical.gridLabel}
+                products={skus}
+                onClose={() => setCategoriserOpen(false)}
               />
             )}
 

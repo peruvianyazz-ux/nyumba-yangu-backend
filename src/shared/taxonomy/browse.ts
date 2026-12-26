@@ -30,3 +30,11 @@ export function searchCategories(list: TaxonomyCategory[], query: string, limit 
     .filter((c) => c.name.toLowerCase().includes(q) || c.aliases.some((a) => a.toLowerCase().includes(q)))
     .slice(0, limit);
 }
+
+export const NO_CATEGORY = '~none';
+
+/** True when a product's department passes the chosen filter ('' means all). */
+export function matchesDepartment(department: string | undefined, filter: string): boolean {
+  if (!filter) return true;
+  return filter === NO_CATEGORY ? !department : department === filter;
+}

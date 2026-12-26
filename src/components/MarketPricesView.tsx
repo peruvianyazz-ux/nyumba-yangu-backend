@@ -1,3 +1,5 @@
+import { CategoryChips } from './taxonomy/CategoryChips.tsx';
+import { matchesDepartment } from '../shared/taxonomy/browse.ts';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { StockDot } from './storefront/StockDot.tsx';
 import type { StockLevel } from './storefront/stockLevel.ts';
@@ -287,6 +289,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
   const [crowdOnly, setCrowdOnly] = useState(false);
   const [page, setPage] = useState(1);
   const [vendorSearch, setVendorSearch] = useState('');
+  const [shelfDepartment, setShelfDepartment] = useState('');
   const [vendorDealsOnly, setVendorDealsOnly] = useState(false);
   const [vendorSortBy, setVendorSortBy] = useState<
     'recommended' | 'lowest_price' | 'biggest_discount' | 'nearest_store'
@@ -1055,6 +1058,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
     const tq = townFilter.trim().toLowerCase();
     const matched = vendorListings.filter((v) => {
       if (countyFilter !== 'All' && v.county !== countyFilter) return false;
+      if (!matchesDepartment(v.department, shelfDepartment)) return false;
       if (
         tq &&
         !v.town.toLowerCase().includes(tq) &&
@@ -1185,6 +1189,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
     locScope,
     consumerLocation,
     gpsRadiusKm,
+    shelfDepartment,
   ]);
 
   const liveTransportOperators = useMemo(() => {
@@ -2095,6 +2100,12 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
               heading="Sponsored Offers"
             />
 
+            <CategoryChips
+              departments={vendorListings.map((v) => v.department)}
+              value={shelfDepartment}
+              onChange={setShelfDepartment}
+            />
+
             {filteredVendors.length === 0 ? (
               <div className="py-12 text-center bg-[var(--maze-surface)] rounded-xl border border-[var(--maze-border)]">
                 <Store className="w-9 h-9 text-[var(--maze-text-muted)] mx-auto mb-2.5" />
@@ -2272,6 +2283,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                                 <div className="text-[11px] text-[var(--maze-text-muted)] truncate pt-1 border-t border-[var(--maze-border)] flex items-center gap-1">
                                   <Store className="w-3 h-3 shrink-0 text-[var(--maze-text-muted)]" />
                                   <span className="truncate">
+                                    {v.shelf_category ? `${v.shelf_category} · ` : ''}
                                     {v.shop_name}
                                     {v.town || v.county ? ` · ${v.town || v.county}` : ''}
                                   </span>

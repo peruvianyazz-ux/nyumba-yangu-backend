@@ -21,6 +21,8 @@ interface Props {
   businessKey: string;
   businessTypeName: string;
   onClose: () => void;
+  /** Given when the screen is used to choose a category for products. */
+  onPick?: (categoryId: string) => void;
 }
 
 /** Keeps the last published list on the device so it can be read without a connection. */
@@ -57,7 +59,7 @@ function useCategories(token: string | null, businessKey: string) {
   return { data, error, retry: () => setAttempt((n) => n + 1) };
 }
 
-export const CategoryBrowser: React.FC<Props> = ({ token, businessKey, businessTypeName, onClose }) => {
+export const CategoryBrowser: React.FC<Props> = ({ token, businessKey, businessTypeName, onClose, onPick }) => {
   const { data, error, retry } = useCategories(token, businessKey);
   const index = useMemo(() => indexCategories(data?.categories || []), [data]);
   const [currentId, setCurrentId] = useState<string | null>(null);
@@ -83,8 +85,20 @@ export const CategoryBrowser: React.FC<Props> = ({ token, businessKey, businessT
       <li key={c.id} className="tx-cell">
         <h3>{title}</h3>
         {c.aliases.length > 0 && <p className="tx-muted">Also called {c.aliases.join(', ')}</p>}
-        {subs.length > 0 && <p className="tx-muted">{subs.map((s) => s.name).join(', ')}</p>}
+        {subs.length > 0 && !onPick && <p className="tx-muted">{subs.map((s) => s.name).join(', ')}</p>}
         {restriction(c)}
+        {onPick && (
+          <div className="tx-picks">
+            <button type="button" className="tx-button tx-primary" onClick={() => onPick(c.id)}>
+              Choose {c.name}
+            </button>
+            {subs.map((s) => (
+              <button key={s.id} type="button" className="tx-button" onClick={() => onPick(s.id)}>
+                {s.name}
+              </button>
+            ))}
+          </div>
+        )}
       </li>
     );
   };
@@ -145,6 +159,11 @@ export const CategoryBrowser: React.FC<Props> = ({ token, businessKey, businessT
               <div className="tx-main-head">
                 <h2>{d.name}</h2>
                 {restriction(d)}
+                {onPick && (
+                  <button type="button" className="tx-button tx-head-pick" onClick={() => onPick(d.id)}>
+                    Choose all of this group
+                  </button>
+                )}
               </div>
               <ul className="tx-grid">{(index.children.get(d.id) || []).map((c) => cell(c, c.name))}</ul>
             </section>
@@ -156,11 +175,11 @@ export const CategoryBrowser: React.FC<Props> = ({ token, businessKey, businessT
 
   /* Rendered on the body so no parent can shrink the full-screen view. */
   return createPortal(
-    <div className="tx" role="dialog" aria-modal="true" aria-label="Categories">
+    <div className="tx" role="dialog" aria-modal="true" aria-label={onPick ? 'Choose a category' : 'Categories'}>
       <header className="tx-head">
         <div className="min-w-0">
-          <h1>Categories</h1>
-          <p className="tx-muted">{businessTypeName}. Read only.</p>
+          <h1>{onPick ? 'Choose a category' : 'Categories'}</h1>
+          <p className="tx-muted">{businessTypeName}</p>
         </div>
         <label className="tx-search">
           <Search aria-hidden className="w-4 h-4 shrink-0" strokeWidth={1.5} />
