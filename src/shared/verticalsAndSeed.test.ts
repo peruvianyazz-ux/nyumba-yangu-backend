@@ -9,6 +9,7 @@ import {
 } from './businessVerticals.ts';
 import { isPitchRecordId } from './pitchSeedData.ts';
 import { validateUsernamePolicy } from './usernamePolicy.ts';
+import { isSubscriptionExemptAccount } from './subscriptionEntitlements.ts';
 import {
   buildTestAccountSpecs,
   isTestAccountUid,
@@ -136,4 +137,15 @@ test('official Dev account usernames and common lookalikes are reserved against 
   }
   assert.equal(validateUsernamePolicy('dev22').ok, true);
   assert.equal(validateUsernamePolicy('developer').ok, true);
+});
+
+test('Dev subscription exemption is bound to reserved system UIDs, never a claimed username alone', () => {
+  assert.deepEqual(isSubscriptionExemptAccount({ uid: 'test_dev_01', username: 'ordinary-name' }), {
+    exempt: true,
+    reason: 'dev_test_account',
+  });
+  assert.deepEqual(isSubscriptionExemptAccount({ uid: 'ordinary_user_01', username: 'dev1' }), {
+    exempt: false,
+    reason: null,
+  });
 });
