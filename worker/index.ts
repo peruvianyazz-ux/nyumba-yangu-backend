@@ -10,6 +10,7 @@ import {
   dummyPasswordCheck,
   hashPasswordArgon2id,
   verifyPasswordHash,
+  constantTimeEqualText,
 } from '../src/shared/passwordHash.ts';
 import { buildCanonicalProductKey } from '../src/shared/canonicalProduct.ts';
 import {
@@ -28,7 +29,6 @@ import {
   isTestAccountUid,
   isTestAccountUsername,
   TEST_ACCOUNT_COUNT,
-  TEST_ACCOUNT_DEFAULT_PASSWORD,
   type TestAccountsStatusResponse,
 } from '../src/shared/testAccounts.ts';
 import {
@@ -377,6 +377,7 @@ export interface Env {
   ENVIRONMENT?: string;
   NODE_ENV?: string;
   ALLOWED_ORIGINS?: string;
+  DEV_ACCOUNTS_PASSWORD?: string;
   DB: D1Database;
   VAULT_R2?: R2BucketLike;
   ASSETS?: AssetsBinding;
@@ -1581,9 +1582,25 @@ async function requireSession(
     if (staffState === 'invalid') throw new EdgeApiError(401, 'Staff session expired. Sign in again.', 'STAFF_TOKEN_INVALID');
   }
   assertTestAccountEnabledForAuth(user.uid, env);
+  if (isTestAccountUid(user.uid)) await assertProductionTestAccountsActivated(env);
   if (user.pending || user.approved === 0) throw new EdgeApiError(401, 'Please sign in again');
   await touchSessionActivity(env.DB, digest, nowSec);
   return { user, token, body: parsedBody || {} };
+}
+
+async function assertProductionTestAccountsActivated(env?: Env): Promise<void> {
+  if (!env || !classifyRuntimeEnvironment(env).isProduction) return;
+  const password = String(env.DEV_ACCOUNTS_PASSWORD || '');
+  if (password.length < 16) {
+    throw new EdgeApiError(403, 'Development test accounts are disabled in production.', 'TEST_ACCOUNTS_DISABLED_IN_PRODUCTION');
+  }
+  const expectedFingerprint = await sha256Hex(password);
+  const row = await env.DB.prepare(
+    "SELECT v FROM kv_store WHERE k = 'dev_accounts:production_password_fingerprint' LIMIT 1"
+  ).first<{ v: string }>();
+  if (!row?.v || !constantTimeEqualText(row.v, expectedFingerprint)) {
+    throw new EdgeApiError(403, 'Development test accounts have not been activated with the current production secret.', 'TEST_ACCOUNTS_DISABLED_IN_PRODUCTION');
+  }
 }
 
 async function verifyCredentials(
@@ -1602,6 +1619,7 @@ async function verifyCredentials(
     return null;
   }
   assertTestAccountEnabledForAuth(user.uid, env);
+  if (isTestAccountUid(user.uid)) await assertProductionTestAccountsActivated(env);
   if (user.approved === 0) {
     throw new EdgeApiError(401, 'Your account is awaiting admin approval.');
   }
@@ -3156,7 +3174,7 @@ async function getTestAccountsStatusEdge(
   db: D1Database,
   env?: Env
 ): Promise<TestAccountsStatusResponse> {
-  const classified = assertTestAccountsAllowed(env);
+  assertTestAccountsAllowed(env);
   const specs = buildTestAccountSpecs();
   const [userRows, listingCounts, priceCounts, eventCounts, adCounts, pitchMkt, pitchAds, pitchListings] =
     await Promise.all([
@@ -3217,9 +3235,6 @@ async function getTestAccountsStatusEdge(
     ok: true,
     active_count: activeCount,
     total_count: TEST_ACCOUNT_COUNT,
-    ...(classified.isLocalOrTest
-      ? { default_password_hint: TEST_ACCOUNT_DEFAULT_PASSWORD }
-      : {}),
     accounts,
     data_counts: {
       vendor_listings: totalListings,
@@ -4878,6 +4893,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
         if (existing) {
           assertTestAccountEnabledForAuth(existing.uid, env);
+          if (isTestAccountUid(existing.uid)) await assertProductionTestAccountsActivated(env);
           if (existing.approved === 0) {
             return json({ error: 'Your account is awaiting admin approval.' }, 403);
           }
@@ -5230,6 +5246,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           .bind(identifier, identifier.toLowerCase())
           .first<DbUserRow>();
         assertTestAccountEnabledForAuth(user?.uid, env);
+        if (user && isTestAccountUid(user.uid)) await assertProductionTestAccountsActivated(env);
         if (!user || user.pending || !user.email_verified || !user.email) {
           return json(
             { error: 'No verified email is linked to that account. Contact support if you need help.' },
@@ -5260,6 +5277,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           .bind(identifier, identifier.toLowerCase())
           .first<DbUserRow>();
         assertTestAccountEnabledForAuth(user?.uid, env);
+        if (user && isTestAccountUid(user.uid)) await assertProductionTestAccountsActivated(env);
         if (!user || user.pending || !user.email_verified || !user.email) {
           return json({ error: 'Account or verified email not found' }, 400);
         }
@@ -5294,6 +5312,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           .bind(identifier, identifier.toLowerCase())
           .first<DbUserRow>();
         assertTestAccountEnabledForAuth(user?.uid, env);
+        if (user && isTestAccountUid(user.uid)) await assertProductionTestAccountsActivated(env);
         if (newPassword.length < MIN_PASSWORD_LEN || newPassword.length > MAX_PASSWORD_LEN) {
           return json({ error: `Password must be at least ${MIN_PASSWORD_LEN} characters` }, 400);
         }
@@ -12562,6 +12581,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           return json({ error: 'Invalid or revoked POS Store Sync API Key' }, 401);
         }
         assertTestAccountEnabledForAuth(posRow.uid, env);
+        if (isTestAccountUid(posRow.uid)) await assertProductionTestAccountsActivated(env);
         const vendor = await env.DB.prepare('SELECT * FROM users WHERE uid = ?')
           .bind(posRow.uid)
           .first<DbUserRow>();
@@ -15534,6 +15554,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           body.action === 'delete' || body.action === 'purge_legacy' ? body.action : 'launch';
 
         if (action === 'purge_legacy') {
+          if (classifyRuntimeEnvironment(env).isProduction) {
+            return json({ error: 'Legacy demo-data purge is disabled in production.' }, 403);
+          }
           await purgeLegacyPitchDataEdge(env.DB, true);
           await kvSet(env.DB, 'migration:purge_legacy_pitch_v1', '1', null);
           return json(await getTestAccountsStatusEdge(env.DB, env));
@@ -15574,10 +15597,18 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           return json(await getTestAccountsStatusEdge(env.DB, env));
         }
 
-        // action === 'launch' (authorize or relaunch dev1–dev20)
-        assertTestAccountProvisioningAllowed(TEST_ACCOUNT_DEFAULT_PASSWORD, env);
-        await purgeLegacyPitchDataEdge(env.DB, false);
-        await kvSet(env.DB, 'migration:purge_legacy_pitch_v1', '1', null);
+        // action === 'launch' (authorize or relaunch dev1–dev21).
+        // Production activation requires a Cloudflare Worker secret; no credential is stored in source.
+        const runtime = classifyRuntimeEnvironment(env);
+        const accountPassword = String(env.DEV_ACCOUNTS_PASSWORD || '');
+        if (accountPassword.length < 16 || accountPassword.length > 200) {
+          throw new EdgeApiError(503, 'Configure DEV_ACCOUNTS_PASSWORD (16–200 characters) in Cloudflare Worker secrets before activating Dev accounts.', 'MISSING_SECURITY_SECRET');
+        }
+        assertTestAccountProvisioningAllowed(accountPassword, env);
+        if (!runtime.isProduction) {
+          await purgeLegacyPitchDataEdge(env.DB, false);
+          await kvSet(env.DB, 'migration:purge_legacy_pitch_v1', '1', null);
+        }
 
         const specs = buildTestAccountSpecs();
         const placeholders = specs.map(() => '?').join(',');
@@ -15604,7 +15635,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           const batch = await Promise.all(
             chunk.map(async (spec) => ({
               spec,
-              hash: await hashPasswordArgon2id(TEST_ACCOUNT_DEFAULT_PASSWORD),
+              hash: await hashPasswordArgon2id(accountPassword),
             }))
           );
           hashedCreds.push(...batch);
@@ -15656,10 +15687,25 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           );
         });
 
+        // Revoke every pre-activation Dev session before enabling production access.
+        const revokeDevSessions = specs.map((spec) =>
+          env.DB.prepare('DELETE FROM sessions WHERE uid = ?').bind(spec.uid)
+        );
+        const revokeDevApiKeys = [
+          env.DB.prepare("DELETE FROM pos_keys WHERE substr(uid, 1, 9) = 'test_dev_'"),
+          env.DB.prepare("DELETE FROM analytics_api_keys WHERE substr(business_id, 1, 9) = 'test_dev_' OR substr(created_by, 1, 9) = 'test_dev_'"),
+        ];
+        const revokeDevRecoveryTokens = env.DB.prepare(
+          "DELETE FROM kv_store WHERE substr(k, 1, 13) = 'otp:test_dev_' OR substr(k, 1, 15) = 'reset:test_dev_' OR substr(k, 1, 15) = 'owner:test_dev_' OR substr(k, 1, 20) = 'resetproof:test_dev_'"
+        );
+        const activationStatements = [...stmts, ...revokeDevSessions, ...revokeDevApiKeys, revokeDevRecoveryTokens];
         if (typeof env.DB.batch === 'function') {
-          await env.DB.batch(stmts);
+          await env.DB.batch(activationStatements);
         } else {
-          for (const st of stmts) await st.run();
+          for (const st of activationStatements) await st.run();
+        }
+        if (runtime.isProduction) {
+          await kvSet(env.DB, 'dev_accounts:production_password_fingerprint', await sha256Hex(accountPassword), null);
         }
         await kvBump(env.DB, 'vendor:rev');
         return json(await getTestAccountsStatusEdge(env.DB, env));

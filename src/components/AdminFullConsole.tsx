@@ -4213,16 +4213,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                       Development Test Accounts (dev1–dev21 · Subscription Exempt)
                     </h4>
                     <p className="text-xs text-slate-600 mt-0.5">
-                      {testAccountsStatus?.default_password_hint ? (
-                        <>
-                          Default password:{' '}
-                          <span className="font-mono font-semibold">
-                            {testAccountsStatus.default_password_hint}
-                          </span>
-                          .{' '}
-                        </>
-                      ) : null}
-                      Exempt accounts bypass subscription charges with unlimited SKUs &amp; staff.
+                      Exempt accounts bypass subscription charges with unlimited SKUs &amp; staff. Production credentials are configured only through Cloudflare secrets.
                     </p>
                   </div>
                   <span className="text-xs font-mono font-bold text-indigo-800">
@@ -4247,14 +4238,16 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                   >
                     Delete Test Accounts &amp; Data
                   </button>
-                  <button
-                    type="button"
-                    disabled={testAccountsBusy}
-                    onClick={() => void handleTestAccountsAction('purge_legacy')}
-                    className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 disabled:opacity-50"
-                  >
-                    Purge Legacy Mock Data
-                  </button>
+                  {import.meta.env.VITE_APP_ENV !== 'production' && (
+                    <button
+                      type="button"
+                      disabled={testAccountsBusy}
+                      onClick={() => void handleTestAccountsAction('purge_legacy')}
+                      className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 disabled:opacity-50"
+                    >
+                      Purge Legacy Mock Data
+                    </button>
+                  )}
                   {testAccountsStatus && (
                     <button
                       type="button"

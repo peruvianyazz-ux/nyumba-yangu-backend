@@ -20,7 +20,6 @@ import {
   isTestAccountUid,
   isTestAccountUsername,
   TEST_ACCOUNT_COUNT,
-  TEST_ACCOUNT_DEFAULT_PASSWORD,
   type TestAccountsStatusResponse,
 } from '../src/shared/testAccounts.ts';
 import {
@@ -36,6 +35,7 @@ import {
   dummyPasswordCheck,
   hashPasswordArgon2id,
   verifyPasswordHash,
+  constantTimeEqualText,
 } from '../src/shared/passwordHash.ts';
 import {
   computeBufferedPublicUnits,
@@ -2092,6 +2092,22 @@ export class HouseholdStore {
     return mailerMode() === 'smtp' && !user.email_verified && !user.pending;
   }
 
+  private async assertProductionDevAccountsActivated(uid?: string | null): Promise<void> {
+    if (!isTestAccountUid(uid) || !classifyRuntimeEnvironment().isProduction) return;
+    const password = String(process.env.DEV_ACCOUNTS_PASSWORD || '');
+    const expected = password
+      ? crypto.createHash('sha256').update(password, 'utf8').digest('hex')
+      : '';
+    const stored = await this.kv.get('dev_accounts:production_password_fingerprint');
+    if (!expected || !stored || !constantTimeEqualText(stored, expected)) {
+      throw new ApiError(
+        403,
+        'Development test accounts have not been activated with the current production secret.',
+        'TEST_ACCOUNTS_DISABLED_IN_PRODUCTION'
+      );
+    }
+  }
+
   async verifyCredentials(
     username: string,
     password: string,
@@ -2104,6 +2120,7 @@ export class HouseholdStore {
       return { user: null, error: WRONG_LOGIN };
     }
     assertTestAccountEnabledForAuth(user.uid);
+    await this.assertProductionDevAccountsActivated(user.uid);
     if (user.approved === false) {
       return { user: null, error: 'Your account is awaiting admin approval.' };
     }
@@ -2242,6 +2259,7 @@ export class HouseholdStore {
       user = await this.findUserRecord(rec.user);
     }
     assertTestAccountEnabledForAuth(user?.uid);
+    await this.assertProductionDevAccountsActivated(user?.uid);
     return user;
   }
 
@@ -2432,6 +2450,7 @@ export class HouseholdStore {
 
     if (existing) {
       assertTestAccountEnabledForAuth(existing.uid);
+      await this.assertProductionDevAccountsActivated(existing.uid);
       if (existing.approved === false) {
         throw new ApiError(403, 'Your account is awaiting admin approval.');
       }
@@ -2761,6 +2780,7 @@ export class HouseholdStore {
 
   async setEmailForExistingUser(user: StoredUserRecord, emailRaw: string) {
     assertTestAccountEnabledForAuth(user?.uid);
+    await this.assertProductionDevAccountsActivated(user?.uid);
     if (mailerMode() === 'off') {
       throw new ApiError(503, 'Email sending is not set up on this server yet.', 'mail_off');
     }
@@ -2778,6 +2798,7 @@ export class HouseholdStore {
 
   async resendVerificationCode(user: StoredUserRecord) {
     assertTestAccountEnabledForAuth(user?.uid);
+    await this.assertProductionDevAccountsActivated(user?.uid);
     const fresh = await this.userByUid(user.uid);
     if (!fresh || !fresh.pending_email) {
       throw new ApiError(400, 'There is no email waiting to be verified');
@@ -2788,6 +2809,7 @@ export class HouseholdStore {
 
   async confirmEmailCode(user: StoredUserRecord, code: string, deviceLabel = 'Web Browser', dashboardOnly = false) {
     assertTestAccountEnabledForAuth(user?.uid);
+    await this.assertProductionDevAccountsActivated(user?.uid);
     const fresh = await this.userByUid(user.uid);
     const email = fresh?.pending_email;
     if (!fresh || !email) {
@@ -2830,6 +2852,7 @@ export class HouseholdStore {
     }
     const user = await this.findUserRecordByIdentifier(identifier);
     assertTestAccountEnabledForAuth(user?.uid);
+    await this.assertProductionDevAccountsActivated(user?.uid);
     if (mailerMode() === 'off') {
       throw new ApiError(503, 'Email sending is not set up on this server yet.', 'mail_off');
     }
@@ -2846,6 +2869,7 @@ export class HouseholdStore {
   async issuePasswordResetEnvelope(identifierRaw: string, codeRaw: string) {
     const user = await this.findUserRecordByIdentifier(String(identifierRaw || '').trim());
     assertTestAccountEnabledForAuth(user?.uid);
+    await this.assertProductionDevAccountsActivated(user?.uid);
     if (!user || user.pending || !user.email_verified || !user.email) {
       throw new ApiError(400, 'Account or verified email not found');
     }
@@ -2871,6 +2895,7 @@ export class HouseholdStore {
   ) {
     const user = await this.findUserRecordByIdentifier(String(identifierRaw || '').trim());
     assertTestAccountEnabledForAuth(user?.uid);
+    await this.assertProductionDevAccountsActivated(user?.uid);
     if ((newPassword || '').length < MIN_PASSWORD_LEN) {
       throw new ApiError(400, `Password must be at least ${MIN_PASSWORD_LEN} characters`);
     }
@@ -2931,6 +2956,7 @@ export class HouseholdStore {
     nextWrappedDekPwRaw?: string
   ): Promise<string> {
     assertTestAccountEnabledForAuth(user?.uid);
+    await this.assertProductionDevAccountsActivated(user?.uid);
     let verified: StoredUserRecord = user;
     if (user.has_local_password !== false) {
       const res = await this.verifyCredentials(user.username, currentPassword, true);
@@ -3062,6 +3088,7 @@ export class HouseholdStore {
       throw new ApiError(404, 'Account not found');
     }
     assertTestAccountEnabledForAuth(existing.uid);
+    await this.assertProductionDevAccountsActivated(existing.uid);
     let user: StoredUserRecord = existing;
     if (existing.has_local_password === false) {
       const hasConfirm = opts?.confirm === 'DELETE';
@@ -7628,6 +7655,7 @@ export class HouseholdStore {
 
   async verifyStaffPin(user: StoredUserRecord, payload: Record<string, unknown>) {
     assertTestAccountEnabledForAuth(user?.uid);
+    await this.assertProductionDevAccountsActivated(user?.uid);
     if (typeof payload.password === 'string' && payload.password.length > 0) {
       const { ok, needsUpgrade } = await verifyPasswordHash(payload.password, user, legacyPbkdf2Verifier);
       if (ok) {
@@ -7706,7 +7734,7 @@ export class HouseholdStore {
   }
 
   async adminGetTestAccounts(user: StoredUserRecord): Promise<TestAccountsStatusResponse> {
-    const classified = assertTestAccountsAllowed();
+    assertTestAccountsAllowed();
     this.requireAdmin(user);
     const specs = buildTestAccountSpecs();
     const userMap = await this.usersByUids(specs.map((s) => s.uid));
@@ -7797,9 +7825,6 @@ export class HouseholdStore {
       ok: true,
       active_count: activeCount,
       total_count: TEST_ACCOUNT_COUNT,
-      ...(classified.isLocalOrTest
-        ? { default_password_hint: TEST_ACCOUNT_DEFAULT_PASSWORD }
-        : {}),
       accounts,
       data_counts: {
         vendor_listings: totalListings,
@@ -7820,6 +7845,9 @@ export class HouseholdStore {
     const action = actionRaw === 'delete' || actionRaw === 'purge_legacy' ? actionRaw : 'launch';
 
     if (action === 'purge_legacy') {
+      if (classifyRuntimeEnvironment().isProduction) {
+        throw new ApiError(403, 'Legacy demo-data purge is disabled in production.');
+      }
       await this.purgeLegacyPitchData();
       await this.kv.setEx(LEGACY_PITCH_PURGE_KEY, nowUtcIso(), 86_400 * 365 * 5);
       this.legacyPitchPurged = true;
@@ -8008,12 +8036,20 @@ export class HouseholdStore {
       return this.adminGetTestAccounts(user);
     }
 
-    // action === 'launch' -> authorize or relaunch dev1..dev20
-    assertTestAccountProvisioningAllowed(TEST_ACCOUNT_DEFAULT_PASSWORD);
+    // action === 'launch' -> authorize or relaunch dev1..dev21.
+    // Production credentials come only from the server/Worker secret environment.
+    const runtime = classifyRuntimeEnvironment();
+    const accountPassword = String(process.env.DEV_ACCOUNTS_PASSWORD || '');
+    if (accountPassword.length < 16 || accountPassword.length > 200) {
+      throw new ApiError(503, 'Configure DEV_ACCOUNTS_PASSWORD (16–200 characters) in the production secret store before activating Dev accounts.', 'MISSING_SECURITY_SECRET');
+    }
+    assertTestAccountProvisioningAllowed(accountPassword);
     await this.ensureShardedAuth();
-    await this.purgeLegacyPitchData(true);
-    await this.kv.setEx(LEGACY_PITCH_PURGE_KEY, nowUtcIso(), 86_400 * 365 * 5);
-    this.legacyPitchPurged = true;
+    if (!runtime.isProduction) {
+      await this.purgeLegacyPitchData(true);
+      await this.kv.setEx(LEGACY_PITCH_PURGE_KEY, nowUtcIso(), 86_400 * 365 * 5);
+      this.legacyPitchPurged = true;
+    }
 
     const specs = buildTestAccountSpecs();
     const conflictUidLookup = await this.kv.getMany(specs.map((s) => unameIdxKey(s.username)));
@@ -8033,7 +8069,7 @@ export class HouseholdStore {
     const hashedSpecs = await Promise.all(
       specs.map(async (spec) => ({
         spec,
-        hash: await hashPasswordArgon2id(TEST_ACCOUNT_DEFAULT_PASSWORD),
+        hash: await hashPasswordArgon2id(accountPassword),
       }))
     );
 
@@ -8101,10 +8137,33 @@ export class HouseholdStore {
             auth_provider: 'password',
             has_local_password: true,
           };
+      if (runtime.isProduction) {
+        await this.dropTokensForUid(spec.uid);
+        await Promise.all([
+          this.kv.delete(`otp:${spec.uid}`).catch(() => undefined),
+          this.kv.delete(`reset:${spec.uid}`).catch(() => undefined),
+          this.kv.delete(`owner:${spec.uid}`).catch(() => undefined),
+          this.kv.delete(`resetproof:${spec.uid}`).catch(() => undefined),
+        ]);
+        const previousVendorState = await this.loadVendorState(spec.uid);
+        if (previousVendorState.pos_key_hash) {
+          await this.kv.delete(POS_KEY_HASH_PREFIX + previousVendorState.pos_key_hash).catch(() => undefined);
+        }
+        await this.mutateVendorState(spec.uid, (doc) => {
+          if (!doc.pos_key_hash && !doc.pos_key_prefix) return { changed: false, result: undefined };
+          doc.pos_key_hash = null;
+          doc.pos_key_prefix = null;
+          return { changed: true, result: undefined };
+        });
+      }
       await this.kv.set(USER_RECORD_PREFIX + spec.uid, JSON.stringify(nextUser));
       await this.syncUserDirectories(prev, nextUser);
     }
 
+    if (runtime.isProduction) {
+      const fingerprint = crypto.createHash('sha256').update(accountPassword, 'utf8').digest('hex');
+      await this.kv.set('dev_accounts:production_password_fingerprint', fingerprint);
+    }
     await this.kv.bump(VENDOR_REV_KEY);
     return this.adminGetTestAccounts(user);
   }
@@ -8249,8 +8308,10 @@ export class HouseholdStore {
     }
     const mapping = JSON.parse(mappingRaw) as { uid: string };
     assertTestAccountEnabledForAuth(mapping.uid);
+    await this.assertProductionDevAccountsActivated(mapping.uid);
     const vendor = await this.userByUid(mapping.uid);
     assertTestAccountEnabledForAuth(vendor?.uid);
+    await this.assertProductionDevAccountsActivated(vendor?.uid);
     if (!vendor || vendor.pending) {
       throw new ApiError(404, 'Vendor account not found');
     }

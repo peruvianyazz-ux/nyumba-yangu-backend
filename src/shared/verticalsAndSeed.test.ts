@@ -8,12 +8,13 @@ import {
   getVerticalCustomFieldsForItem,
 } from './businessVerticals.ts';
 import { isPitchRecordId } from './pitchSeedData.ts';
+import { validateUsernamePolicy } from './usernamePolicy.ts';
+import { isSubscriptionExemptAccount } from './subscriptionEntitlements.ts';
 import {
   buildTestAccountSpecs,
   isTestAccountUid,
   isTestAccountUsername,
   TEST_ACCOUNT_COUNT,
-  TEST_ACCOUNT_DEFAULT_PASSWORD,
 } from './testAccounts.ts';
 import {
   estimateBase64Bytes,
@@ -70,7 +71,6 @@ test('buildTestAccountSpecs defines 21 non-admin development accounts covering a
   const specs = buildTestAccountSpecs();
   assert.equal(specs.length, TEST_ACCOUNT_COUNT);
   assert.equal(TEST_ACCOUNT_COUNT, 21);
-  assert.equal(TEST_ACCOUNT_DEFAULT_PASSWORD, 'development');
 
   const usernames = new Set(specs.map((s) => s.username));
   for (let i = 1; i <= 21; i += 1) {
@@ -129,4 +129,24 @@ test('custom field sanitization and spec badge helpers preserve clean data', () 
   const badges = formatCustomFieldBadges(cleaned, 'Food');
   assert.equal(badges.length, 2);
   assert.equal(badges[0].label, 'Allergens');
+});
+
+test('official Dev account usernames and common lookalikes are reserved against impersonation', () => {
+  for (const username of ['dev1', 'DEV21', 'dev_1', 'd.e.v.1', 'd3v01', 'dev-02', 'devi', 'devl']) {
+    assert.equal(validateUsernamePolicy(username).ok, false, `Expected ${username} to be reserved`);
+  }
+  assert.equal(validateUsernamePolicy('dev1', { allowAdminOwned: true }).ok, false);
+  assert.equal(validateUsernamePolicy('dev22').ok, true);
+  assert.equal(validateUsernamePolicy('developer').ok, true);
+});
+
+test('Dev subscription exemption is bound to reserved system UIDs, never a claimed username alone', () => {
+  assert.deepEqual(isSubscriptionExemptAccount({ uid: 'test_dev_01', username: 'ordinary-name' }), {
+    exempt: true,
+    reason: 'dev_test_account',
+  });
+  assert.deepEqual(isSubscriptionExemptAccount({ uid: 'ordinary_user_01', username: 'dev1' }), {
+    exempt: false,
+    reason: null,
+  });
 });

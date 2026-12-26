@@ -93,12 +93,13 @@
   1. Increase `.mazebackup` (`src/lib/backupVault.ts:10-80`) minimum passphrase length from `6` to `>= 12` characters (with strength guidance) and raise KDF work factor to `PBKDF2-SHA256 >= 600_000` iterations (or Argon2id), introducing a `maze-backup-v2` envelope while retaining v1 read compatibility.
   2. Bind authenticated header metadata (`format`, `kdf`, `iterations`, `created_at`) via AES-GCM `additionalData` (AAD).
 
-### SR-09 — Production Guard & Reservation/Removal of `test_dev_*` / `dev1`–`dev21` Exemptions
+### SR-09 — Secret-Gated Production Dev Accounts & Reserved Official Usernames
 - **Maps to**: `TM-09` → `R-04` | **Assets**: `A-04` (`TB-06`)
 - **Requirements**:
-  1. Gate `GET/POST /api/admin/test-accounts` (`worker/index.ts:13722`) behind `env.ENVIRONMENT !== 'production'` (and/or compile/feature-flag out of production builds).
-  2. Disable `isTestAccountUid` / `isTestAccountUsername` exemption (`src/shared/subscriptionEntitlements.ts:42-54`) in production environments (`ENVIRONMENT === 'production'`), and reserve `dev1`–`dev21` in `validateUsernamePolicy` (`src/shared/usernamePolicy.ts`) so ordinary signups/renames cannot claim test usernames.
-  3. Before GA, query production D1 `users` to verify zero active `test_dev_%` rows and zero unauthorized claimants holding `dev1`–`dev21`.
+  1. Keep `GET/POST /api/admin/test-accounts` admin-session-only and fail-closed in production unless Cloudflare Worker secret `DEV_ACCOUNTS_PASSWORD` is configured with 16–200 characters. Never return a password hint or place the secret in source, client bundles, logs, or API responses.
+  2. On explicit admin activation, hash the configured secret with Argon2id for all 21 `test_dev_*` accounts; production authentication must require an activation fingerprint matching the currently configured secret and a matching stored hash, so the former shared development credential cannot continue to work; rotating the secret blocks access until re-activation. Keep all Dev accounts non-admin, revoke their pre-activation sessions and POS/analytics API keys, and do not run global legacy-data purges during production activation.
+  3. Grant subscription exemptions only by immutable `test_dev_*` UID, never by username. Reserve `dev1`–`dev21` and common lookalike variants in `validateUsernamePolicy` for both signup and rename flows, regardless of whether Dev rows exist.
+  4. Before activation, inspect production D1 for existing `dev1`–`dev21` claimants and reconcile only after verifying ownership; after activation, confirm all 21 rows are the expected `test_dev_*` vendor accounts with `admin = 0`.
 
 ### SR-10 — Distributed Edge Rate Limiting & Per-Tenant Job Queue Quotas
 - **Maps to**: `TM-11` → `R-11` | **Assets**: `A-11` (`TB-01`)
@@ -126,7 +127,7 @@
 ### WP03-SEC — Fail-Closed Cryptographic Secrets & Test-Account Protection
 - In `production`, `staging`, and `preview`, all Worker/Express KEK and HMAC resolvers reject ephemeral memory or D1 `kv_store` (`sys:*`) secret generation and return controlled `503 MISSING_SECURITY_SECRET` errors without exposing secret values or swallowing errors in catch blocks.
 - `worker/modules/etims/routes.ts` (`loadEtimsConfigForBusiness`) preserves reading only `ETIMS_KEK_SECRET`: missing secret returns `503 MISSING_SECURITY_SECRET` only when `cmc_key_encrypted` exists in strict environments.
-- `assertTestAccountsAllowed()` returns HTTP `403 TEST_ACCOUNTS_DISABLED_IN_PRODUCTION` across Worker `/api/admin/test-accounts`, `getTestAccountsStatusEdge`, Express `/api/admin/test-accounts`, and `HouseholdStore` admin test-account methods; `TEST_ACCOUNT_DEFAULT_PASSWORD` provisioning is rejected in production.
+- Dev-account administration and authentication fail closed in production until `DEV_ACCOUNTS_PASSWORD` is configured as a Cloudflare secret (minimum 16 characters); activation stores Argon2id hashes, never returns a password hint, and never purges unrelated production data.
 
 ### WP03-DEP — Frozen Bun Lockfile & Narrow Documented `xlsx@0.18.5` Exception
 - CI workflows pin `bun@1.4.5` and install via `bun install --frozen-lockfile` using the committed `bun.lock`.

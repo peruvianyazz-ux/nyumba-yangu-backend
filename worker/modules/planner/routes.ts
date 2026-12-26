@@ -35,7 +35,7 @@ import type {
   ProjectPlanType,
 } from '../../../src/shared/planner/types.ts';
 import type { TransportMode } from '../../../src/shared/types.ts';
-import { assertTestAccountEnabledForAuth } from '../../../src/shared/testAccounts.ts';
+import { assertTestAccountEnabledForAuth, assertTestAccountProductionActivated } from '../../../src/shared/testAccounts.ts';
 import type { Env } from '../../index.ts';
 import { postJournal } from '../accounting/posting.ts';
 import { GuardError, jsonResponse } from '../_shared/guards.ts';
@@ -170,6 +170,7 @@ async function requireConsumerSession(
     throw new GuardError(403, 'SIGNIN_REQUIRED', 'Sign in with your role to continue.');
   }
   assertTestAccountEnabledForAuth(user.uid, env);
+  await assertTestAccountProductionActivated(user.uid, env.DB, env);
   await touchSessionActivity(env.DB, digest, nowSec);
   if (user.pending || user.approved === 0) {
     throw new GuardError(401, 'UNAUTHORIZED', 'Please sign in again');

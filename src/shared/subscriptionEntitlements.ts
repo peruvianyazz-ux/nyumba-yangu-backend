@@ -6,7 +6,7 @@ import {
   normalizeSubscriptionTierId,
   resolveSubscriptionTierSpec,
 } from './syncCore.ts';
-import { isTestAccountUid, isTestAccountUsername } from './testAccounts.ts';
+import { isTestAccountUid } from './testAccounts.ts';
 import type {
   BusinessEntitlementSummary,
   BusinessFeatureGates,
@@ -47,7 +47,7 @@ export function isSubscriptionExemptAccount(user: {
   if (Boolean(user?.admin)) {
     return { exempt: true, reason: 'admin' };
   }
-  if (isTestAccountUid(user?.uid) || isTestAccountUsername(user?.username)) {
+  if (isTestAccountUid(user?.uid)) {
     return { exempt: true, reason: 'dev_test_account' };
   }
   return { exempt: false, reason: null };

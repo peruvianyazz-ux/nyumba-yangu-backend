@@ -89,16 +89,16 @@
   - `resolveWorkerDarajaKekSecret` (`2934-2946`), `resolveWorkerCardKekSecret` (`2948-2962`), `resolveWorkerEtimsKekSecret` (`2964-2976`), `resolveWorkerLicenseSecret` (`2978-2992`), and `resolveStorageSigningSecret` (`worker/modules/storage/service.ts:113-140`) auto-generate random hex secrets and write them in plaintext to D1 `kv_store` (`sys:daraja_kek`, `sys:card_ecr_kek`, `sys:etims_kek`, `sys:license_hmac_key`, `sys:r2_signing_hmac_key`) whenever the corresponding `Env` secrets are omitted. (`cardEcr.ts:43-52` uses an in-memory `ephemeralCardKek` if `kekSecret` is empty.)
 - **Unverified Runtime Condition `[UNVERIFIED]`**: Whether live Cloudflare production `Env` secrets are configured (if all secrets are provisioned in Cloudflare Dashboard/Wrangler secrets, these D1 `sys:*` fallbacks do not execute).
 
-### TM-09: Seeded Test Accounts (`dev1`–`dev21`) & Self-Claimable Entitlement Exemption Without Production Guard
+### TM-09: Secret-Gated Production Dev Accounts & Reserved Official Handles
 - **Assets**: `A-04` | **Boundary**: `TB-06` | **Requirements**: `SR-09` | **Risk**: `R-04`
 - **Verified Code Facts `[FACT-CODE]`**:
-  - `POST /api/admin/test-accounts` (`worker/index.ts:13722-13860`) requires `requireSession` + `if (!user.admin)` (`13723-13724`), and has **no** `ENVIRONMENT !== 'production'` check. Launching provisions 21 vendor accounts (`test_dev_01`..`test_dev_21`, usernames `dev1`..`dev21`) with hardcoded shared password `TEST_ACCOUNT_DEFAULT_PASSWORD = 'development'` (`src/shared/testAccounts.ts:5`, `worker/index.ts:13802`).
-  - `isSubscriptionExemptAccount` (`src/shared/subscriptionEntitlements.ts:42-54`) grants full **Enterprise tier & `kra_etims = true` entitlement exemption** (`effectiveTier = 'enterprise'`, unlimited SKUs/branches/tills/staff at `139-158, 257-258, 311-318, 345`) when `isTestAccountUid(user?.uid) || isTestAccountUsername(user?.username)` (`/^dev([1-9]|1\d|2[01])$/i` at `testAccounts.ts:12-14`).
-  - `isTestAccountUid` / `isTestAccountUsername` do **not** bypass authentication and do **not** grant admin (`admin = 0`, and `worker/index.ts:4553` prevents `test_dev_*` from auto-promoting to first admin).
-  - **Self-Claimable Path**: `validateUsernamePolicy` (`src/shared/usernamePolicy.ts:1-35, 111-130`), used by `POST /api/signup` (`worker/index.ts:4407`) and `POST /api/username` (`4746`), does **not** reserve `dev1`–`dev21`.
+  - `POST /api/admin/test-accounts` remains admin-session-only. Production access is fail-closed until Cloudflare Worker secret `DEV_ACCOUNTS_PASSWORD` is configured (minimum 16 characters); provisioning hashes that secret with Argon2id into the 21 `test_dev_01`..`test_dev_21` vendor accounts. No password hint or credential is returned by status APIs.
+  - Production Dev sign-in requires the activation fingerprint to match the currently configured secret and the supplied password to match the stored Argon2id hash. Activation revokes existing sessions and old POS/analytics API keys. The legacy shared development credential is no longer a runtime constant. Production activation does not run the global legacy-pitch-data purge.
+  - `isSubscriptionExemptAccount` grants the Dev Enterprise/eTIMS exemption only when the immutable UID has the `test_dev_` prefix; a username by itself can never claim the exemption. Dev rows are explicitly non-admin vendors.
+  - `validateUsernamePolicy` reserves `dev1`–`dev21`, including common punctuation, separator, case, and zero-padding lookalikes, on signup and username changes. The reservation is enforced independently of whether the corresponding Dev row exists.
 - **Deployment Preconditions & Unverified Production State `[UNVERIFIED]`**:
-  - If `dev1`–`dev21` are unclaimed in production, any ordinary user can register/rename to `dev1`–`dev21` (case-insensitive) and obtain free Enterprise + eTIMS entitlements (capped at 21 slots).
-  - If an authenticated admin previously ran `POST /api/admin/test-accounts` (`launch`) in production, 21 exempt vendor accounts exist with public password `'development'`. Live production D1 state for `test_dev_*` and `dev1`–`dev21` is `[UNVERIFIED]`.
+  - Production activation still requires the owner to set `DEV_ACCOUNTS_PASSWORD` as a Cloudflare Worker secret and an authenticated platform admin to run the Dev account activation action after deployment.
+  - Live production D1 account rows and Cloudflare secret configuration have not been inspected here; their state remains `[UNVERIFIED]`.
 
 ### TM-10: Weak `.mazebackup` Key Derivation & Missing AES-GCM AAD Binding
 - **Assets**: `A-07` | **Boundary**: `TB-04` | **Requirements**: `SR-08B` | **Risk**: `R-11`

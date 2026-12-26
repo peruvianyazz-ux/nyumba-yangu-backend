@@ -104,7 +104,7 @@ import {
   type VendorListing,
 } from '../src/shared/types.ts';
 import { hashPasswordArgon2id } from '../src/shared/passwordHash.ts';
-import { TEST_ACCOUNT_DEFAULT_PASSWORD, buildTestAccountSpecs } from '../src/shared/testAccounts.ts';
+import { buildTestAccountSpecs } from '../src/shared/testAccounts.ts';
 import {
   evaluateOfflineLicenseState,
   signOfflineLicense,
@@ -199,6 +199,9 @@ function makeTestUser(overrides: Partial<StoredUserRecord> = {}): StoredUserReco
     ...overrides,
   };
 }
+
+
+const LOCAL_TEST_ACCOUNT_PASSWORD = 'local-only-test-account-password';
 
 test('All 21 business verticals expose tailored quick actions for Events, Transport, Wholesalers, Agrovet, and Pharmacy', () => {
   assert.equal(BUSINESS_VERTICALS.length, 21);
@@ -792,7 +795,7 @@ test('Worker concurrent sign-in succeeds for admin and dev1 without cross-reques
 
   const adminHash = await hashPasswordArgon2id('AdminWorkerPass#2026', { m: 1024, t: 1, p: 1 });
   const dev1Spec = buildTestAccountSpecs()[0];
-  const dev1Hash = await hashPasswordArgon2id(TEST_ACCOUNT_DEFAULT_PASSWORD, { m: 1024, t: 1, p: 1 });
+  const dev1Hash = await hashPasswordArgon2id(LOCAL_TEST_ACCOUNT_PASSWORD, { m: 1024, t: 1, p: 1 });
 
   users.set('admin', {
     uid: 'usr_admin_1',
@@ -924,7 +927,7 @@ test('Worker concurrent sign-in succeeds for admin and dev1 without cross-reques
       new Request('https://example.workers.dev/api/sign-in', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username: dev1Spec.username, password: TEST_ACCOUNT_DEFAULT_PASSWORD }),
+        body: JSON.stringify({ username: dev1Spec.username, password: LOCAL_TEST_ACCOUNT_PASSWORD }),
       }),
       env
     ),
@@ -1570,12 +1573,21 @@ test('adminLaunchTestAccounts updates untouched dev19/dev20 to ISPs/Energy while
     []
   );
 
-  const launchStatus = await store.adminManageTestAccounts(adminUser, 'launch');
+  const launchStatus = await (async () => {
+    const previousDevPassword = process.env.DEV_ACCOUNTS_PASSWORD;
+    process.env.DEV_ACCOUNTS_PASSWORD = LOCAL_TEST_ACCOUNT_PASSWORD;
+    try {
+      return await store.adminManageTestAccounts(adminUser, 'launch');
+    } finally {
+      if (previousDevPassword === undefined) delete process.env.DEV_ACCOUNTS_PASSWORD;
+      else process.env.DEV_ACCOUNTS_PASSWORD = previousDevPassword;
+    }
+  })();
   assert.equal(launchStatus.active_count, 21);
 
-  const refreshedDev18 = await store.signIn('dev18', TEST_ACCOUNT_DEFAULT_PASSWORD);
-  const refreshedDev19 = await store.signIn('dev19', TEST_ACCOUNT_DEFAULT_PASSWORD);
-  const refreshedDev20 = await store.signIn('dev20', TEST_ACCOUNT_DEFAULT_PASSWORD);
+  const refreshedDev18 = await store.signIn('dev18', LOCAL_TEST_ACCOUNT_PASSWORD);
+  const refreshedDev19 = await store.signIn('dev19', LOCAL_TEST_ACCOUNT_PASSWORD);
+  const refreshedDev20 = await store.signIn('dev20', LOCAL_TEST_ACCOUNT_PASSWORD);
 
   assert.equal(refreshedDev18.vendor_profile?.shop_name, 'Custom Active Shop 18');
   assert.equal(refreshedDev18.vendor_profile?.business_type, 'Food');
@@ -2091,7 +2103,7 @@ test('Cloudflare Worker handles /api/business/mpesa/config, /api/business/state,
   const vendorStates = new Map<string, { payload: string; updated: string }>();
 
   const vendorSpec = buildTestAccountSpecs()[0];
-  const vendorHash = await hashPasswordArgon2id(TEST_ACCOUNT_DEFAULT_PASSWORD, { m: 1024, t: 1, p: 1 });
+  const vendorHash = await hashPasswordArgon2id(LOCAL_TEST_ACCOUNT_PASSWORD, { m: 1024, t: 1, p: 1 });
   users.set(vendorSpec.uid, {
     uid: vendorSpec.uid,
     username: vendorSpec.username,
@@ -2218,7 +2230,7 @@ test('Cloudflare Worker handles /api/business/mpesa/config, /api/business/state,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         username: vendorSpec.username,
-        password: TEST_ACCOUNT_DEFAULT_PASSWORD,
+        password: LOCAL_TEST_ACCOUNT_PASSWORD,
       }),
     }),
     env
@@ -2451,7 +2463,7 @@ test('Cloudflare Worker handles /api/business/card/config, ecr-push, ecr-status,
   const vendorStates = new Map<string, { payload: string; updated: string }>();
 
   const vendorSpec = buildTestAccountSpecs()[0];
-  const vendorHash = await hashPasswordArgon2id(TEST_ACCOUNT_DEFAULT_PASSWORD, { m: 1024, t: 1, p: 1 });
+  const vendorHash = await hashPasswordArgon2id(LOCAL_TEST_ACCOUNT_PASSWORD, { m: 1024, t: 1, p: 1 });
   users.set(vendorSpec.uid, {
     uid: vendorSpec.uid,
     username: vendorSpec.username,
@@ -2575,7 +2587,7 @@ test('Cloudflare Worker handles /api/business/card/config, ecr-push, ecr-status,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         username: vendorSpec.username,
-        password: TEST_ACCOUNT_DEFAULT_PASSWORD,
+        password: LOCAL_TEST_ACCOUNT_PASSWORD,
       }),
     }),
     env
@@ -3353,7 +3365,7 @@ test('5-tier subscription entitlements, admin/dev1-21 exemptions, dynamic vertic
     vendor_profile: dev1Spec.vendor_profile,
   });
   const dev21 = makeTestUser({
-    uid: 'usr_test_dev21',
+    uid: 'test_dev_21',
     username: 'dev21',
     role: 'vendor',
     vendor_profile: { business_type: 'Electronics', shop_name: 'Dev21 Tech', county: 'Nairobi', town: 'CBD', exact_location: 'Moi Ave' },
@@ -3377,7 +3389,7 @@ test('5-tier subscription entitlements, admin/dev1-21 exemptions, dynamic vertic
   };
   await Promise.all([putUser(admin), putUser(dev1), putUser(dev21), putUser(ispVendor), putUser(retailVendor)]);
 
-  // Admin and dev1..dev21 are permanently exempt with unlimited enterprise quotas
+  // Admin and official test_dev_* identities are permanently exempt with unlimited enterprise quotas
   const adminState = await store.getBusinessState(admin);
   assert.equal(adminState.entitlements?.exempt, true);
   assert.equal(adminState.entitlements?.effective_tier, 'enterprise');
@@ -3759,7 +3771,7 @@ test('Cloudflare Worker enforces D1 parity for exemptions, ISP 35-SKU quota, 403
 
   const adminHash = await hashPasswordArgon2id('AdminPass!2026', { m: 1024, t: 1, p: 1 });
   const dev1Spec = buildTestAccountSpecs()[0];
-  const dev1Hash = await hashPasswordArgon2id(TEST_ACCOUNT_DEFAULT_PASSWORD, { m: 1024, t: 1, p: 1 });
+  const dev1Hash = await hashPasswordArgon2id(LOCAL_TEST_ACCOUNT_PASSWORD, { m: 1024, t: 1, p: 1 });
   const ispHash = await hashPasswordArgon2id('IspPass!2026', { m: 1024, t: 1, p: 1 });
 
   users.set('usr_w_admin', {
@@ -3974,7 +3986,7 @@ test('Cloudflare Worker enforces D1 parity for exemptions, ISP 35-SKU quota, 403
   };
 
   const adminToken = await signIn('admin', 'AdminPass!2026');
-  const dev1Token = await signIn(dev1Spec.username, TEST_ACCOUNT_DEFAULT_PASSWORD);
+  const dev1Token = await signIn(dev1Spec.username, LOCAL_TEST_ACCOUNT_PASSWORD);
   const ispToken = await signIn('w_isp_net', 'IspPass!2026');
 
   // dev1 state returns exempt: true, effective_tier: 'enterprise'
@@ -4903,9 +4915,9 @@ test('5 Subscription Tiers, dynamic vertical SKU matrix, Growth+ included eTIMS,
   assert.equal(resolveDynamicSkuLimit('Shopping', 'business'), null);
   assert.equal(resolveDynamicSkuLimit('Shopping', 'enterprise'), null);
 
-  // 2. Exemption check for admin and dev1-dev21
+  // 2. Exemption check for admin and official Dev UID (username alone is not sufficient)
   const devEnt = resolveEffectiveBusinessEntitlements({
-    uid: 'usr_dev1',
+    uid: 'test_dev_01',
     username: 'dev1',
     businessType: 'ISPs',
     storedTier: 'free',

@@ -9,7 +9,7 @@ import {
   type OrgScopeType,
   type ScopedRoleAssignment,
 } from '../../../src/shared/orgRbac/permissions.ts';
-import { assertTestAccountEnabledForAuth } from '../../../src/shared/testAccounts.ts';
+import { assertTestAccountEnabledForAuth, assertTestAccountProductionActivated } from '../../../src/shared/testAccounts.ts';
 import type { Env } from '../../index.ts';
 import {
   getRoutePolicy,
@@ -424,6 +424,7 @@ export async function requireSessionIdentity(
     throw new GuardError(401, 'STAFF_TOKEN_INVALID', 'Staff session expired. Sign in again.');
   }
   assertTestAccountEnabledForAuth(user.uid, env);
+  await assertTestAccountProductionActivated(user.uid, env.DB, env);
   await touchSessionActivity(env.DB, digest, nowSec);
   if (user.pending || user.approved === 0) {
     throw new GuardError(401, 'UNAUTHORIZED', 'Please sign in again');
