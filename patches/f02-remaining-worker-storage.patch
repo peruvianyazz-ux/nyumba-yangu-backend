@@ -1,0 +1,757 @@
+diff --git a/server/storage.ts b/server/storage.ts
+index 1dbed21..8bbf127 100644
+--- a/server/storage.ts
++++ b/server/storage.ts
+@@ -194,6 +194,7 @@ import {
+   hashShopperIdentifier,
+   normalizeStoreSlug,
+ } from '../src/shared/marketplaceErpCore.ts';
++import { validateShopperIdentity } from '../src/shared/shopperIdentity.ts';
+ import {
+   applyNodeCommercePromotionsToListings,
+   handleNodeCommerceRoute,
+@@ -348,6 +349,19 @@ export const ERP_STATE_PREFIX = `${KEY_PREFIX}vendor:erp:`;
+ export const CANONICAL_MEDIA_KEY = `${KEY_PREFIX}sys:canonical_media`;
+ export const MARKETPLACE_ORDERS_KEY = `${KEY_PREFIX}market:orders`;
+ export const AFFILIATE_ATTRS_KEY = `${KEY_PREFIX}market:attributions`;
++// F-02: bounds and replay window for anonymous marketplace checkout writes.
++export const MAX_CHECKOUT_GROUPS = 8;
++export const MAX_CHECKOUT_ITEMS_PER_GROUP = 40;
++export const MARKETPLACE_IDEMPOTENCY_TTL_SECONDS = 900;
++export const MARKETPLACE_IDEMPOTENCY_PREFIX = `${KEY_PREFIX}market:idem:`;
++
++/** Shape of a successful marketplace checkout response, shared by the live
++ * response and the idempotent replay cache (F-02). */
++export interface MarketplaceCheckoutResult {
++  ok: boolean;
++  parent_checkout_id: string;
++  orders: MarketplaceOrder[];
++}
+ export const ADMIN_SAAS_EXPENSES_KEY = `${KEY_PREFIX}sys:admin_saas_expenses`;
+ export const MAX_ENCRYPTED_BLOB_WIRE_BYTES = 2 * 1024 * 1024 + 4096;
+ const FILE_ID_RE = /^[A-Za-z0-9_-]{12,64}$/;
+@@ -915,6 +929,25 @@ export function rateDigest(text: string): string {
+   return crypto.createHash('sha256').update(text, 'utf8').digest('hex').slice(0, 32);
+ }
+ 
++// F-02: idempotency helpers shared by both marketplace runtimes.
++export function marketplaceIdempotencyKey(raw: unknown): string | null {
++  const key = typeof raw === 'string' ? raw.trim() : '';
++  if (key.length < 8 || key.length > 128) return null;
++  return MARKETPLACE_IDEMPOTENCY_PREFIX + tokenDigest(key);
++}
++
++export function parseIdempotentReplay<T>(raw: string | null | undefined): T | null {
++  if (!raw) return null;
++  try {
++    const parsed = JSON.parse(raw) as T;
++    return parsed && typeof parsed === 'object' && (parsed as Record<string, unknown>).ok === true
++      ? parsed
++      : null;
++  } catch {
++    return null;
++  }
++}
++
+ export function normalizeEmail(raw: unknown): string {
+   const email = String(raw ?? '').trim().toLowerCase();
+   if (email.length > 254 || !EMAIL_RE.test(email)) {
+@@ -14327,11 +14360,23 @@ export class HouseholdStore {
+     return { ok: true, store, listings: storeListings, ads: storeAds };
+   }
+ 
+-  async createMarketplaceOrders(payload: Record<string, unknown>, baseUrl?: string) {
+-    const shopperName = String(payload.shopper_name || 'Walk-in Shopper').trim().slice(0, 60);
+-    const shopperPhone = String(payload.shopper_phone || '').trim().slice(0, 24);
+-    if (!shopperPhone) {
+-      throw new ApiError(400, 'Shopper phone number is required for pickup/delivery notifications.');
++  async createMarketplaceOrders(
++    payload: Record<string, unknown>,
++    baseUrl?: string
++  ): Promise<MarketplaceCheckoutResult> {
++    // F-02: same identity rules as the Worker runtime - a real name and a valid
++    // Kenyan mobile number, so prank orders are rejected before any write.
++    const identity = validateShopperIdentity(payload.shopper_name, payload.shopper_phone);
++    if (!identity.ok) throw new ApiError(400, identity.error || 'Enter your name and phone number.');
++    const shopperName = identity.name;
++    const shopperPhone = identity.phone;
++    // F-02: replay guard - a client that retries a checkout (double-click,
++    // network retry) gets the original response instead of duplicate orders.
++    const idemKey = marketplaceIdempotencyKey(payload.idempotency_key);
++    if (idemKey) {
++      const cached = await this.kv.get(idemKey);
++      const replay = parseIdempotentReplay<MarketplaceCheckoutResult>(cached);
++      if (replay) return replay;
+     }
+     const fulfillmentMode: MarketplaceFulfillmentMode =
+       payload.fulfillment_mode === 'LOCAL_DELIVERY' ? 'LOCAL_DELIVERY' : 'CLICK_COLLECT';
+@@ -14342,10 +14387,18 @@ export class HouseholdStore {
+     const deliveryAddress = String(payload.delivery_address || '').trim().slice(0, 160) || undefined;
+     const sourceSurface = String(payload.source_surface || 'shop_subdomain').trim().slice(0, 40);
+     const referralTag = String(payload.referral_tag || '').trim().slice(0, 60) || undefined;
+-    const groups = Array.isArray(payload.groups)
++    const groupsRaw = Array.isArray(payload.groups)
+       ? (payload.groups as Array<{ business_id: string; items: Array<{ sku_id: string; qty: number }> }>)
+       : [];
+-    if (!groups.length) throw new ApiError(400, 'Cart is empty.');
++    if (!groupsRaw.length) throw new ApiError(400, 'Cart is empty.');
++    // F-02: bound the write amplification of a single anonymous request.
++    if (groupsRaw.length > MAX_CHECKOUT_GROUPS) {
++      throw new ApiError(400, `A checkout supports at most ${MAX_CHECKOUT_GROUPS} stores per order.`);
++    }
++    if (groupsRaw.some((grp) => Array.isArray(grp.items) && grp.items.length > MAX_CHECKOUT_ITEMS_PER_GROUP)) {
++      throw new ApiError(400, `A checkout supports at most ${MAX_CHECKOUT_ITEMS_PER_GROUP} items per store.`);
++    }
++    const groups = groupsRaw;
+ 
+     const parentCheckoutId = `chk_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
+     const stamp = nowUtcIso();
+@@ -14479,11 +14532,15 @@ export class HouseholdStore {
+       }
+     }
+ 
+-    return {
++    const result: MarketplaceCheckoutResult = {
+       ok: true,
+       parent_checkout_id: parentCheckoutId,
+       orders: createdOrders.map((o) => omitCallbackTokenHash(o)),
+     };
++    if (idemKey) {
++      await this.kv.setEx(idemKey, JSON.stringify(result), MARKETPLACE_IDEMPOTENCY_TTL_SECONDS);
++    }
++    return result;
+   }
+ 
+   async claimMarketplaceVoucher(payload: Record<string, unknown>) {
+diff --git a/src/components/MarketplaceMallView.tsx b/src/components/MarketplaceMallView.tsx
+index b51966c..2a56645 100644
+--- a/src/components/MarketplaceMallView.tsx
++++ b/src/components/MarketplaceMallView.tsx
+@@ -93,6 +93,29 @@ import { SponsoredAdBanner } from './SponsoredAdBanner.tsx';
+ import { SponsoredSlotStrip } from './adMarketplace/SponsoredSlotStrip.tsx';
+ import { StoreAvatar } from './StoreIconPicker.tsx';
+ 
++/**
++ * F-02: deterministic checkout replay key - same cart + same phone within the
++ * server's replay window (900s) deduplicates double-submits and network
++ * retries; a genuinely new checkout after the window gets a fresh order.
++ */
++async function checkoutIdempotencyKey(
++  groups: Array<{ business_id: string; items: Array<{ sku_id: string; qty: number }> }>,
++  phone: string
++): Promise<string> {
++  const material = JSON.stringify({
++    phone,
++    groups: groups.map((g) => ({
++      business_id: g.business_id,
++      items: g.items.map((i) => ({ sku_id: i.sku_id, qty: i.qty })),
++    })),
++  });
++  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(material));
++  const hex = Array.from(new Uint8Array(digest))
++    .map((b) => b.toString(16).padStart(2, '0'))
++    .join('');
++  return `mkt_${hex}`;
++}
++
+ interface MarketplaceMallViewProps {
+   initialStoreSlug?: string | null;
+   defaultShopperName?: string;
+@@ -846,6 +869,9 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
+             ? deliveryAddress.trim()
+             : undefined,
+         source_surface: activeStoreSlug ? 'store_mini_page' : 'marketplace_mall',
++        // F-02: replay key so an accidental double-submit or network retry
++        // returns the original checkout instead of duplicate orders.
++        idempotency_key: await checkoutIdempotencyKey(bagGroups, cleanPhone),
+         groups: bagGroups.map((g) => ({
+           business_id: g.business_id,
+           items: g.items.map((i) => ({ sku_id: i.sku_id, qty: i.qty })),
+diff --git a/src/lib/api.ts b/src/lib/api.ts
+index 1bab39b..afe999a 100644
+--- a/src/lib/api.ts
++++ b/src/lib/api.ts
+@@ -2769,6 +2769,10 @@ export const api = {
+     delivery_address?: string;
+     source_surface?: string;
+     referral_tag?: string;
++    /** F-02: optional client-generated replay key (8..128 chars). Retried
++     * checkouts with the same key return the original response instead of
++     * creating duplicate orders. */
++    idempotency_key?: string;
+     groups: Array<{
+       business_id: string;
+       items: Array<{ sku_id: string; qty: number }>;
+diff --git a/tests/marketplace-order-gating.test.ts b/tests/marketplace-order-gating.test.ts
+index bad8cb7..f15f6e9 100644
+--- a/tests/marketplace-order-gating.test.ts
++++ b/tests/marketplace-order-gating.test.ts
+@@ -1,8 +1,385 @@
+ import assert from 'node:assert/strict';
++import crypto from 'node:crypto';
+ import fs from 'node:fs';
+ import os from 'node:os';
+ import path from 'node:path';
++import { DatabaseSync } from 'node:sqlite';
++import { applySqliteMigrations } from './helpers/sqliteMigrations.ts';
++import { createSqliteD1Adapter } from './helpers/testDb.ts';
+ import test from 'node:test';
++import {
++  ConflictError,
++  decodePayload,
++  encodePayload,
++  fingerprint,
++  HouseholdStore,
++  MARKETPLACE_ORDERS_KEY,
++  USER_RECORD_PREFIX,
++  VENDOR_STATE_PREFIX,
++  type KvClient,
++  type StoredUserRecord,
++} from '../server/storage.ts';
++import workerApp from '../worker/index.ts';
++
++class MemoryKvClient implements KvClient {
++  isRemote = false;
++  private readonly data = new Map<string, string>();
++  private readonly counters = new Map<string, number>();
++
++  async get(key: string): Promise<string | null> {
++    return this.data.has(key) ? (this.data.get(key) as string) : null;
++  }
++  async getMany(keys: string[]): Promise<Array<string | null>> {
++    return keys.map((k) => (this.data.has(k) ? (this.data.get(k) as string) : null));
++  }
++  async saveIfUnchanged(key: string, expectedFingerprint: string, nextRaw: string): Promise<void> {
++    const cur = this.data.has(key) ? (this.data.get(key) as string) : null;
++    if (fingerprint(cur) !== expectedFingerprint) {
++      throw new ConflictError('Concurrent modification');
++    }
++    this.data.set(key, nextRaw);
++  }
++  async countFailure(key: string, _windowSeconds: number): Promise<number> {
++    const next = (this.counters.get(key) || 0) + 1;
++    this.counters.set(key, next);
++    return next;
++  }
++  async secondsLeft(_key: string): Promise<number> {
++    return 0;
++  }
++  async delete(key: string): Promise<void> {
++    this.data.delete(key);
++  }
++  async set(key: string, value: string): Promise<void> {
++    this.data.set(key, value);
++  }
++  async setEx(key: string, value: string, _ttlSeconds: number): Promise<void> {
++    this.data.set(key, value);
++  }
++  async bump(key: string): Promise<number> {
++    const next = (this.counters.get(key) || 0) + 1;
++    this.counters.set(key, next);
++    return next;
++  }
++}
++
++function makeVendorUser(overrides: Partial<StoredUserRecord>): StoredUserRecord {
++  const now = '2026-01-01T00:00:00.000Z';
++  return {
++    uid: 'usr_test',
++    username: 'shop_test',
++    salt: 's',
++    iterations: 100000,
++    hash: 'h',
++    admin: false,
++    role: 'vendor',
++    msg_visible: true,
++    approved: true,
++    email: 'shop@example.com',
++    email_verified: true,
++    pending: false,
++    pending_email: null,
++    created: now,
++    created_ts: 1767225600,
++    ...overrides,
++  };
++}
++
++function sha256Hex(value: string): string {
++  return crypto.createHash('sha256').update(value).digest('hex');
++}
++
++function createMigratedWorkerEnv() {
++  const sqlite = new DatabaseSync(':memory:');
++  applySqliteMigrations(sqlite);
++  const db = createSqliteD1Adapter(sqlite);
++  const env = { DB: db } as unknown as Parameters<typeof workerApp.fetch>[1];
++  return { sqlite, db, env };
++}
++
++function seedWorkerVendor(
++  sqlite: DatabaseSync,
++  opts: { uid: string; username: string; token: string }
++) {
++  const nowIso = new Date().toISOString();
++  const nowSec = Math.floor(Date.now() / 1000);
++  const vendorProfile = JSON.stringify({
++    shop_name: `${opts.username} Mart`,
++    county: 'Nairobi',
++    town: 'Westlands',
++    exact_location: 'Parklands Rd',
++    business_type: 'Shopping',
++    tax_regime: 'vat_registered',
++    branch_ids: ['main'],
++  });
++  const statePayload = JSON.stringify({
++    skus: [
++      {
++        id: `sku_${opts.uid}_1`,
++        name: 'Item 100',
++        category: 'Shopping',
++        unit: 'unit',
++        cost_price: 50,
++        sell_price: 100,
++        units_remaining: 40,
++        reorder_level: 5,
++        published: true,
++        tax_ty_cd: 'B',
++        updated: nowIso,
++      },
++    ],
++    sales: [],
++    restocks: [],
++    dispatches: [],
++    subscription_tier: 'enterprise',
++    subscription_billing: 'monthly',
++    subscription_paid_until: new Date(Date.now() + 90 * 86_400_000).toISOString(),
++    etims_config: { mode: 'disabled' },
++  });
++
++  sqlite
++    .prepare(
++      `INSERT INTO users (
++        uid, username, salt, iterations, hash, admin, role, msg_visible,
++        vendor_profile, approved, email, email_verified, pending, created, created_ts
++      ) VALUES (?, ?, 'salt', 100000, 'hash', 0, 'vendor', 1, ?, 1, ?, 1, 0, ?, ?)`
++    )
++    .run(opts.uid, opts.username, vendorProfile, `${opts.uid}@example.com`, nowIso, nowSec);
++
++  sqlite
++    .prepare(
++      `INSERT INTO sessions (digest, id, uid, expires, device_label, created, last_seen)
++       VALUES (?, ?, ?, ?, 'pos-test', ?, ?)`
++    )
++    .run(sha256Hex(opts.token), `sess_${opts.uid}`, opts.uid, nowSec + 86_400, nowIso, nowIso);
++
++  sqlite
++    .prepare(
++      `INSERT INTO vendor_states (uid, payload, updated, state_mode, sync_rev)
++       VALUES (?, ?, ?, 'dual', 1)`
++    )
++    .run(opts.uid, statePayload, nowIso);
++}
++
++function placeOrder(env: unknown, body: Record<string, unknown>, headers?: Record<string, string>) {
++  return workerApp.fetch(
++    new Request('https://maze.test/api/marketplace/orders', {
++      method: 'POST',
++      headers: { 'content-type': 'application/json', ...(headers || {}) },
++      body: JSON.stringify(body),
++    }),
++    env as never
++  );
++}
++
++test('guest marketplace orders are throttled per phone before any write or Daraja call', async () => {
++  const { sqlite, env } = createMigratedWorkerEnv();
++  (env as unknown as { DARAJA_KEK_SECRET: string }).DARAJA_KEK_SECRET = 'test_daraja_kek_secret_32_bytes_long';
++  try {
++    seedWorkerVendor(sqlite, { uid: 'gate_biz_a', username: 'gatebiza', token: 'gate_tok_a' });
++    const groups = [{ business_id: 'gate_biz_a', items: [{ sku_id: 'sku_gate_biz_a_1', qty: 1 }] }];
++    const statuses: number[] = [];
++    for (let i = 0; i < 4; i += 1) {
++      const res = await placeOrder(env, {
++        shopper_name: `Amina Guest ${i}`,
++        shopper_phone: '0712345678',
++        groups,
++      });
++      statuses.push(res.status);
++    }
++    // Per-phone budget is 3 per window: the 4th anonymous attempt is rejected
++    // before any order row is written.
++    assert.deepEqual(statuses, [200, 200, 200, 429]);
++    const rows = sqlite
++      .prepare('SELECT COUNT(*) AS cnt FROM marketplace_orders')
++      .get() as { cnt: number };
++    assert.equal(rows.cnt, 3, 'the throttled request must not create order rows');
++  } finally {
++    sqlite.close();
++  }
++});
++
++test('guest marketplace orders are throttled per IP even with rotating phones', async () => {
++  const { sqlite, env } = createMigratedWorkerEnv();
++  try {
++    seedWorkerVendor(sqlite, { uid: 'gate_biz_b', username: 'gatebizb', token: 'gate_tok_b' });
++    const groups = [{ business_id: 'gate_biz_b', items: [{ sku_id: 'sku_gate_biz_b_1', qty: 1 }] }];
++    let lastStatus = 200;
++    for (let i = 0; i <= 12; i += 1) {
++      const res = await placeOrder(env, {
++        shopper_name: `Rotating Shopper ${i}`,
++        shopper_phone: `0712345${String(600 + i).padStart(3, '0')}`,
++        groups,
++      });
++      lastStatus = res.status;
++      if (i < 12) assert.equal(res.status, 200, `request ${i} should succeed`);
++    }
++    // Per-IP budget is 12 per window: the 13th anonymous attempt is rejected.
++    assert.equal(lastStatus, 429);
++  } finally {
++    sqlite.close();
++  }
++});
++
++test('a valid session skips the anonymous marketplace guest budgets', async () => {
++  const { sqlite, env } = createMigratedWorkerEnv();
++  try {
++    seedWorkerVendor(sqlite, { uid: 'gate_biz_c', username: 'gatebizc', token: 'gate_tok_c' });
++    const groups = [{ business_id: 'gate_biz_c', items: [{ sku_id: 'sku_gate_biz_c_1', qty: 1 }] }];
++    for (let i = 0; i < 6; i += 1) {
++      const res = await placeOrder(
++        env,
++        { shopper_name: `Signed Shopper ${i}`, shopper_phone: '0712345678', groups },
++        { authorization: 'Bearer gate_tok_c' }
++      );
++      assert.equal(res.status, 200, 'session-backed checkout must not consume guest budgets');
++    }
++  } finally {
++    sqlite.close();
++  }
++});
++
++test('marketplace checkout replays an idempotency key instead of duplicating orders', async () => {
++  const { sqlite, env } = createMigratedWorkerEnv();
++  try {
++    seedWorkerVendor(sqlite, { uid: 'gate_biz_d', username: 'gatebizd', token: 'gate_tok_d' });
++    const body = {
++      shopper_name: 'Amina Replay',
++      shopper_phone: '0712345678',
++      idempotency_key: 'checkout-replay-key-0001',
++      groups: [{ business_id: 'gate_biz_d', items: [{ sku_id: 'sku_gate_biz_d_1', qty: 1 }] }],
++    };
++    const first = await placeOrder(env, body);
++    assert.equal(first.status, 200);
++    const firstJson = (await first.json()) as { parent_checkout_id: string };
++    const second = await placeOrder(env, body);
++    assert.equal(second.status, 200);
++    const secondJson = (await second.json()) as { parent_checkout_id: string };
++    assert.equal(secondJson.parent_checkout_id, firstJson.parent_checkout_id);
++    const rows = sqlite
++      .prepare('SELECT COUNT(*) AS cnt FROM marketplace_orders')
++      .get() as { cnt: number };
++    assert.equal(rows.cnt, 1, 'a replayed checkout must not create a second order row');
++    const idem = sqlite
++      .prepare("SELECT COUNT(*) AS cnt FROM kv_store WHERE k LIKE 'market:idem:%'")
++      .get() as { cnt: number };
++    assert.ok(idem.cnt >= 1, 'the replay key must be stored');
++  } finally {
++    sqlite.close();
++  }
++});
++
++test('anonymous marketplace voucher claims are throttled per IP', async () => {
++  const { sqlite, env } = createMigratedWorkerEnv();
++  try {
++    seedWorkerVendor(sqlite, { uid: 'gate_biz_e', username: 'gatebize', token: 'gate_tok_e' });
++    const statuses: number[] = [];
++    for (let i = 0; i < 11; i += 1) {
++      const res = await workerApp.fetch(
++        new Request('https://maze.test/api/marketplace/claims', {
++          method: 'POST',
++          headers: { 'content-type': 'application/json' },
++          body: JSON.stringify({
++            business_id: 'gate_biz_e',
++            shopper_phone: `0712345${String(700 + i).padStart(3, '0')}`,
++            discount_pct: 10,
++          }),
++        }),
++        env as never
++      );
++      statuses.push(res.status);
++    }
++    // Per-IP budget for claims is 10 per window: the 11th attempt is rejected.
++    assert.equal(statuses[9], 200);
++    assert.equal(statuses[10], 429);
++  } finally {
++    sqlite.close();
++  }
++});
++
++test('Node runtime: marketplace orders share identity, cap and replay rules with the Worker', async () => {
++  const kv = new MemoryKvClient();
++  const store = new HouseholdStore(kv);
++  const nowIso = new Date().toISOString();
++  await kv.set(
++    USER_RECORD_PREFIX + 'node_biz_a',
++    JSON.stringify(
++      makeVendorUser({
++        uid: 'node_biz_a',
++        username: 'nodebiza',
++        role: 'vendor',
++        vendor_profile: {
++          shop_name: 'Node Mart',
++          store_slug: 'node-mart',
++          county: 'Nairobi',
++          town: 'Westlands',
++          exact_location: 'Parklands Rd',
++        },
++      })
++    )
++  );
++  await kv.set(
++    VENDOR_STATE_PREFIX + 'node_biz_a',
++    encodePayload({
++      skus: [
++        {
++          id: 'sku_n1',
++          name: 'Item 100',
++          category: 'Shopping',
++          unit: 'unit',
++          cost_price: 50,
++          sell_price: 100,
++          units_remaining: 40,
++          reorder_level: 5,
++          published: true,
++          updated: nowIso,
++        },
++      ],
++    })
++  );
++  const groups = [{ business_id: 'node_biz_a', items: [{ sku_id: 'sku_n1', qty: 1 }] }];
++
++  // Identity parity with the Worker runtime: placeholder names are rejected.
++  await assert.rejects(
++    store.createMarketplaceOrders({
++      shopper_name: 'Walk-in Shopper',
++      shopper_phone: '0712345678',
++      groups,
++    }),
++    (err: unknown) => err instanceof Error && (err as { status?: number }).status === 400
++  );
++
++  // Replay: the second call with the same key returns the original response.
++  const first = await store.createMarketplaceOrders({
++    shopper_name: 'Amina Hassan',
++    shopper_phone: '0712345678',
++    groups,
++    idempotency_key: 'replay-key-1234',
++  });
++  const replayed = await store.createMarketplaceOrders({
++    shopper_name: 'Amina Hassan',
++    shopper_phone: '0712345678',
++    groups,
++    idempotency_key: 'replay-key-1234',
++  });
++  assert.equal(
++    (replayed as { parent_checkout_id?: string }).parent_checkout_id,
++    first.parent_checkout_id
++  );
++
++  // Cap: more store groups than allowed is rejected before any write.
++  await assert.rejects(
++    store.createMarketplaceOrders({
++      shopper_name: 'Amina Hassan',
++      shopper_phone: '0712345678',
++      groups: Array.from({ length: 9 }, () => groups[0]),
++    }),
++    (err: unknown) => err instanceof Error && (err as { status?: number }).status === 400
++  );
++
++  const list = decodePayload<Array<{ id: string }>>(await kv.get(MARKETPLACE_ORDERS_KEY)) || [];
++  assert.equal(list.length, 1, 'replays and rejected carts must not add order rows');
++});
+ 
+ /**
+  * F-02 regression tests for the Node runtime (server.ts route level).
+diff --git a/worker/index.ts b/worker/index.ts
+index 6bed0b5..b01d9cc 100644
+--- a/worker/index.ts
++++ b/worker/index.ts
+@@ -1,7 +1,7 @@
+ import { canManageRole, isAssignableRole } from '../src/shared/orgRbac/assignableRoles.ts';
+ import { isLogoDataUrl, parseColors, parseDetails } from '../src/shared/orgRegistry/branding.ts';
+ import { firstWithSessionScope, staffTokenState } from './modules/_shared/sessionScope.ts';
+-import { validateShopperIdentity } from '../src/shared/shopperIdentity.ts';
++import { normalizeShopperPhone, validateShopperIdentity } from '../src/shared/shopperIdentity.ts';
+ import { attachListingRatings } from './modules/marketplaceReviews/routes.ts';
+ import { deflate, inflate } from 'pako';
+ import {
+@@ -433,6 +433,17 @@ const STAFF_PIN_ATTEMPT_LIMIT = 10;
+ const STAFF_PIN_DEVICE_ATTEMPT_LIMIT = 6;
+ const IP_LOGIN_LIMIT = 30;
+ const SIGNUP_IP_LIMIT = 10;
++// F-02: budgets for anonymous marketplace checkout/claim traffic. These ride the
++// shared fixed-window limiter (WINDOW_SECONDS = 300), so they are per-5-minute
++// budgets. Calibrate against real checkout volumes before shipping; they are
++// deliberately generous for normal shoppers and tight for spammers.
++const MARKETPLACE_ORDER_IP_LIMIT = 12;
++const MARKETPLACE_ORDER_PHONE_LIMIT = 3;
++const MARKETPLACE_CLAIM_IP_LIMIT = 10;
++// F-02: bounds and replay window for anonymous marketplace checkout writes.
++const MAX_CHECKOUT_GROUPS = 8;
++const MAX_CHECKOUT_ITEMS_PER_GROUP = 40;
++const MARKETPLACE_IDEMPOTENCY_TTL_SECONDS = 900;
+ const MAX_MSG_BODY = 2000;
+ const MAX_MSG_BATCH = 50;
+ const MAX_MSG_THREAD = 500;
+@@ -1466,6 +1477,82 @@ async function checkRateLimit(db: D1Database, checks: Array<[string, number]>):
+   return 0;
+ }
+ 
++/**
++ * F-02: resolve the session user behind an optional marketplace request without
++ * hard-failing anonymous storefront shoppers. A stale or missing token simply
++ * downgrades the caller to the throttled guest flow; cookie-based requests still
++ * go through the same CSRF check as every other mutating route.
++ */
++async function optionalSessionUser(req: Request, env: Env): Promise<DbUserRow | null> {
++  const { token, viaCookie } = extractToken(req);
++  if (!token) return null;
++  assertCsrfIfCookie(req, viaCookie);
++  const digest = await sha256Hex(token);
++  const nowSec = Math.floor(Date.now() / 1000);
++  const user = await env.DB
++    .prepare(
++      'SELECT uid, username, pending, approved FROM users WHERE uid = (SELECT uid FROM sessions WHERE digest = ? AND expires > ? LIMIT 1)'
++    )
++    .bind(digest, nowSec)
++    .first<DbUserRow>();
++  if (!user || user.pending || user.approved === 0) return null;
++  return user;
++}
++
++/**
++ * F-02: guest-budget gate for the anonymous marketplace endpoints. Applied only
++ * when no valid session backs the request, so logged-in callers are unaffected.
++ * Counts every gated attempt (success or failure) to bound order-row writes and
++ * vendor M-Pesa STK pushes triggered by anonymous checkout spam. Returns the 429
++ * response to short-circuit the route, or null to continue.
++ */
++async function gateMarketplaceGuest(
++  req: Request,
++  env: Env,
++  body: Record<string, unknown>,
++  opts: { phoneBudget: boolean; ipLimit: number; phoneLimit: number }
++): Promise<Response | null> {
++  const ipKey = `mktord:ip:${(await sha256Hex(clientIp(req))).slice(0, 32)}`;
++  const phoneKey = `mktord:phone:${(await sha256Hex(normalizeShopperPhone(body.shopper_phone))).slice(0, 32)}`;
++  const checks: Array<[string, number]> = opts.phoneBudget
++    ? [
++        [ipKey, opts.ipLimit],
++        [phoneKey, opts.phoneLimit],
++      ]
++    : [[ipKey, opts.ipLimit]];
++  const wait = await checkRateLimit(env.DB, checks);
++  if (wait > 0) {
++    return json(
++      { error: 'Too many requests. Please slow down briefly and try again.', retry_after: wait },
++      429,
++      { 'Retry-After': String(wait) }
++    );
++  }
++  const keys = opts.phoneBudget ? [ipKey, phoneKey] : [ipKey];
++  await Promise.all(keys.map((k) => kvCountFailure(env.DB, `rl:${k}`, WINDOW_SECONDS)));
++  return null;
++}
++
++/**
++ * F-02: idempotency key for marketplace checkout replay protection - same
++ * validation bounds as the Node runtime (8..128 chars, hashed at rest).
++ */
++async function marketplaceIdempotencyKey(raw: unknown): Promise<string | null> {
++  const key = typeof raw === 'string' ? raw.trim() : '';
++  if (key.length < 8 || key.length > 128) return null;
++  return `market:idem:${await sha256Hex(key)}`;
++}
++
++function parseIdempotentReplay(raw: string | null | undefined): Record<string, unknown> | null {
++  if (!raw) return null;
++  try {
++    const parsed = JSON.parse(raw) as Record<string, unknown>;
++    return parsed && typeof parsed === 'object' && parsed.ok === true ? parsed : null;
++  } catch {
++    return null;
++  }
++}
++
+ async function gateLoginLimit(req: Request, db: D1Database, identifier: string) {
+   const userKey = `u:${(await sha256Hex(identifier.trim().toLowerCase())).slice(0, 32)}`;
+   const ipKey = `i:${(await sha256Hex(clientIp(req))).slice(0, 32)}`;
+@@ -17423,6 +17510,26 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
+ 
+       if (pathname === '/api/marketplace/orders' && request.method === 'POST') {
+         await ensureExtendedTables(env.DB);
++        // F-02: checkout replay protection - a client that retries a checkout
++        // (double-click, network retry) gets the original response instead of
++        // duplicate orders and duplicate vendor STK pushes.
++        const idemKey = await marketplaceIdempotencyKey(body.idempotency_key);
++        if (idemKey) {
++          const replay = parseIdempotentReplay(await kvGet(env.DB, idemKey));
++          if (replay) return json(replay);
++        }
++        // F-02: anonymous storefront checkout stays open, but is budgeted per IP
++        // and per destination phone before any order rows are written or any
++        // vendor Daraja STK push is initiated. Valid sessions skip the budgets.
++        const shopper = await optionalSessionUser(request, env);
++        if (!shopper) {
++          const limited = await gateMarketplaceGuest(request, env, body, {
++            phoneBudget: true,
++            ipLimit: MARKETPLACE_ORDER_IP_LIMIT,
++            phoneLimit: MARKETPLACE_ORDER_PHONE_LIMIT,
++          });
++          if (limited) return limited;
++        }
+         const identity = validateShopperIdentity(body.shopper_name, body.shopper_phone);
+         if (!identity.ok) return json({ error: identity.error }, 400);
+         const shopperName = identity.name;
+@@ -17438,6 +17545,13 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
+           ? (body.groups as Array<{ business_id: string; items: Array<{ sku_id: string; qty: number }> }>)
+           : [];
+         if (!groups.length) return json({ error: 'Cart is empty.' }, 400);
++        // F-02: bound the write amplification of a single anonymous request.
++        if (groups.length > MAX_CHECKOUT_GROUPS) {
++          return json({ error: `A checkout supports at most ${MAX_CHECKOUT_GROUPS} stores per order.` }, 400);
++        }
++        if (groups.some((grp) => Array.isArray(grp.items) && grp.items.length > MAX_CHECKOUT_ITEMS_PER_GROUP)) {
++          return json({ error: `A checkout supports at most ${MAX_CHECKOUT_ITEMS_PER_GROUP} items per store.` }, 400);
++        }
+ 
+         const parentCheckoutId = `chk_${Date.now().toString(36)}_${randomHex(4)}`;
+         const stamp = nowUtcIso();
+@@ -17621,11 +17735,26 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
+         if (!createdOrders.length) {
+           return json({ error: 'Could not place order for selected store items.' }, 400);
+         }
+-        return json({ ok: true, parent_checkout_id: parentCheckoutId, orders: createdOrders });
++        const orderPayload = { ok: true, parent_checkout_id: parentCheckoutId, orders: createdOrders };
++        if (idemKey) {
++          await kvSet(env.DB, idemKey, JSON.stringify(orderPayload), MARKETPLACE_IDEMPOTENCY_TTL_SECONDS);
++        }
++        return json(orderPayload);
+       }
+ 
+       if (pathname === '/api/marketplace/claims' && request.method === 'POST') {
+         await ensureExtendedTables(env.DB);
++        // F-02: same guest budgeting as order creation, IP-only because claims
++        // cannot trigger payment prompts.
++        const shopper = await optionalSessionUser(request, env);
++        if (!shopper) {
++          const limited = await gateMarketplaceGuest(request, env, body, {
++            phoneBudget: false,
++            ipLimit: MARKETPLACE_CLAIM_IP_LIMIT,
++            phoneLimit: 0,
++          });
++          if (limited) return limited;
++        }
+         const businessId = String(body.business_id || '').trim();
+         if (!businessId) return json({ error: 'business_id is required' }, 400);
+         const vUser = await env.DB

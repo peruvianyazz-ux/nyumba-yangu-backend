@@ -10,6 +10,7 @@ import type { SyncChange, TransportMode } from './src/shared/types.ts';
 import {
   Argon2BusyError,
 } from './src/shared/passwordHash.ts';
+import { normalizeShopperPhone } from './src/shared/shopperIdentity.ts';
 import {
   assertTestAccountsAllowed,
   classifyRuntimeEnvironment,
@@ -44,6 +45,14 @@ const MAX_USERNAME_LEN = 64;
 const MAX_PASSWORD_LEN = 200;
 const MAX_CHANGES = 5000;
 const SESSION_COOKIE = 'maze_session';
+
+// F-02: budgets for anonymous marketplace checkout/claim traffic. These ride the
+// shared fixed-window limiter (WINDOW_SECONDS = 300), so they are per-5-minute
+// budgets. Calibrate against real checkout volumes before shipping; they are
+// deliberately generous for normal shoppers and tight for spammers.
+const MARKETPLACE_ORDER_IP_LIMIT = 12;
+const MARKETPLACE_ORDER_PHONE_LIMIT = 3;
+const MARKETPLACE_CLAIM_IP_LIMIT = 10;
 
 const VALID_KINDS = new Set([
   'products',
@@ -346,6 +355,57 @@ async function requireSession(
       ? (req.body as Record<string, unknown>)
       : {};
   return { store, user, token, body };
+}
+
+/**
+ * F-02: resolve the session user behind an optional marketplace request without
+ * hard-failing anonymous storefront shoppers. A stale or missing token simply
+ * downgrades the caller to the throttled guest flow; cookie-based requests still
+ * go through the same CSRF check as every other mutating route.
+ */
+async function resolveOptionalSessionUser(
+  req: Request,
+  store: HouseholdStore
+): Promise<StoredUserRecord | null> {
+  const { token, viaCookie } = extractToken(req);
+  if (!token) return null;
+  assertCsrfIfCookie(req, viaCookie);
+  const user = await store.userForToken(token);
+  if (!user || user.pending || user.approved === false) return null;
+  return user;
+}
+
+/**
+ * F-02: guest-budget gate for the anonymous marketplace endpoints. Applied only
+ * when no valid session backs the request, so logged-in callers are unaffected.
+ * Counts every gated attempt (success or failure) to bound order-row writes and
+ * vendor M-Pesa STK pushes triggered by anonymous checkout spam.
+ */
+async function gateMarketplaceGuest(
+  req: Request,
+  store: HouseholdStore,
+  body: Record<string, unknown>,
+  opts: { phoneBudget: boolean; ipLimit: number; phoneLimit: number }
+): Promise<void> {
+  const ipKey = `mktord:ip:${rateDigest(clientIp(req))}`;
+  const phoneKey = `mktord:phone:${rateDigest(normalizeShopperPhone(body.shopper_phone))}`;
+  const checks: Array<[string, number]> = opts.phoneBudget
+    ? [
+        [ipKey, opts.ipLimit],
+        [phoneKey, opts.phoneLimit],
+      ]
+    : [[ipKey, opts.ipLimit]];
+  const wait = await store.checkRateLimit(checks);
+  if (wait > 0) {
+    throw new ApiError(
+      429,
+      'Too many requests. Please slow down briefly and try again.',
+      undefined,
+      wait
+    );
+  }
+  const keys = opts.phoneBudget ? [ipKey, phoneKey] : [ipKey];
+  await store.recordFailures(keys);
 }
 
 const app = express();
@@ -2583,6 +2643,17 @@ app.post(
   wrap(async (req, res) => {
     const store = getStore();
     const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    // F-02: anonymous storefront checkout stays open, but is budgeted per IP and
+    // per destination phone before any order rows are written or any vendor
+    // Daraja STK push is initiated. Valid sessions skip the guest budgets.
+    const shopper = await resolveOptionalSessionUser(req, store);
+    if (!shopper) {
+      await gateMarketplaceGuest(req, store, body, {
+        phoneBudget: true,
+        ipLimit: MARKETPLACE_ORDER_IP_LIMIT,
+        phoneLimit: MARKETPLACE_ORDER_PHONE_LIMIT,
+      });
+    }
     res.json(await store.createMarketplaceOrders(body, resolveRequestBaseUrl(req)));
   })
 );
@@ -2592,6 +2663,16 @@ app.post(
   wrap(async (req, res) => {
     const store = getStore();
     const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+    // F-02: same guest budgeting as order creation, IP-only because claims
+    // cannot trigger payment prompts.
+    const shopper = await resolveOptionalSessionUser(req, store);
+    if (!shopper) {
+      await gateMarketplaceGuest(req, store, body, {
+        phoneBudget: false,
+        ipLimit: MARKETPLACE_CLAIM_IP_LIMIT,
+        phoneLimit: 0,
+      });
+    }
     res.json(await store.claimMarketplaceVoucher(body));
   })
 );
