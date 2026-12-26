@@ -351,6 +351,20 @@ test('H4.1b: production Dev activation uses only the configured secret and keeps
     baseEnv
   );
   assert.equal(oldPasswordLogin.status, 401);
+
+  const validLoginBody = (await validLogin.json()) as { token: string };
+  const rotatedEnv = {
+    ...(baseEnv as unknown as Record<string, unknown>),
+    DEV_ACCOUNTS_PASSWORD: 'a-rotated-production-secret-at-least-16',
+  } as unknown as Parameters<typeof workerApp.fetch>[1];
+  const blockedAfterRotation = await workerApp.fetch(
+    new Request('https://maze.local/api/session', {
+      headers: { Authorization: `Bearer ${validLoginBody.token}` },
+    }),
+    rotatedEnv
+  );
+  assert.equal(blockedAfterRotation.status, 403);
+  assert.equal(extractErrorCode(await blockedAfterRotation.json()), 'TEST_ACCOUNTS_DISABLED_IN_PRODUCTION');
 });
 
 test('H4.2: Worker rejects all sign-in, verification, reset, session, and key auth for existing test_dev_* rows in production without mutating or deleting rows', async () => {
