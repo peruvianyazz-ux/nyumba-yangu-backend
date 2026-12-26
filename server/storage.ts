@@ -8014,10 +8014,7 @@ export class HouseholdStore {
     // action === 'launch' -> authorize or relaunch dev1..dev21.
     // Production credentials come only from the server/Worker secret environment.
     const runtime = classifyRuntimeEnvironment();
-    const accountPassword = String(
-      process.env.DEV_ACCOUNTS_PASSWORD ||
-      (runtime.isLocalOrTest ? 'local-only-test-account-password' : '')
-    );
+    const accountPassword = String(process.env.DEV_ACCOUNTS_PASSWORD || '');
     if (accountPassword.length < 16 || accountPassword.length > 200) {
       throw new ApiError(503, 'Configure DEV_ACCOUNTS_PASSWORD (16–200 characters) in the production secret store before activating Dev accounts.', 'MISSING_SECURITY_SECRET');
     }
