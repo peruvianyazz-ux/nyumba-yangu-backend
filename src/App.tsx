@@ -1598,7 +1598,12 @@ export default function App() {
               session={session}
               onSignedIn={async () => {
                 try {
-                  const next = await api.restoreSession();
+                  // Restore the exact session that just completed company sign-in; do not
+                  // let an older token in local storage override its session cookie.
+                  const next = await api.restoreSession(session.token);
+                  if (next.uid !== session.uid || next.signin_only) {
+                    throw new Error('Company sign-in session could not be restored.');
+                  }
                   setSession(next);
                 } catch {
                   notify('Could not open the business dashboard. Try again.', 'err');
