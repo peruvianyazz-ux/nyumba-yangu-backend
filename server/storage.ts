@@ -7842,6 +7842,9 @@ export class HouseholdStore {
     const action = actionRaw === 'delete' || actionRaw === 'purge_legacy' ? actionRaw : 'launch';
 
     if (action === 'purge_legacy') {
+      if (classifyRuntimeEnvironment().isProduction) {
+        throw new ApiError(403, 'Legacy demo-data purge is disabled in production.');
+      }
       await this.purgeLegacyPitchData();
       await this.kv.setEx(LEGACY_PITCH_PURGE_KEY, nowUtcIso(), 86_400 * 365 * 5);
       this.legacyPitchPurged = true;
