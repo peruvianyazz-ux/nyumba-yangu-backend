@@ -38,3 +38,44 @@ export function matchesDepartment(department: string | undefined, filter: string
   if (!filter) return true;
   return filter === NO_CATEGORY ? !department : department === filter;
 }
+
+const words = (text: string) =>
+  (text.toLowerCase().match(/\p{L}+/gu) || []).map((w) => (w.length > 3 && w.endsWith('s') ? w.slice(0, -1) : w));
+
+/**
+ * The category a product name points to, or null when the name fits none or fits
+ * two equally well. Only ever a suggestion: a person confirms it.
+ */
+export function categorySuggester(list: TaxonomyCategory[]): (productName: string) => TaxonomyCategory | null {
+  const byId = new Map(list.map((c) => [c.id, c]));
+  const named = list.map((c) => ({
+    category: c,
+    phrases: [c.name, ...c.aliases].map(words).filter((p) => p.length),
+  }));
+  const phrasesById = new Map(named.map((n) => [n.category.id, n.phrases]));
+  return (productName) => {
+    const have = new Set(words(productName));
+    const hit = (phrases: string[][]) => Math.max(0, ...phrases.filter((p) => p.every((w) => have.has(w))).map((p) => p.length));
+    let best: TaxonomyCategory | null = null;
+    let bestScore = 0;
+    let tied = false;
+    for (const { category, phrases } of named) {
+      const own = hit(phrases);
+      if (!own) continue;
+      // "Maize flour" is Flour > Maize: the parents named in the product count too.
+      let score = own * 2;
+      for (let p = category.parent_id ? byId.get(category.parent_id) : undefined; p; p = p.parent_id ? byId.get(p.parent_id) : undefined) {
+        score += hit(phrasesById.get(p.id) || []) * 2;
+      }
+      if (score > bestScore) [best, bestScore, tied] = [category, score, false];
+      else if (score === bestScore) tied = true;
+    }
+    return tied ? null : best;
+  };
+}
+
+/** "Flour: Maize" rather than a bare "Maize". */
+export function suggestionLabel(category: TaxonomyCategory, list: TaxonomyCategory[]): string {
+  const parent = list.find((c) => c.id === category.parent_id);
+  return parent?.parent_id ? `${parent.name}: ${category.name}` : category.name;
+}

@@ -52,3 +52,11 @@ Next step: get explicit approval to build, then release 1 of the batch 3 plan (c
 ## Release 4: fields by category (26 Dec 2026)
 - Branch feat/taxonomy-fields. Migration 0111 (additive). Product details under Inventory: standard fields for general retail, plus each business's own fields. Values are checked by type; required fields cannot be cleared.
 - Differences from the plan: standard fields ship with the app instead of database template rows; values are per product only. Expiry, batch, serial and warranty stay in their existing records. Other business types get standard fields in release 8. Waiting for owner merge approval.
+
+## Release 5: adding, sorting and selling (27 Dec 2026)
+- Releases 3 and 4 above are merged.
+- Branch feat/taxonomy-selling. No migration, no new routes. Category button and name-based suggestion on each product row, filed when a new product is saved; suggestions in Set categories, including accept-all with a confirmation that lists them; Quick POS can narrow a category to its sub-categories. Nothing is filed without a tap.
+- Fix: the Brands and Product details buttons had squeezed the Inventory category filters into a narrow column on phones. The filters now have their own row.
+- Limits: suggestions match English category names and aliases only; no match or a tie gives no suggestion.
+- Recovery: redeploy the previous Worker.
+- Waiting for owner merge approval.
