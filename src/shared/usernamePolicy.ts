@@ -58,7 +58,10 @@ function isReservedDevAccountUsername(raw: string): boolean {
   if (!trimmed) return false;
   // Reserve official handles and common separator/zero-padding/leet lookalikes.
   const devHandle = trimmed.toLowerCase().replace(/[^a-z0-9]/g, '').replace(/3/g, 'e');
-  return /^dev0*(?:[1-9]|1[0-9]|2[01])$/.test(devHandle);
+  const suffix = /^dev([0-9il]+)$/.exec(devHandle)?.[1];
+  if (!suffix) return false;
+  const numericSuffix = suffix.replace(/[il]/g, '1');
+  return /^0*(?:[1-9]|1[0-9]|2[01])$/.test(numericSuffix);
 }
 
 export function isReservedImpersonationUsername(raw: string): boolean {
