@@ -7,12 +7,36 @@ import test from 'node:test';
 import workerApp from '../worker/index.ts';
 import { runScheduledJobsBatch } from '../worker/modules/jobs/scheduled.ts';
 import { enqueueDuePartnerFeedSyncJobs } from '../worker/modules/partnerAffiliate/jobs.ts';
-import { syncPartnerImagesToR2 } from '../worker/modules/partnerAffiliate/service.ts';
+import { buildPartnerFeedItemIdempotencyKeys, syncPartnerImagesToR2 } from '../worker/modules/partnerAffiliate/service.ts';
 
 function sha256Hex(value: string): string {
   return crypto.createHash('sha256').update(value).digest('hex');
 }
 
+
+test('partner feed item idempotency keys hash the full scoped request identity', async () => {
+  const prefix = 'X'.repeat(100);
+  const requestKeyA = `${prefix}${'A'.repeat(28)}`;
+  const requestKeyB = `${prefix}${'B'.repeat(28)}`;
+  const keysA = await buildPartnerFeedItemIdempotencyKeys(
+    'partner_1', 'business_1', 'main', requestKeyA, 'SAME-EXTERNAL-ITEM'
+  );
+  const keysAReplay = await buildPartnerFeedItemIdempotencyKeys(
+    'partner_1', 'business_1', 'main', requestKeyA, 'SAME-EXTERNAL-ITEM'
+  );
+  const keysB = await buildPartnerFeedItemIdempotencyKeys(
+    'partner_1', 'business_1', 'main', requestKeyB, 'SAME-EXTERNAL-ITEM'
+  );
+  const otherPartner = await buildPartnerFeedItemIdempotencyKeys(
+    'partner_2', 'business_1', 'main', requestKeyA, 'SAME-EXTERNAL-ITEM'
+  );
+
+  assert.deepEqual(keysAReplay, keysA, 'same request and item must produce stable keys');
+  assert.notEqual(keysA.listing, keysB.listing, 'different long request keys with a shared prefix must remain distinct');
+  assert.notEqual(keysA.listing, otherPartner.listing, 'partner scope must be part of the item key');
+  assert.equal(new Set(Object.values(keysA)).size, 3, 'seller, listing and moderation keys must be namespaced');
+  assert.ok(Object.values(keysA).every((key) => key.length <= 128));
+});
 
 function createMockR2Bucket() {
   const objects = new Map<string, { bytes: Uint8Array; contentType: string }>();
@@ -1123,7 +1147,7 @@ test('Partner image feed batches bounded image-sync job enqueues', async () => {
     const batchesBeforeImageImport = db.getTelemetry().batchesExecuted;
     const imageImport = await callApi(env, 'POST', `/api/v2/partners/${partner.id}/feeds/import`, {
       token: 'tok_partner_image_batch',
-      body: { format: 'CSV', payload: multiImageFeed, idempotency_key: 'import-image-batch-feed' },
+      body: { format: 'CSV', payload: multiImageFeed, idempotency_key: 'X'.repeat(100) + 'A'.repeat(28) },
     });
     assert.equal(imageImport.status, 201, JSON.stringify(imageImport.json));
     assert.equal(imageImport.json.matched_canonical, 11);
@@ -1133,6 +1157,21 @@ test('Partner image feed batches bounded image-sync job enqueues', async () => {
     ).get('biz_partner_image_batch', 'IMAGE_BATCH_PARTNER') as { total: number; distinct_keys: number };
     assert.equal(listingIdempotency.total, 11);
     assert.equal(listingIdempotency.distinct_keys, 11, 'each listing must retain a unique idempotency key');
+    const sellerMappingIdempotency = sqlite.prepare(
+      `SELECT COUNT(*) AS total, COUNT(DISTINCT idempotency_key) AS distinct_keys,
+              MAX(length(idempotency_key)) AS max_key_length
+       FROM canonical_seller_mappings WHERE business_id = ? AND partner_code = ?`
+    ).get('biz_partner_image_batch', 'IMAGE_BATCH_PARTNER') as {
+      total: number; distinct_keys: number; max_key_length: number;
+    };
+    assert.equal(sellerMappingIdempotency.total, 11);
+    assert.equal(sellerMappingIdempotency.distinct_keys, 11, 'each seller mapping must retain a unique key with a 128-character request key');
+    assert.ok(sellerMappingIdempotency.max_key_length <= 128);
+    const listingKeyLength = sqlite.prepare(
+      `SELECT MAX(length(idempotency_key)) AS max_key_length
+       FROM commerce_network_listings WHERE business_id = ? AND partner_code = ?`
+    ).get('biz_partner_image_batch', 'IMAGE_BATCH_PARTNER') as { max_key_length: number };
+    assert.ok(listingKeyLength.max_key_length <= 128);
     assert.equal(imageImport.json.queued_moderation, 0);
     assert.equal(imageImport.json.images_queued, 11);
     const imageJobIds = imageImport.json.image_sync_job_ids as string[];
@@ -1158,7 +1197,7 @@ test('Partner image feed batches bounded image-sync job enqueues', async () => {
     ].join('\n');
     const unmatchedImport = await callApi(env, 'POST', `/api/v2/partners/${partner.id}/feeds/import`, {
       token: 'tok_partner_image_batch',
-      body: { format: 'CSV', payload: unmatchedFeed, idempotency_key: 'import-unmatched-batch-feed' },
+      body: { format: 'CSV', payload: unmatchedFeed, idempotency_key: 'U'.repeat(128) },
     });
     assert.equal(unmatchedImport.status, 201, JSON.stringify(unmatchedImport.json));
     assert.equal(unmatchedImport.json.queued_moderation, 2);
@@ -1168,6 +1207,11 @@ test('Partner image feed batches bounded image-sync job enqueues', async () => {
     ).get('biz_partner_image_batch', 'IMAGE_BATCH_PARTNER') as { total: number; distinct_keys: number };
     assert.equal(moderationIdempotency.total, 2);
     assert.equal(moderationIdempotency.distinct_keys, 2, 'each moderation item must retain a unique idempotency key');
+    const moderationKeyLength = sqlite.prepare(
+      `SELECT MAX(length(idempotency_key)) AS max_key_length
+       FROM canonical_moderation_queue WHERE business_id = ? AND partner_code = ?`
+    ).get('biz_partner_image_batch', 'IMAGE_BATCH_PARTNER') as { max_key_length: number };
+    assert.ok(moderationKeyLength.max_key_length <= 128);
   } finally {
     sqlite.close();
   }

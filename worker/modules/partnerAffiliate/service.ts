@@ -158,6 +158,23 @@ export async function sha256HexString(raw: string): Promise<string> {
   return sha256HexBytes(new TextEncoder().encode(raw));
 }
 
+export async function buildPartnerFeedItemIdempotencyKeys(
+  partnerId: string,
+  businessId: string,
+  branchId: string,
+  requestKey: string,
+  externalItemId: string
+): Promise<{ seller: string; listing: string; moderation: string }> {
+  const digest = (await sha256HexString(
+    JSON.stringify([partnerId, businessId, branchId, requestKey, externalItemId])
+  )).slice(0, 32);
+  return {
+    seller: `pfi:seller:${digest}`,
+    listing: `pfi:listing:${digest}`,
+    moderation: `pfi:moderation:${digest}`,
+  };
+}
+
 export async function resolvePartnerSigningSecret(env: Env): Promise<string> {
   const kvKey = 'sys:partner_click_hmac_key';
   return resolveSecretWithKvFallback({
@@ -573,6 +590,13 @@ export async function ingestPartnerFeed(opts: {
 
   for (const item of parsed.items) {
     const prev = existingItemMap.get(item.external_item_id);
+    const itemIdempotencyKeys = await buildPartnerFeedItemIdempotencyKeys(
+      partner.id,
+      businessId,
+      branchId,
+      opts.idempotencyKey || runId,
+      item.external_item_id
+    );
     const catalogItemId = prev?.id || nextId('pci');
 
     const resolution = resolveItemToCanonicalCatalog({
@@ -641,7 +665,7 @@ export async function ingestPartnerFeed(opts: {
           mapMethod,
           resolution.confidence_bps,
           JSON.stringify({ source_system: 'partner_feed', source_ref: partner.partner_code }),
-          `${opts.idempotencyKey || runId}:seller:${item.external_item_id}`,
+          itemIdempotencyKeys.seller,
           opts.actorUid,
           nowIso,
           nowIso
@@ -708,7 +732,7 @@ export async function ingestPartnerFeed(opts: {
           JSON.stringify({ partner_id: partner.id, feed_run_id: runId }),
           listingStatus,
           nowIso,
-          `${opts.idempotencyKey || runId}:listing:${item.external_item_id}`,
+          itemIdempotencyKeys.listing,
           opts.actorUid,
           nowIso,
           nowIso
@@ -790,7 +814,7 @@ export async function ingestPartnerFeed(opts: {
           top?.canonical_id ?? null,
           top?.score_bps ?? 0,
           opts.actorUid,
-          `${opts.idempotencyKey || runId}:moderation:${item.external_item_id}`,
+          itemIdempotencyKeys.moderation,
           nowIso,
           nowIso
         )
