@@ -3365,7 +3365,7 @@ test('5-tier subscription entitlements, admin/dev1-21 exemptions, dynamic vertic
     vendor_profile: dev1Spec.vendor_profile,
   });
   const dev21 = makeTestUser({
-    uid: 'usr_test_dev21',
+    uid: 'test_dev_21',
     username: 'dev21',
     role: 'vendor',
     vendor_profile: { business_type: 'Electronics', shop_name: 'Dev21 Tech', county: 'Nairobi', town: 'CBD', exact_location: 'Moi Ave' },
@@ -3389,7 +3389,7 @@ test('5-tier subscription entitlements, admin/dev1-21 exemptions, dynamic vertic
   };
   await Promise.all([putUser(admin), putUser(dev1), putUser(dev21), putUser(ispVendor), putUser(retailVendor)]);
 
-  // Admin and dev1..dev21 are permanently exempt with unlimited enterprise quotas
+  // Admin and official test_dev_* identities are permanently exempt with unlimited enterprise quotas
   const adminState = await store.getBusinessState(admin);
   assert.equal(adminState.entitlements?.exempt, true);
   assert.equal(adminState.entitlements?.effective_tier, 'enterprise');
@@ -4915,9 +4915,9 @@ test('5 Subscription Tiers, dynamic vertical SKU matrix, Growth+ included eTIMS,
   assert.equal(resolveDynamicSkuLimit('Shopping', 'business'), null);
   assert.equal(resolveDynamicSkuLimit('Shopping', 'enterprise'), null);
 
-  // 2. Exemption check for admin and dev1-dev21
+  // 2. Exemption check for admin and official Dev UID (username alone is not sufficient)
   const devEnt = resolveEffectiveBusinessEntitlements({
-    uid: 'usr_dev1',
+    uid: 'test_dev_01',
     username: 'dev1',
     businessType: 'ISPs',
     storedTier: 'free',
