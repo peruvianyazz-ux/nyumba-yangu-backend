@@ -240,6 +240,7 @@ async function resolveAnalyticsPrincipal(
       );
     }
     assertTestAccountEnabledForAuth(resolvedBiz, env);
+    await assertTestAccountProductionActivated(resolvedBiz, env.DB, env);
 
     const reqBranch =
       typeof opts.requestedBranchId === 'string' && opts.requestedBranchId.trim()
