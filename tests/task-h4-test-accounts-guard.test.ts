@@ -284,6 +284,22 @@ test('H4.1b: production Dev activation uses only the configured secret and keeps
     token: 'tok_old_dev_session',
     role: 'vendor',
   });
+  const oldPosKey = 'maze_pos_activation_oldkey0123456789';
+  sqlite.prepare('INSERT INTO pos_keys (key_hash, uid, key_prefix, created) VALUES (?, ?, ?, ?)')
+    .run(sha256Hex(oldPosKey), 'test_dev_01', oldPosKey.slice(0, 14), new Date().toISOString());
+  const oldAnalyticsKey = 'mza_activation_oldanalyticskey0123456789';
+  sqlite.prepare(
+    `INSERT INTO analytics_api_keys
+       (id, business_id, branch_id, name, key_prefix, key_hash, scopes_json, active, created_by, created_at)
+     VALUES (?, ?, 'main', 'Old Dev Key', ?, ?, '["analytics:read"]', 1, ?, ?)`
+  ).run(
+    'ak_dev_activation_old',
+    'test_dev_01',
+    oldAnalyticsKey.slice(0, 12),
+    sha256Hex(oldAnalyticsKey),
+    'test_dev_01',
+    new Date().toISOString()
+  );
 
   const preActivationSession = await workerApp.fetch(
     new Request('https://maze.local/api/session', {
@@ -293,6 +309,27 @@ test('H4.1b: production Dev activation uses only the configured secret and keeps
   );
   assert.equal(preActivationSession.status, 403);
   assert.equal(extractErrorCode(await preActivationSession.json()), 'TEST_ACCOUNTS_DISABLED_IN_PRODUCTION');
+
+  const preActivationPos = await workerApp.fetch(
+    new Request('https://maze.local/api/business/pos/sync', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-store-key': oldPosKey },
+      body: JSON.stringify({ events: [{ event_id: 'pre-activation', type: 'sale', sku_code: 'X', qty: 1 }] }),
+    }),
+    baseEnv
+  );
+  assert.equal(preActivationPos.status, 403);
+  assert.equal(extractErrorCode(await preActivationPos.json()), 'TEST_ACCOUNTS_DISABLED_IN_PRODUCTION');
+
+  const preActivationAnalytics = await workerApp.fetch(
+    new Request('https://maze.local/api/v2/analytics/aggregates', {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${oldAnalyticsKey}` },
+    }),
+    baseEnv
+  );
+  assert.equal(preActivationAnalytics.status, 403);
+  assert.equal(extractErrorCode(await preActivationAnalytics.json()), 'TEST_ACCOUNTS_DISABLED_IN_PRODUCTION');
 
   for (const password of [LOCAL_TEST_ACCOUNT_PASSWORD, productionPassword]) {
     const preActivationLogin = await workerApp.fetch(
@@ -331,6 +368,27 @@ test('H4.1b: production Dev activation uses only the configured secret and keeps
   assert.equal(devRow.role, 'vendor');
   const oldSession = sqlite.prepare('SELECT digest FROM sessions WHERE uid = ?').get('test_dev_01');
   assert.equal(oldSession, undefined);
+  assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM pos_keys WHERE uid = ?').get('test_dev_01') as { n: number }).n, 0);
+  assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM analytics_api_keys WHERE business_id = ? OR created_by = ?').get('test_dev_01', 'test_dev_01') as { n: number }).n, 0);
+
+  const revokedPosKey = await workerApp.fetch(
+    new Request('https://maze.local/api/business/pos/sync', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-store-key': oldPosKey },
+      body: JSON.stringify({ events: [{ event_id: 'after-activation', type: 'sale', sku_code: 'X', qty: 1 }] }),
+    }),
+    baseEnv
+  );
+  assert.equal(revokedPosKey.status, 401);
+
+  const revokedAnalyticsKey = await workerApp.fetch(
+    new Request('https://maze.local/api/v2/analytics/aggregates', {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${oldAnalyticsKey}` },
+    }),
+    baseEnv
+  );
+  assert.equal(revokedAnalyticsKey.status, 401);
 
   const validLogin = await workerApp.fetch(
     new Request('https://maze.local/api/sign-in', {
