@@ -2780,6 +2780,7 @@ export class HouseholdStore {
 
   async setEmailForExistingUser(user: StoredUserRecord, emailRaw: string) {
     assertTestAccountEnabledForAuth(user?.uid);
+    await this.assertProductionDevAccountsActivated(user?.uid);
     if (mailerMode() === 'off') {
       throw new ApiError(503, 'Email sending is not set up on this server yet.', 'mail_off');
     }
@@ -2797,6 +2798,7 @@ export class HouseholdStore {
 
   async resendVerificationCode(user: StoredUserRecord) {
     assertTestAccountEnabledForAuth(user?.uid);
+    await this.assertProductionDevAccountsActivated(user?.uid);
     const fresh = await this.userByUid(user.uid);
     if (!fresh || !fresh.pending_email) {
       throw new ApiError(400, 'There is no email waiting to be verified');
@@ -2865,6 +2867,7 @@ export class HouseholdStore {
   async issuePasswordResetEnvelope(identifierRaw: string, codeRaw: string) {
     const user = await this.findUserRecordByIdentifier(String(identifierRaw || '').trim());
     assertTestAccountEnabledForAuth(user?.uid);
+    await this.assertProductionDevAccountsActivated(user?.uid);
     if (!user || user.pending || !user.email_verified || !user.email) {
       throw new ApiError(400, 'Account or verified email not found');
     }
@@ -2890,6 +2893,7 @@ export class HouseholdStore {
   ) {
     const user = await this.findUserRecordByIdentifier(String(identifierRaw || '').trim());
     assertTestAccountEnabledForAuth(user?.uid);
+    await this.assertProductionDevAccountsActivated(user?.uid);
     if ((newPassword || '').length < MIN_PASSWORD_LEN) {
       throw new ApiError(400, `Password must be at least ${MIN_PASSWORD_LEN} characters`);
     }
@@ -2950,6 +2954,7 @@ export class HouseholdStore {
     nextWrappedDekPwRaw?: string
   ): Promise<string> {
     assertTestAccountEnabledForAuth(user?.uid);
+    await this.assertProductionDevAccountsActivated(user?.uid);
     let verified: StoredUserRecord = user;
     if (user.has_local_password !== false) {
       const res = await this.verifyCredentials(user.username, currentPassword, true);
@@ -3081,6 +3086,7 @@ export class HouseholdStore {
       throw new ApiError(404, 'Account not found');
     }
     assertTestAccountEnabledForAuth(existing.uid);
+    await this.assertProductionDevAccountsActivated(existing.uid);
     let user: StoredUserRecord = existing;
     if (existing.has_local_password === false) {
       const hasConfirm = opts?.confirm === 'DELETE';
@@ -7647,6 +7653,7 @@ export class HouseholdStore {
 
   async verifyStaffPin(user: StoredUserRecord, payload: Record<string, unknown>) {
     assertTestAccountEnabledForAuth(user?.uid);
+    await this.assertProductionDevAccountsActivated(user?.uid);
     if (typeof payload.password === 'string' && payload.password.length > 0) {
       const { ok, needsUpgrade } = await verifyPasswordHash(payload.password, user, legacyPbkdf2Verifier);
       if (ok) {
@@ -8296,6 +8303,7 @@ export class HouseholdStore {
     await this.assertProductionDevAccountsActivated(mapping.uid);
     const vendor = await this.userByUid(mapping.uid);
     assertTestAccountEnabledForAuth(vendor?.uid);
+    await this.assertProductionDevAccountsActivated(vendor?.uid);
     if (!vendor || vendor.pending) {
       throw new ApiError(404, 'Vendor account not found');
     }
