@@ -97,7 +97,7 @@
 - **Maps to**: `TM-09` → `R-04` | **Assets**: `A-04` (`TB-06`)
 - **Requirements**:
   1. Keep `GET/POST /api/admin/test-accounts` admin-session-only and fail-closed in production unless Cloudflare Worker secret `DEV_ACCOUNTS_PASSWORD` is configured with 16–200 characters. Never return a password hint or place the secret in source, client bundles, logs, or API responses.
-  2. On explicit admin activation, hash the configured secret with Argon2id for all 21 `test_dev_*` accounts; production authentication must require the configured secret and matching stored hash, so the former shared development credential cannot continue to work. Keep all Dev accounts non-admin and do not run global legacy-data purges during production activation.
+  2. On explicit admin activation, hash the configured secret with Argon2id for all 21 `test_dev_*` accounts; production authentication must require an activation fingerprint matching the currently configured secret and a matching stored hash, so the former shared development credential cannot continue to work; rotating the secret blocks access until re-activation. Keep all Dev accounts non-admin and do not run global legacy-data purges during production activation.
   3. Grant subscription exemptions only by immutable `test_dev_*` UID, never by username. Reserve `dev1`–`dev21` and common lookalike variants in `validateUsernamePolicy` for both signup and rename flows, regardless of whether Dev rows exist.
   4. Before activation, inspect production D1 for existing `dev1`–`dev21` claimants and reconcile only after verifying ownership; after activation, confirm all 21 rows are the expected `test_dev_*` vendor accounts with `admin = 0`.
 
