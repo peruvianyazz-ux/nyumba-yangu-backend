@@ -276,6 +276,22 @@ test('H4.1b: production Dev activation uses only the configured secret and keeps
     token: 'tok_admin_activation',
     role: 'admin',
   });
+  await seedWorkerUser(sqlite, {
+    uid: 'test_dev_01',
+    username: 'dev1',
+    password: LOCAL_TEST_ACCOUNT_PASSWORD,
+    token: 'tok_old_dev_session',
+    role: 'vendor',
+  });
+
+  const preActivationSession = await workerApp.fetch(
+    new Request('https://maze.local/api/session', {
+      headers: { Authorization: 'Bearer tok_old_dev_session' },
+    }),
+    baseEnv
+  );
+  assert.equal(preActivationSession.status, 403);
+  assert.equal(extractErrorCode(await preActivationSession.json()), 'TEST_ACCOUNTS_DISABLED_IN_PRODUCTION');
 
   const activation = await workerApp.fetch(
     new Request('https://maze.local/api/admin/test-accounts', {
@@ -299,6 +315,8 @@ test('H4.1b: production Dev activation uses only the configured secret and keeps
   };
   assert.equal(devRow.admin, 0);
   assert.equal(devRow.role, 'vendor');
+  const oldSession = sqlite.prepare('SELECT digest FROM sessions WHERE uid = ?').get('test_dev_01');
+  assert.equal(oldSession, undefined);
 
   const validLogin = await workerApp.fetch(
     new Request('https://maze.local/api/sign-in', {
