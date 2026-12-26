@@ -16,7 +16,18 @@ import { applySqliteMigrations } from './helpers/sqliteMigrations.ts';
  */
 
 type Allowed = { file: string; contains: string; reason: string };
-const ALLOWED: Allowed[] = [];
+const ALLOWED: Allowed[] = [
+  {
+    file: 'worker/modules/taxonomy/brandRoutes.ts',
+    contains: "brand_verification_requests WHERE request_id = ? AND status = 'PENDING'",
+    reason: 'Platform-admin brand review reads one request from any business.',
+  },
+  {
+    file: 'worker/modules/taxonomy/brandRoutes.ts',
+    contains: "brand_verification_requests WHERE status = 'PENDING' ORDER BY created_at",
+    reason: 'Platform-admin review queue spans businesses and returns only the proposed name.',
+  },
+];
 
 function walk(dir: string, out: string[] = []): string[] {
   for (const name of readdirSync(dir)) {

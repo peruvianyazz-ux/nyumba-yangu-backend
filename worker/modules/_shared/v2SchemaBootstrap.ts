@@ -3502,6 +3502,23 @@ const V2_BOOTSTRAP_STEPS: readonly BootstrapStep[] = [
       "CREATE TRIGGER IF NOT EXISTS trg_sale_line_category AFTER INSERT ON vendor_sale_lines WHEN NEW.credit_note_of_sale_id IS NULL BEGIN UPDATE vendor_sale_lines SET (primary_category_id_snapshot, standard_category_id_snapshot, category_name_snapshot, taxonomy_version_snapshot, item_type_snapshot, category_snapshot_source) = ( SELECT b.business_category_id, b.global_category_id, COALESCE(b.display_name_override, t.display_name), v.version_id, r.item_type_hint, 'server' FROM business_sku_categories s JOIN business_categories b ON b.business_id = s.business_id AND b.business_category_id = s.business_category_id JOIN taxonomy_versions v ON v.version_id = ( SELECT version_id FROM taxonomy_versions WHERE status = 'PUBLISHED' ORDER BY published_at DESC LIMIT 1) JOIN taxonomy_category_revisions r ON r.taxonomy_version_id = v.version_id AND r.category_id = b.global_category_id JOIN category_translations t ON t.taxonomy_version_id = v.version_id AND t.category_id = b.global_category_id AND t.locale = 'en' WHERE s.business_id = NEW.business_id AND s.sku_id = NEW.sku_id AND s.is_primary = 1 ) WHERE business_id = NEW.business_id AND id = NEW.id; END",
       "CREATE TRIGGER IF NOT EXISTS trg_sale_line_category_return AFTER INSERT ON vendor_sale_lines WHEN NEW.credit_note_of_sale_id IS NOT NULL BEGIN UPDATE vendor_sale_lines SET (primary_category_id_snapshot, standard_category_id_snapshot, category_name_snapshot, taxonomy_version_snapshot, item_type_snapshot, category_snapshot_source) = ( SELECT o.primary_category_id_snapshot, o.standard_category_id_snapshot, o.category_name_snapshot, o.taxonomy_version_snapshot, o.item_type_snapshot, o.category_snapshot_source FROM vendor_sale_lines o WHERE o.business_id = NEW.business_id AND o.sale_id = NEW.credit_note_of_sale_id AND o.sku_id = NEW.sku_id LIMIT 1 ) WHERE business_id = NEW.business_id AND id = NEW.id; END"
     ]
+  },
+  {
+    "kind": "batch",
+    "statements": [
+      "CREATE TABLE IF NOT EXISTS global_brands ( brand_id TEXT PRIMARY KEY, canonical_name TEXT NOT NULL, normalized_name TEXT NOT NULL UNIQUE, status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'ARCHIVED')), created_at TEXT NOT NULL, created_by TEXT NOT NULL )",
+      "CREATE TABLE IF NOT EXISTS global_brand_aliases ( brand_id TEXT NOT NULL, locale TEXT NOT NULL DEFAULT 'en', alias_text TEXT NOT NULL, normalized_alias TEXT NOT NULL, PRIMARY KEY (normalized_alias, locale) )",
+      "CREATE TABLE IF NOT EXISTS business_brands ( business_id TEXT NOT NULL, business_brand_id TEXT NOT NULL, display_name TEXT NOT NULL, normalized_name TEXT NOT NULL, global_brand_id TEXT, status TEXT NOT NULL DEFAULT 'TEMPORARY' CHECK (status IN ('TEMPORARY', 'PENDING', 'VERIFIED', 'REJECTED', 'ARCHIVED')), created_at TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (business_id, business_brand_id) )",
+      "CREATE UNIQUE INDEX IF NOT EXISTS ux_business_brands_name ON business_brands (business_id, normalized_name)",
+      "CREATE TABLE IF NOT EXISTS business_sku_brands ( business_id TEXT NOT NULL, sku_id TEXT NOT NULL, business_brand_id TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (business_id, sku_id) )",
+      "CREATE INDEX IF NOT EXISTS idx_business_sku_brands_brand ON business_sku_brands (business_id, business_brand_id)",
+      "CREATE TABLE IF NOT EXISTS brand_verification_requests ( request_id TEXT PRIMARY KEY, business_id TEXT NOT NULL, business_brand_id TEXT NOT NULL, proposed_name TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'APPROVED', 'REJECTED')), created_at TEXT NOT NULL, decided_at TEXT, decided_by TEXT )",
+      "CREATE UNIQUE INDEX IF NOT EXISTS ux_brand_requests_open ON brand_verification_requests (business_id, business_brand_id) WHERE status = 'PENDING'",
+      "CREATE INDEX IF NOT EXISTS idx_brand_requests_status ON brand_verification_requests (status, created_at)",
+      "CREATE TABLE IF NOT EXISTS brand_verification_events ( event_id TEXT PRIMARY KEY, request_id TEXT NOT NULL, business_id TEXT NOT NULL, business_brand_id TEXT NOT NULL, action TEXT NOT NULL, actor_uid TEXT NOT NULL, detail TEXT, created_at TEXT NOT NULL )",
+      "CREATE TABLE IF NOT EXISTS global_manufacturers ( manufacturer_id TEXT PRIMARY KEY, canonical_name TEXT NOT NULL, normalized_name TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL )",
+      "CREATE TABLE IF NOT EXISTS manufacturer_aliases ( manufacturer_id TEXT NOT NULL, alias_text TEXT NOT NULL, normalized_alias TEXT NOT NULL PRIMARY KEY )"
+    ]
   }
 ];
 

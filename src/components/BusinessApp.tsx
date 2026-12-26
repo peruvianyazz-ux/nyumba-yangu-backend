@@ -361,6 +361,7 @@ import {
   type PosReceiptData,
 } from './BusinessModals.tsx';
 import { CompanyBrandBanner, CompanyDashboardWidget, useCompanyBranding } from './business/CompanyBrand.tsx';
+import { BrandManager } from './taxonomy/BrandManager.tsx';
 import { CategoryBrowser } from './taxonomy/CategoryBrowser.tsx';
 import { CategoryChips } from './taxonomy/CategoryChips.tsx';
 import { ProductCategoriser } from './taxonomy/ProductCategoriser.tsx';
@@ -1064,6 +1065,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const isCashierLocked = Boolean(activeCashier && activeCashier.role === 'cashier');
   const [categoriesOpen, setCategoriesOpen] = useState(false);
   const [categoriserOpen, setCategoriserOpen] = useState(false);
+  const [brandsOpen, setBrandsOpen] = useState(false);
   const [stockDepartment, setStockDepartment] = useState('');
   const [tillDepartment, setTillDepartment] = useState('');
   const { bySku: categoryBySku } = useProductCategories(session.token, session.username);
@@ -11276,6 +11278,13 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     >
                       Set categories
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => setBrandsOpen(true)}
+                      className="min-h-11 rounded-[8px] border border-[var(--maze-border)] bg-[var(--maze-surface)] px-4 text-xs font-bold text-[var(--maze-text)]"
+                    >
+                      Brands
+                    </button>
                     <div className="min-w-0 flex-1">
                       <CategoryChips
                         departments={skuDrafts.map((s) => categoryBySku.get(s.id)?.department)}
@@ -18137,6 +18146,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                 products={skus}
                 onClose={() => setCategoriserOpen(false)}
               />
+            )}
+
+            {brandsOpen && !isCashierLocked && (
+              <BrandManager token={session.token} products={skus} onClose={() => setBrandsOpen(false)} />
             )}
 
             {categoriesOpen && !isCashierLocked && (

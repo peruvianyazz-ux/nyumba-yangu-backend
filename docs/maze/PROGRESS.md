@@ -986,3 +986,6 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 
 ## Kileleshwa Freshmart storage (26 Dec 2026)
 - Migration 0109 returns that one business to standard storage; it switched table sync on and off without recording anything. No data changed. Recovery: set its state_mode back to 'tables'.
+
+## Taxonomy release 3 (26 Dec 2026)
+- Built on feat/taxonomy-brands; details in docs/maze/taxonomy/PROGRESS.md. Waiting for owner merge approval.
