@@ -4238,14 +4238,16 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                   >
                     Delete Test Accounts &amp; Data
                   </button>
-                  <button
-                    type="button"
-                    disabled={testAccountsBusy}
-                    onClick={() => void handleTestAccountsAction('purge_legacy')}
-                    className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 disabled:opacity-50"
-                  >
-                    Purge Legacy Mock Data
-                  </button>
+                  {import.meta.env.VITE_APP_ENV !== 'production' && (
+                    <button
+                      type="button"
+                      disabled={testAccountsBusy}
+                      onClick={() => void handleTestAccountsAction('purge_legacy')}
+                      className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 disabled:opacity-50"
+                    >
+                      Purge Legacy Mock Data
+                    </button>
+                  )}
                   {testAccountsStatus && (
                     <button
                       type="button"
