@@ -57,6 +57,11 @@ export function isReservedImpersonationUsername(raw: string): boolean {
   const trimmed = String(raw || '').trim();
   if (!trimmed) return false;
 
+  // Reserve the official development identities and common separator/zero-padding
+  // variants before leetspeak normalization (which intentionally rewrites digits).
+  const devHandle = trimmed.toLowerCase().replace(/[^a-z0-9]/g, '').replace(/3/g, 'e');
+  if (/^dev0*(?:[1-9]|1[0-9]|2[01])$/.test(devHandle)) return true;
+
   // Split camelCase and non-alphanumeric separators so variants like
   // "RealAdmin", "Maze_Support", "m.a.z.e", or "4dm1n" are tokenized cleanly.
   const expanded = trimmed
