@@ -11,7 +11,6 @@ export {
 } from './runtimeEnv.ts';
 
 export const TEST_ACCOUNT_UID_PREFIX = 'test_dev_';
-export const TEST_ACCOUNT_DEFAULT_PASSWORD = 'development';
 export const TEST_ACCOUNT_COUNT = 21;
 
 export function isTestAccountUid(uid?: string | null): boolean {
@@ -62,7 +61,6 @@ export interface TestAccountsStatusResponse {
   ok: boolean;
   active_count: number;
   total_count: number;
-  default_password_hint?: string;
   accounts: TestAccountPublicStatus[];
   data_counts: {
     vendor_listings: number;
