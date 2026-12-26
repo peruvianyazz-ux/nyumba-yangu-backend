@@ -2,6 +2,8 @@ import type { BusinessVerticalId } from './businessVerticals.ts';
 import type { VendorProfile } from './types.ts';
 import {
   assertTestAccountsAllowed,
+  classifyRuntimeEnvironment,
+  TestAccountsDisabledError,
   type RuntimeEnvironmentInput,
 } from './runtimeEnv.ts';
 export {
@@ -23,6 +25,53 @@ export function assertTestAccountEnabledForAuth(
 ): void {
   if (isTestAccountUid(uid)) {
     assertTestAccountsAllowed(input);
+  }
+}
+
+interface TestAccountActivationDatabase {
+  prepare(sql: string): {
+    bind(...values: unknown[]): {
+      first<T = unknown>(): Promise<T | null>;
+    };
+  };
+}
+
+export async function assertTestAccountProductionActivated(
+  uid: string | null | undefined,
+  db: TestAccountActivationDatabase,
+  input?: RuntimeEnvironmentInput
+): Promise<void> {
+  if (!isTestAccountUid(uid) || !classifyRuntimeEnvironment(input).isProduction) return;
+  const source = input ?? {};
+  const processPassword =
+    typeof process !== 'undefined' && process.env ? process.env.DEV_ACCOUNTS_PASSWORD : '';
+  const password = String(
+    source.DEV_ACCOUNTS_PASSWORD ?? source.devAccountsPassword ?? processPassword ?? ''
+  );
+  if (password.length < 16) {
+    throw new TestAccountsDisabledError();
+  }
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(password));
+  const fingerprint = [...new Uint8Array(digest)]
+    .map((byte) => byte.toString(16).padStart(2, '0'))
+    .join('');
+  const row = await db
+    .prepare("SELECT v FROM kv_store WHERE k = 'dev_accounts:production_password_fingerprint' LIMIT 1")
+    .first<{ v: string }>();
+  const stored = String(row?.v || '');
+  if (!stored || stored.length !== fingerprint.length) {
+    throw new TestAccountsDisabledError(
+      'Development test accounts have not been activated with the current production secret.'
+    );
+  }
+  let diff = 0;
+  for (let i = 0; i < fingerprint.length; i += 1) {
+    diff |= fingerprint.charCodeAt(i) ^ stored.charCodeAt(i);
+  }
+  if (diff !== 0) {
+    throw new TestAccountsDisabledError(
+      'Development test accounts have not been activated with the current production secret.'
+    );
   }
 }
 
