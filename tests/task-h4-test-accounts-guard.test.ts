@@ -13,10 +13,9 @@ import {
   assertTestAccountsAllowed,
   TestAccountsDisabledError,
 } from '../src/shared/runtimeEnv.ts';
-import {
-  assertTestAccountEnabledForAuth,
-  TEST_ACCOUNT_DEFAULT_PASSWORD,
-} from '../src/shared/testAccounts.ts';
+import { assertTestAccountEnabledForAuth } from '../src/shared/testAccounts.ts';
+
+const LOCAL_TEST_ACCOUNT_PASSWORD = 'local-only-test-account-password';
 import { applySqliteMigrations } from './helpers/sqliteMigrations.ts';
 import { createSqliteD1Adapter } from './helpers/testDb.ts';
 
@@ -121,7 +120,7 @@ async function seedWorkerUser(
   const nowSec = Math.floor(Date.now() / 1000);
   const role = opts.role || 'vendor';
   const isAdmin = role === 'admin' ? 1 : 0;
-  const hash = await hashPasswordArgon2id(opts.password ?? TEST_ACCOUNT_DEFAULT_PASSWORD);
+  const hash = await hashPasswordArgon2id(opts.password ?? LOCAL_TEST_ACCOUNT_PASSWORD);
   const vendorProfile = JSON.stringify({
     shop_name: `${opts.username} Store`,
     county: 'Nairobi',
@@ -209,7 +208,7 @@ async function nodeHttpRequest(opts: {
 
 test('H4.1: assertTestAccountProvisioningAllowed & assertTestAccountEnabledForAuth enforce environment matrix', () => {
   assert.throws(
-    () => assertTestAccountProvisioningAllowed(TEST_ACCOUNT_DEFAULT_PASSWORD, { ENVIRONMENT: 'production' }),
+    () => assertTestAccountProvisioningAllowed(LOCAL_TEST_ACCOUNT_PASSWORD, { ENVIRONMENT: 'production' }),
     (err: unknown) => err instanceof TestAccountsDisabledError && err.status === 403
   );
   assert.throws(
@@ -222,16 +221,16 @@ test('H4.1: assertTestAccountProvisioningAllowed & assertTestAccountEnabledForAu
   );
 
   assert.doesNotThrow(() => assertTestAccountEnabledForAuth('user_normal_1', { ENVIRONMENT: 'production' }));
-  assert.doesNotThrow(() => assertTestAccountProvisioningAllowed(TEST_ACCOUNT_DEFAULT_PASSWORD, { ENVIRONMENT: 'local' }));
-  assert.doesNotThrow(() => assertTestAccountProvisioningAllowed(TEST_ACCOUNT_DEFAULT_PASSWORD, { ENVIRONMENT: 'test' }));
+  assert.doesNotThrow(() => assertTestAccountProvisioningAllowed(LOCAL_TEST_ACCOUNT_PASSWORD, { ENVIRONMENT: 'local' }));
+  assert.doesNotThrow(() => assertTestAccountProvisioningAllowed(LOCAL_TEST_ACCOUNT_PASSWORD, { ENVIRONMENT: 'test' }));
   assert.doesNotThrow(() =>
-    assertTestAccountProvisioningAllowed(TEST_ACCOUNT_DEFAULT_PASSWORD, {
+    assertTestAccountProvisioningAllowed(LOCAL_TEST_ACCOUNT_PASSWORD, {
       ENVIRONMENT: 'staging',
       NODE_ENV: 'production',
     })
   );
   assert.doesNotThrow(() =>
-    assertTestAccountProvisioningAllowed(TEST_ACCOUNT_DEFAULT_PASSWORD, {
+    assertTestAccountProvisioningAllowed(LOCAL_TEST_ACCOUNT_PASSWORD, {
       ENVIRONMENT: 'preview',
     })
   );
@@ -298,7 +297,7 @@ test('H4.2: Worker rejects all sign-in, verification, reset, session, and key au
     await seedWorkerUser(sqlite, {
       uid: 'test_dev_01',
       username: 'dev1',
-      password: TEST_ACCOUNT_DEFAULT_PASSWORD,
+      password: LOCAL_TEST_ACCOUNT_PASSWORD,
       token: 'tok_test_dev_01',
       role: 'vendor',
       email: 'dev1@test.maze.local',
@@ -347,7 +346,7 @@ test('H4.2: Worker rejects all sign-in, verification, reset, session, and key au
     });
 
     // 1. Password sign-in (default and wrong password)
-    for (const password of [TEST_ACCOUNT_DEFAULT_PASSWORD, 'wrong-password']) {
+    for (const password of [LOCAL_TEST_ACCOUNT_PASSWORD, 'wrong-password']) {
       const resp = await workerApp.fetch(
         new Request('https://maze.local/api/sign-in', {
           method: 'POST',
@@ -374,9 +373,9 @@ test('H4.2: Worker rejects all sign-in, verification, reset, session, and key au
 
     // 3. Verification endpoints (/api/set-email, /api/resend-code, /api/verify-email)
     for (const [endpoint, body] of [
-      ['/api/set-email', { username: 'dev1', password: TEST_ACCOUNT_DEFAULT_PASSWORD, email: 'new@test.maze.local' }],
-      ['/api/resend-code', { username: 'dev1', password: TEST_ACCOUNT_DEFAULT_PASSWORD }],
-      ['/api/verify-email', { username: 'dev1', password: TEST_ACCOUNT_DEFAULT_PASSWORD, code: '123456' }],
+      ['/api/set-email', { username: 'dev1', password: LOCAL_TEST_ACCOUNT_PASSWORD, email: 'new@test.maze.local' }],
+      ['/api/resend-code', { username: 'dev1', password: LOCAL_TEST_ACCOUNT_PASSWORD }],
+      ['/api/verify-email', { username: 'dev1', password: LOCAL_TEST_ACCOUNT_PASSWORD, code: '123456' }],
     ] as const) {
       const resp = await workerApp.fetch(
         new Request(`https://maze.local${endpoint}`, {
@@ -490,7 +489,7 @@ test('H4.2: Worker rejects all sign-in, verification, reset, session, and key au
     );
     assert.equal(normalSession.status, 200);
 
-    // 9. default_password_hint omitted in staging/preview/VERCEL=1 and present in local/test
+    // 9. Password hints are never returned in any environment.
     for (const nonLocalExtra of [
       { ENVIRONMENT: 'staging', NODE_ENV: 'production' },
       { ENVIRONMENT: 'preview' },
@@ -513,7 +512,7 @@ test('H4.2: Worker rejects all sign-in, verification, reset, session, and key au
       assert.equal(statusBody.default_password_hint, undefined);
     }
 
-    // 10. Local & Test environments allow sign-in, Firebase, reset, verification, existing sessions, and return default_password_hint
+    // 10. Local & Test environments allow sign-in, Firebase, reset, verification, and existing sessions.
     for (const [envName, nodeEnv] of [
       ['local', 'development'],
       ['test', 'test'],
@@ -532,14 +531,14 @@ test('H4.2: Worker rejects all sign-in, verification, reset, session, and key au
         allowedEnv
       );
       assert.equal(statusResp.status, 200);
-      const statusBody = (await statusResp.json()) as { default_password_hint?: string };
-      assert.equal(statusBody.default_password_hint, TEST_ACCOUNT_DEFAULT_PASSWORD);
+      const statusBody = (await statusResp.json()) as Record<string, unknown>;
+      assert.equal('default_password_hint' in statusBody, false);
 
       const okSignIn = await workerApp.fetch(
         new Request('https://maze.local/api/sign-in', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ username: 'dev1', password: TEST_ACCOUNT_DEFAULT_PASSWORD }),
+          body: JSON.stringify({ username: 'dev1', password: LOCAL_TEST_ACCOUNT_PASSWORD }),
         }),
         allowedEnv
       );
@@ -671,13 +670,13 @@ test('H4.3: Node server (server.ts + HouseholdStore) rejects test_dev_* auth, re
       body: { action: 'launch' },
     });
     assert.equal(launchRes.status, 200);
-    assert.equal(launchRes.json.default_password_hint, TEST_ACCOUNT_DEFAULT_PASSWORD);
+    assert.equal('default_password_hint' in launchRes.json, false);
 
     const devLogin = await nodeHttpRequest({
       port,
       method: 'POST',
       path: '/api/sign-in',
-      body: { username: 'dev1', password: TEST_ACCOUNT_DEFAULT_PASSWORD, web_cookie: false },
+      body: { username: 'dev1', password: LOCAL_TEST_ACCOUNT_PASSWORD, web_cookie: false },
     });
     assert.equal(devLogin.status, 200);
     const devToken = String(devLogin.json.token);
@@ -702,7 +701,7 @@ test('H4.3: Node server (server.ts + HouseholdStore) rejects test_dev_* auth, re
       path: '/api/set-email',
       body: {
         username: 'dev1',
-        password: TEST_ACCOUNT_DEFAULT_PASSWORD,
+        password: LOCAL_TEST_ACCOUNT_PASSWORD,
         email: 'dev1-pending@test.maze.local',
       },
     });
@@ -749,7 +748,7 @@ test('H4.3: Node server (server.ts + HouseholdStore) rejects test_dev_* auth, re
     process.env.ENVIRONMENT = 'production';
     process.env.NODE_ENV = 'production';
 
-    for (const password of [TEST_ACCOUNT_DEFAULT_PASSWORD, 'wrong-password']) {
+    for (const password of [LOCAL_TEST_ACCOUNT_PASSWORD, 'wrong-password']) {
       const res = await nodeHttpRequest({
         port,
         method: 'POST',
@@ -770,9 +769,9 @@ test('H4.3: Node server (server.ts + HouseholdStore) rejects test_dev_* auth, re
     assert.equal(prodFb.json.code, 'TEST_ACCOUNTS_DISABLED_IN_PRODUCTION');
 
     for (const [endpoint, body] of [
-      ['/api/set-email', { username: 'dev1', password: TEST_ACCOUNT_DEFAULT_PASSWORD, email: 'x@test.maze.local' }],
-      ['/api/resend-code', { username: 'dev1', password: TEST_ACCOUNT_DEFAULT_PASSWORD }],
-      ['/api/verify-email', { username: 'dev1', password: TEST_ACCOUNT_DEFAULT_PASSWORD, code: '123456' }],
+      ['/api/set-email', { username: 'dev1', password: LOCAL_TEST_ACCOUNT_PASSWORD, email: 'x@test.maze.local' }],
+      ['/api/resend-code', { username: 'dev1', password: LOCAL_TEST_ACCOUNT_PASSWORD }],
+      ['/api/verify-email', { username: 'dev1', password: LOCAL_TEST_ACCOUNT_PASSWORD, code: '123456' }],
       ['/api/forgot-password/start', { identifier: 'dev1' }],
       ['/api/forgot-password/start', { identifier: 'dev1@test.maze.local' }],
       ['/api/forgot-password/envelope', { identifier: 'dev1', code: '123456' }],
@@ -804,8 +803,8 @@ test('H4.3: Node server (server.ts + HouseholdStore) rejects test_dev_* auth, re
     for (const [method, endpoint, body] of [
       ['GET', '/api/sessions', undefined],
       ['POST', '/api/sync', { changes: [] }],
-      ['POST', '/api/change-password', { current_password: TEST_ACCOUNT_DEFAULT_PASSWORD, new_password: 'NewPassword123!' }],
-      ['POST', '/api/business/staff/verify-pin', { password: TEST_ACCOUNT_DEFAULT_PASSWORD }],
+      ['POST', '/api/change-password', { current_password: LOCAL_TEST_ACCOUNT_PASSWORD, new_password: 'NewPassword123!' }],
+      ['POST', '/api/business/staff/verify-pin', { password: LOCAL_TEST_ACCOUNT_PASSWORD }],
     ] as const) {
       const res = await nodeHttpRequest({
         port,
@@ -869,13 +868,13 @@ test('H4.3: Node server (server.ts + HouseholdStore) rejects test_dev_* auth, re
         headers: { Authorization: `Bearer ${adminToken}` },
       });
       assert.equal(statusRes.status, 200);
-      assert.equal(statusRes.json.default_password_hint, TEST_ACCOUNT_DEFAULT_PASSWORD);
+      assert.equal(statusRes.json.default_password_hint, LOCAL_TEST_ACCOUNT_PASSWORD);
 
       const okSignIn = await nodeHttpRequest({
         port,
         method: 'POST',
         path: '/api/sign-in',
-        body: { username: 'dev1', password: TEST_ACCOUNT_DEFAULT_PASSWORD, web_cookie: false },
+        body: { username: 'dev1', password: LOCAL_TEST_ACCOUNT_PASSWORD, web_cookie: false },
       });
       assert.equal(okSignIn.status, 200);
 
