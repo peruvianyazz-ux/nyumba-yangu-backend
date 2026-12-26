@@ -30,9 +30,7 @@ export function assertTestAccountEnabledForAuth(
 
 interface TestAccountActivationDatabase {
   prepare(sql: string): {
-    bind(...values: unknown[]): {
-      first<T = unknown>(): Promise<T | null>;
-    };
+    first<T = unknown>(): Promise<T | null>;
   };
 }
 
