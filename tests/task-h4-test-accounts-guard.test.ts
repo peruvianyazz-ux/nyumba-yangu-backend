@@ -294,6 +294,19 @@ test('H4.1b: production Dev activation uses only the configured secret and keeps
   assert.equal(preActivationSession.status, 403);
   assert.equal(extractErrorCode(await preActivationSession.json()), 'TEST_ACCOUNTS_DISABLED_IN_PRODUCTION');
 
+  for (const password of [LOCAL_TEST_ACCOUNT_PASSWORD, productionPassword]) {
+    const preActivationLogin = await workerApp.fetch(
+      new Request('https://maze.local/api/sign-in', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: 'dev1', password }),
+      }),
+      baseEnv
+    );
+    assert.equal(preActivationLogin.status, 403);
+    assert.equal(extractErrorCode(await preActivationLogin.json()), 'TEST_ACCOUNTS_DISABLED_IN_PRODUCTION');
+  }
+
   const activation = await workerApp.fetch(
     new Request('https://maze.local/api/admin/test-accounts', {
       method: 'POST',
