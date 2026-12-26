@@ -15696,7 +15696,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           env.DB.prepare("DELETE FROM analytics_api_keys WHERE substr(business_id, 1, 9) = 'test_dev_' OR substr(created_by, 1, 9) = 'test_dev_'"),
         ];
         const revokeDevRecoveryTokens = env.DB.prepare(
-          "DELETE FROM kv_store WHERE substr(k, 1, 13) = 'otp:test_dev_' OR substr(k, 1, 15) = 'reset:test_dev_' OR substr(k, 1, 20) = 'resetproof:test_dev_'"
+          "DELETE FROM kv_store WHERE substr(k, 1, 13) = 'otp:test_dev_' OR substr(k, 1, 15) = 'reset:test_dev_' OR substr(k, 1, 15) = 'owner:test_dev_' OR substr(k, 1, 20) = 'resetproof:test_dev_'"
         );
         const activationStatements = [...stmts, ...revokeDevSessions, ...revokeDevApiKeys, revokeDevRecoveryTokens];
         if (typeof env.DB.batch === 'function') {
