@@ -5246,6 +5246,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           .bind(identifier, identifier.toLowerCase())
           .first<DbUserRow>();
         assertTestAccountEnabledForAuth(user?.uid, env);
+        if (user && isTestAccountUid(user.uid)) await assertProductionTestAccountsActivated(env);
         if (!user || user.pending || !user.email_verified || !user.email) {
           return json(
             { error: 'No verified email is linked to that account. Contact support if you need help.' },
@@ -12578,6 +12579,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           return json({ error: 'Invalid or revoked POS Store Sync API Key' }, 401);
         }
         assertTestAccountEnabledForAuth(posRow.uid, env);
+        if (isTestAccountUid(posRow.uid)) await assertProductionTestAccountsActivated(env);
         const vendor = await env.DB.prepare('SELECT * FROM users WHERE uid = ?')
           .bind(posRow.uid)
           .first<DbUserRow>();
