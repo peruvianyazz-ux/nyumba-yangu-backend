@@ -465,7 +465,9 @@ export function clearCatalogCache(): void {
 export const api = {
   ping: () => requestJson<{ ok: boolean }>('GET', '/api/ping'),
 
-  restoreSession: () => requestJson<SessionInfo>('GET', '/api/session'),
+  // Pass the active session explicitly after company sign-in. A stale stored bearer token
+  // takes precedence over the cookie and can otherwise restore a different session.
+  restoreSession: (token?: string | null) => requestJson<SessionInfo>('GET', '/api/session', undefined, token),
 
   signIn: async (username: string, password: string, remember: boolean, dashboardOnly = false) => {
     const res = await requestJson<SessionInfo>('POST', '/api/sign-in', {
