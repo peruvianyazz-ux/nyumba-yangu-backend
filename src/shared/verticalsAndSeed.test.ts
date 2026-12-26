@@ -135,6 +135,7 @@ test('official Dev account usernames and common lookalikes are reserved against 
   for (const username of ['dev1', 'DEV21', 'dev_1', 'd.e.v.1', 'd3v01', 'dev-02']) {
     assert.equal(validateUsernamePolicy(username).ok, false, `Expected ${username} to be reserved`);
   }
+  assert.equal(validateUsernamePolicy('dev1', { allowAdminOwned: true }).ok, false);
   assert.equal(validateUsernamePolicy('dev22').ok, true);
   assert.equal(validateUsernamePolicy('developer').ok, true);
 });
