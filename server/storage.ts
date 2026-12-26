@@ -8142,6 +8142,7 @@ export class HouseholdStore {
         await Promise.all([
           this.kv.delete(`otp:${spec.uid}`).catch(() => undefined),
           this.kv.delete(`reset:${spec.uid}`).catch(() => undefined),
+          this.kv.delete(`owner:${spec.uid}`).catch(() => undefined),
           this.kv.delete(`resetproof:${spec.uid}`).catch(() => undefined),
         ]);
         const previousVendorState = await this.loadVendorState(spec.uid);
