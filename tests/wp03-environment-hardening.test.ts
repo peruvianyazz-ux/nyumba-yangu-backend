@@ -32,10 +32,11 @@ import viteConfig from '../vite.config.ts';
 import { encryptDarajaSecrets, decryptDarajaSecrets } from '../src/shared/darajaCrypto.ts';
 import { decryptCardSecrets, encryptCardSecrets } from '../src/shared/cardEcr.ts';
 import { encryptEtimsCmcKey, decryptEtimsCmcKey } from '../src/shared/etimsCrypto.ts';
-const LOCAL_TEST_ACCOUNT_PASSWORD = 'local-only-test-account-password';
 import { validateWranglerConfig } from '../scripts/check-env.ts';
 import { evaluateBunAuditJson } from '../scripts/audit-deps.ts';
 import { redactSecretMatch, scanTextForSecrets } from '../scripts/scan-secrets.ts';
+
+const LOCAL_TEST_ACCOUNT_PASSWORD = 'local-only-test-account-password';
 import {
   buildWranglerSecretListCommand,
   evaluateDeployReadiness,
