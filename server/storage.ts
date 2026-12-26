@@ -8139,6 +8139,11 @@ export class HouseholdStore {
           };
       if (runtime.isProduction) {
         await this.dropTokensForUid(spec.uid);
+        await Promise.all([
+          this.kv.delete(`otp:${spec.uid}`).catch(() => undefined),
+          this.kv.delete(`reset:${spec.uid}`).catch(() => undefined),
+          this.kv.delete(`resetproof:${spec.uid}`).catch(() => undefined),
+        ]);
         const previousVendorState = await this.loadVendorState(spec.uid);
         if (previousVendorState.pos_key_hash) {
           await this.kv.delete(POS_KEY_HASH_PREFIX + previousVendorState.pos_key_hash).catch(() => undefined);
