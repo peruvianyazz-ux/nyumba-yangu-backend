@@ -93,7 +93,7 @@
 - **Assets**: `A-04` | **Boundary**: `TB-06` | **Requirements**: `SR-09` | **Risk**: `R-04`
 - **Verified Code Facts `[FACT-CODE]`**:
   - `POST /api/admin/test-accounts` remains admin-session-only. Production access is fail-closed until Cloudflare Worker secret `DEV_ACCOUNTS_PASSWORD` is configured (minimum 16 characters); provisioning hashes that secret with Argon2id into the 21 `test_dev_01`..`test_dev_21` vendor accounts. No password hint or credential is returned by status APIs.
-  - Production Dev sign-in requires both the configured secret and the stored Argon2id password hash to match. The legacy shared `development` credential is no longer a runtime constant. Production activation does not run the global legacy-pitch-data purge.
+  - Production Dev sign-in requires the activation fingerprint to match the currently configured secret and the supplied password to match the stored Argon2id hash. The legacy shared `development` credential is no longer a runtime constant. Production activation does not run the global legacy-pitch-data purge.
   - `isSubscriptionExemptAccount` grants the Dev Enterprise/eTIMS exemption only when the immutable UID has the `test_dev_` prefix; a username by itself can never claim the exemption. Dev rows are explicitly non-admin vendors.
   - `validateUsernamePolicy` reserves `dev1`–`dev21`, including common punctuation, separator, case, and zero-padding lookalikes, on signup and username changes. The reservation is enforced independently of whether the corresponding Dev row exists.
 - **Deployment Preconditions & Unverified Production State `[UNVERIFIED]`**:
