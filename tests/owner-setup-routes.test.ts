@@ -201,3 +201,35 @@ test('owner who lost their ID resets it with an emailed code; the ID is kept and
   assert.equal((await call(env, 'POST', '/api/business/staff/company-login', 'tok_r', { company_id: companyId, password: 'MazeOwner2026' })).status, 401);
   assert.equal((await call(env, 'POST', '/api/business/staff/company-login', 'tok_r', { company_id: companyId, password: 'NewOwner2026x' })).status, 200);
 });
+
+
+test('Dev owner first-time setup uses account-password proof instead of placeholder-email OTP', async () => {
+  const { sqlite, env } = createEnv();
+  await seedBusiness(sqlite, 'test_dev_1', 'tok_dev_owner');
+  sqlite.prepare("UPDATE users SET email = 'dev@test.maze.local', email_verified = 1 WHERE uid = 'test_dev_1'").run();
+
+  const mail = { ...(env as object), RESEND_API_KEY: 'test-key' } as typeof env;
+  const realFetch = globalThis.fetch;
+  let sendCount = 0;
+  globalThis.fetch = (async () => {
+    sendCount += 1;
+    return new Response('{}', { status: 200 });
+  }) as typeof fetch;
+  try {
+    const asked = await call(mail, 'POST', '/api/business/owner-setup/code', 'tok_dev_owner', {});
+    assert.equal(asked.status, 200);
+    assert.equal(asked.json.method, 'password');
+    assert.equal(asked.json.email, undefined);
+    assert.equal(sendCount, 0, 'Dev placeholder email must never receive an OTP attempt');
+
+    const setup = await call(mail, 'POST', '/api/business/owner-setup', 'tok_dev_owner', {
+      password: 'MazeOwner2026',
+      account_password,
+    });
+    assert.equal(setup.status, 200, JSON.stringify(setup.json));
+    assert.match(String(setup.json.company_id), /^OWN-[A-Z2-9]{3}$/);
+    assert.equal(sendCount, 0);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
