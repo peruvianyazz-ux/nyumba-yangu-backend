@@ -983,3 +983,6 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Limits: one stock figure per product, so counts at other branches or warehouses still need table storage. Posted counts on standard storage do not create cost layers.
 - Open: records of any business that already pressed the upgrade need a separate repair.
 
+
+## Kileleshwa Freshmart storage (26 Dec 2026)
+- Migration 0109 returns that one business to standard storage; it switched table sync on and off without recording anything. No data changed. Recovery: set its state_mode back to 'tables'.
