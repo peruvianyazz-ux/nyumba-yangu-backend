@@ -29,6 +29,12 @@ Replacing these keys changes the ability to decrypt or validate data created wit
 
 Also verify any encrypted platform STK profiles in `platform_config`. If present, the relevant M-Pesa credentials may need to be re-entered after rotation. Do not perform this rotation after real customers are onboarded unless a tested re-encryption/migration process is available.
 
+## Production key-rotation restriction
+
+**The setup procedure below is for first-time provisioning or disposable test environments only. Do not use it to rotate keys already protecting production customer data.** Replacing `DARAJA_KEK_SECRET`, `ETIMS_KEK_SECRET`, or `CARD_ECR_KEK_SECRET` without a key-versioned re-encryption migration can make existing encrypted credentials permanently unreadable. Existing signed licence tokens and click signatures may also stop validating.
+
+Before any production rotation, implement and test versioned key identifiers, dual-key decryption/verification, re-encryption of all affected records, rollback and recovery procedures, and a staged cutover. This script does not implement that migration and must not be treated as a production key-rotation mechanism.
+
 ## First-time setup
 
 Requirements: Node.js 22+, repository checked out locally, Git Bash (or WSL) for the wrapper, and permission to manage Worker secrets.
