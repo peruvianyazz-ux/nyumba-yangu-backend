@@ -103,6 +103,7 @@ function readProcessRuntimeInput(): RuntimeEnvironmentInput {
     environment: process.env.ENVIRONMENT,
     nodeEnv: process.env.NODE_ENV,
     vercel: process.env.VERCEL,
+    devAccountsPassword: process.env.DEV_ACCOUNTS_PASSWORD,
   };
 }
 
