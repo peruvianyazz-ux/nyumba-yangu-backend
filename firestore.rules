@@ -38,14 +38,12 @@ service cloud.firestore {
       return isSignedIn() && isValidId(userId) && request.auth.uid == userId;
     }
 
+    // F-01: administrator authorization is identity-based, never email-based.
+    // Both the Admin-SDK custom claim and provisioned admins/{uid} record are required.
     function isAdmin() {
-      return isVerifiedIdentity() && (
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
-        (
-          request.auth.token.email_verified == true &&
-          request.auth.token.email == 'mazeverif@gmail.com'
-        )
-      );
+      return isVerifiedIdentity() &&
+        request.auth.token.admin == true &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid));
     }
 
     // ---------- Entity Validation Blueprints ----------

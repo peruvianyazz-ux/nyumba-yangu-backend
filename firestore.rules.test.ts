@@ -37,3 +37,12 @@ test('firestore.rules enforces Eight Pillars and Dirty Dozen protections', () =>
   // No client write to admins
   assert.match(rules, /match \/admins\/\{userId\}[\s\S]*allow create, update, delete: if false;/);
 });
+
+test('F-01 admin authorization requires claim and admin record; no email fallback', () => {
+  const rules = fs.readFileSync(rulesPath, 'utf8');
+  assert.ok(rules.includes('request.auth.token.admin == true'));
+  assert.ok(rules.includes('exists(/databases/$(database)/documents/admins/$(request.auth.uid))'));
+  assert.ok(!rules.includes('mazeverif@gmail.com'));
+  assert.ok(!rules.includes('request.auth.token.email =='));
+  assert.ok(!rules.includes('LEGACY-F01'));
+});
