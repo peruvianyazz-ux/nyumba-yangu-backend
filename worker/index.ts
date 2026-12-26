@@ -15582,10 +15582,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         // action === 'launch' (authorize or relaunch dev1–dev21).
         // Production activation requires a Cloudflare Worker secret; no credential is stored in source.
         const runtime = classifyRuntimeEnvironment(env);
-        const accountPassword = String(
-          env.DEV_ACCOUNTS_PASSWORD ||
-          (runtime.isLocalOrTest ? 'local-only-test-account-password' : '')
-        );
+        const accountPassword = String(env.DEV_ACCOUNTS_PASSWORD || '');
         if (accountPassword.length < 16 || accountPassword.length > 200) {
           throw new EdgeApiError(503, 'Configure DEV_ACCOUNTS_PASSWORD (16–200 characters) in Cloudflare Worker secrets before activating Dev accounts.', 'MISSING_SECURITY_SECRET');
         }
