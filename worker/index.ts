@@ -1582,9 +1582,25 @@ async function requireSession(
     if (staffState === 'invalid') throw new EdgeApiError(401, 'Staff session expired. Sign in again.', 'STAFF_TOKEN_INVALID');
   }
   assertTestAccountEnabledForAuth(user.uid, env);
+  if (isTestAccountUid(user.uid)) await assertProductionTestAccountsActivated(env);
   if (user.pending || user.approved === 0) throw new EdgeApiError(401, 'Please sign in again');
   await touchSessionActivity(env.DB, digest, nowSec);
   return { user, token, body: parsedBody || {} };
+}
+
+async function assertProductionTestAccountsActivated(env: Env): Promise<void> {
+  if (!classifyRuntimeEnvironment(env).isProduction) return;
+  const password = String(env.DEV_ACCOUNTS_PASSWORD || '');
+  if (password.length < 16) {
+    throw new EdgeApiError(403, 'Development test accounts are disabled in production.', 'TEST_ACCOUNTS_DISABLED_IN_PRODUCTION');
+  }
+  const expectedFingerprint = await sha256Hex(password);
+  const row = await env.DB.prepare(
+    "SELECT v FROM kv_store WHERE k = 'dev_accounts:production_password_fingerprint' LIMIT 1"
+  ).first<{ v: string }>();
+  if (!row?.v || !constantTimeEqualText(row.v, expectedFingerprint)) {
+    throw new EdgeApiError(403, 'Development test accounts have not been activated with the current production secret.', 'TEST_ACCOUNTS_DISABLED_IN_PRODUCTION');
+  }
 }
 
 async function verifyCredentials(
@@ -1603,6 +1619,7 @@ async function verifyCredentials(
     return null;
   }
   assertTestAccountEnabledForAuth(user.uid, env);
+  if (isTestAccountUid(user.uid)) await assertProductionTestAccountsActivated(env);
   if (user.approved === 0) {
     throw new EdgeApiError(401, 'Your account is awaiting admin approval.');
   }
@@ -4880,6 +4897,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
         if (existing) {
           assertTestAccountEnabledForAuth(existing.uid, env);
+          if (isTestAccountUid(existing.uid)) await assertProductionTestAccountsActivated(env);
           if (existing.approved === 0) {
             return json({ error: 'Your account is awaiting admin approval.' }, 403);
           }
@@ -15669,10 +15687,18 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           );
         });
 
+        // Revoke every pre-activation Dev session before enabling production access.
+        const revokeDevSessions = specs.map((spec) =>
+          env.DB.prepare('DELETE FROM sessions WHERE uid = ?').bind(spec.uid)
+        );
+        const activationStatements = [...stmts, ...revokeDevSessions];
         if (typeof env.DB.batch === 'function') {
-          await env.DB.batch(stmts);
+          await env.DB.batch(activationStatements);
         } else {
-          for (const st of stmts) await st.run();
+          for (const st of activationStatements) await st.run();
+        }
+        if (runtime.isProduction) {
+          await kvSet(env.DB, 'dev_accounts:production_password_fingerprint', await sha256Hex(accountPassword), null);
         }
         await kvBump(env.DB, 'vendor:rev');
         return json(await getTestAccountsStatusEdge(env.DB, env));
