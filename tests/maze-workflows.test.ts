@@ -105,8 +105,6 @@ import {
 } from '../src/shared/types.ts';
 import { hashPasswordArgon2id } from '../src/shared/passwordHash.ts';
 import { buildTestAccountSpecs } from '../src/shared/testAccounts.ts';
-
-const LOCAL_TEST_ACCOUNT_PASSWORD = 'local-only-test-account-password';
 import {
   evaluateOfflineLicenseState,
   signOfflineLicense,
@@ -201,6 +199,9 @@ function makeTestUser(overrides: Partial<StoredUserRecord> = {}): StoredUserReco
     ...overrides,
   };
 }
+
+
+const LOCAL_TEST_ACCOUNT_PASSWORD = 'local-only-test-account-password';
 
 test('All 21 business verticals expose tailored quick actions for Events, Transport, Wholesalers, Agrovet, and Pharmacy', () => {
   assert.equal(BUSINESS_VERTICALS.length, 21);
@@ -1572,15 +1573,16 @@ test('adminLaunchTestAccounts updates untouched dev19/dev20 to ISPs/Energy while
     []
   );
 
-  const previousDevPassword = process.env.DEV_ACCOUNTS_PASSWORD;
-  process.env.DEV_ACCOUNTS_PASSWORD = LOCAL_TEST_ACCOUNT_PASSWORD;
-  let launchStatus;
-  try {
-    launchStatus = await store.adminManageTestAccounts(adminUser, 'launch');
-  } finally {
-    if (previousDevPassword === undefined) delete process.env.DEV_ACCOUNTS_PASSWORD;
-    else process.env.DEV_ACCOUNTS_PASSWORD = previousDevPassword;
-  }
+  const launchStatus = await (async () => {
+    const previousDevPassword = process.env.DEV_ACCOUNTS_PASSWORD;
+    process.env.DEV_ACCOUNTS_PASSWORD = LOCAL_TEST_ACCOUNT_PASSWORD;
+    try {
+      return await store.adminManageTestAccounts(adminUser, 'launch');
+    } finally {
+      if (previousDevPassword === undefined) delete process.env.DEV_ACCOUNTS_PASSWORD;
+      else process.env.DEV_ACCOUNTS_PASSWORD = previousDevPassword;
+    }
+  })();
   assert.equal(launchStatus.active_count, 21);
 
   const refreshedDev18 = await store.signIn('dev18', LOCAL_TEST_ACCOUNT_PASSWORD);
