@@ -234,8 +234,91 @@ test('H4.1: assertTestAccountProvisioningAllowed & assertTestAccountEnabledForAu
       ENVIRONMENT: 'preview',
     })
   );
+  const productionPassword = 'a-production-only-secret-at-least-16';
+  assert.doesNotThrow(() =>
+    assertTestAccountsAllowed({ ENVIRONMENT: 'production', DEV_ACCOUNTS_PASSWORD: productionPassword })
+  );
+  assert.doesNotThrow(() =>
+    assertTestAccountEnabledForAuth('test_dev_01', {
+      ENVIRONMENT: 'production',
+      DEV_ACCOUNTS_PASSWORD: productionPassword,
+    })
+  );
+  assert.doesNotThrow(() =>
+    assertTestAccountProvisioningAllowed(productionPassword, {
+      ENVIRONMENT: 'production',
+      DEV_ACCOUNTS_PASSWORD: productionPassword,
+    })
+  );
+  assert.throws(
+    () =>
+      assertTestAccountProvisioningAllowed('different-secret-value', {
+        ENVIRONMENT: 'production',
+        DEV_ACCOUNTS_PASSWORD: productionPassword,
+      }),
+    (err: unknown) => err instanceof TestAccountsDisabledError && err.status === 403
+  );
   assert.equal(assertTestAccountsAllowed({ ENVIRONMENT: 'local' }).isLocalOrTest, true);
   assert.equal(assertTestAccountsAllowed({ ENVIRONMENT: 'staging' }).isLocalOrTest, false);
+});
+
+test('H4.1b: production Dev activation uses only the configured secret and keeps accounts non-admin', async () => {
+  const productionPassword = 'a-production-only-secret-at-least-16';
+  const { sqlite, env: baseEnv } = createWorkerEnv({
+    ENVIRONMENT: 'production',
+    NODE_ENV: 'production',
+    DEV_ACCOUNTS_PASSWORD: productionPassword,
+  });
+  await seedWorkerUser(sqlite, {
+    uid: 'admin_activation',
+    username: 'adminactivation',
+    password: 'AdminActivationPass!2026',
+    token: 'tok_admin_activation',
+    role: 'admin',
+  });
+
+  const activation = await workerApp.fetch(
+    new Request('https://maze.local/api/admin/test-accounts', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer tok_admin_activation',
+      },
+      body: JSON.stringify({ action: 'launch' }),
+    }),
+    baseEnv
+  );
+  assert.equal(activation.status, 200, await activation.clone().text());
+  const status = (await activation.json()) as { active_count: number; total_count: number };
+  assert.equal(status.active_count, 21);
+  assert.equal(status.total_count, 21);
+
+  const devRow = sqlite.prepare('SELECT admin, role FROM users WHERE uid = ?').get('test_dev_01') as {
+    admin: number;
+    role: string;
+  };
+  assert.equal(devRow.admin, 0);
+  assert.equal(devRow.role, 'vendor');
+
+  const validLogin = await workerApp.fetch(
+    new Request('https://maze.local/api/sign-in', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'dev1', password: productionPassword }),
+    }),
+    baseEnv
+  );
+  assert.equal(validLogin.status, 200);
+
+  const oldPasswordLogin = await workerApp.fetch(
+    new Request('https://maze.local/api/sign-in', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'dev1', password: LOCAL_TEST_ACCOUNT_PASSWORD }),
+    }),
+    baseEnv
+  );
+  assert.equal(oldPasswordLogin.status, 401);
 });
 
 test('H4.2: Worker rejects all sign-in, verification, reset, session, and key auth for existing test_dev_* rows in production without mutating or deleting rows', async () => {
