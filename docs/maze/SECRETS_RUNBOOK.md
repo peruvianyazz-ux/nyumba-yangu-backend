@@ -93,7 +93,7 @@ The 21 official Dev accounts use a separate shared initial credential. It is int
 5. Check that the displayed roster is the expected 21 Dev accounts, then select **Authorize / Sync dev1–dev21**. The production operation checks for username conflicts and stops safely with `409` rather than taking over a non-test user's username.
 6. Confirm the roster reports `21 / 21 Active`.
 
-Production Dev sign-in and existing sessions remain disabled until the admin activation completes. Activation stores Argon2id password hashes, revokes existing Dev sessions, and records a fingerprint of the configured secret. Changing or removing the secret blocks Dev access until the admin repeats activation with the new secret. Individual account password changes remain supported after activation.
+Production Dev sign-in and existing sessions remain disabled until the admin activation completes. Activation stores Argon2id password hashes, revokes existing Dev sessions and POS/analytics API keys, and records a fingerprint of the configured secret. Changing or removing the secret blocks Dev access until the admin repeats activation with the new secret. Individual account password changes remain supported after activation.
 
 Do not use the legacy demo-data purge action in production; it is disabled by the application.
 
