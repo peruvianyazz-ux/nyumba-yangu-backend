@@ -25,6 +25,7 @@ import { estimateKenyaCorridorFare, searchKenyaRoutes } from '../src/shared/keny
 import { isPitchRecordId } from '../src/shared/pitchSeedData.ts';
 import {
   assertTestAccountEnabledForAuth,
+  assertTestAccountProductionActivated,
   buildTestAccountSpecs,
   isTestAccountUid,
   isTestAccountUsername,
@@ -4675,10 +4676,17 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         if (!user) {
           return json({ error: 'Please sign in again' }, 401, { 'Set-Cookie': clearCookieHeader(request) });
         }
-        if (isTestAccountUid(user.uid) && runtimeEnv.isProduction) {
+        // Apply the same secret + activation-fingerprint checks used by protected business routes.
+        // A blanket production rejection here would block every activated Dev account during
+        // post-company-login session restoration, even when its credentials were valid.
+        try {
+          assertTestAccountEnabledForAuth(user.uid, env);
+          await assertTestAccountProductionActivated(user.uid, env.DB, env);
+        } catch (err) {
+          if (!isTestAccountsDisabledError(err)) throw err;
           return json(
             {
-              error: 'Development test accounts are disabled in production.',
+              error: err instanceof Error ? err.message : 'Development test accounts are disabled in production.',
               code: 'TEST_ACCOUNTS_DISABLED_IN_PRODUCTION',
             },
             403,
