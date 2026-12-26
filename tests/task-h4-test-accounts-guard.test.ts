@@ -695,6 +695,7 @@ test('H4.3: Node server (server.ts + HouseholdStore) rejects test_dev_* auth, re
     NODE_ENV: process.env.NODE_ENV,
     FIREBASE_PROJECT_ID: process.env.FIREBASE_PROJECT_ID,
     VERCEL: process.env.VERCEL,
+    DEV_ACCOUNTS_PASSWORD: process.env.DEV_ACCOUNTS_PASSWORD,
   };
 
   const projectId = 'maze-h4-node-test';
@@ -717,6 +718,7 @@ test('H4.3: Node server (server.ts + HouseholdStore) rejects test_dev_* auth, re
   process.env.NODE_ENV = 'development';
   process.env.FIREBASE_PROJECT_ID = projectId;
   delete process.env.VERCEL;
+  process.env.DEV_ACCOUNTS_PASSWORD = LOCAL_TEST_ACCOUNT_PASSWORD;
 
   const { HouseholdStore, TOKEN_KEY_PREFIX, USER_RECORD_PREFIX, tokenDigest } = await import(
     '../server/storage.ts'
@@ -827,7 +829,8 @@ test('H4.3: Node server (server.ts + HouseholdStore) rejects test_dev_* auth, re
     assert.ok(beforeUserRaw);
     assert.ok(beforeTokenRaw);
 
-    // --- Switch Node process to PRODUCTION ---
+    // --- Switch Node process to PRODUCTION with no Dev secret configured ---
+    delete process.env.DEV_ACCOUNTS_PASSWORD;
     process.env.ENVIRONMENT = 'production';
     process.env.NODE_ENV = 'production';
 
@@ -951,7 +954,7 @@ test('H4.3: Node server (server.ts + HouseholdStore) rejects test_dev_* auth, re
         headers: { Authorization: `Bearer ${adminToken}` },
       });
       assert.equal(statusRes.status, 200);
-      assert.equal(statusRes.json.default_password_hint, LOCAL_TEST_ACCOUNT_PASSWORD);
+      assert.equal('default_password_hint' in statusRes.json, false);
 
       const okSignIn = await nodeHttpRequest({
         port,
@@ -1001,6 +1004,8 @@ test('H4.3: Node server (server.ts + HouseholdStore) rejects test_dev_* auth, re
     else process.env.FIREBASE_PROJECT_ID = prevEnv.FIREBASE_PROJECT_ID;
     if (prevEnv.VERCEL === undefined) delete process.env.VERCEL;
     else process.env.VERCEL = prevEnv.VERCEL;
+    if (prevEnv.DEV_ACCOUNTS_PASSWORD === undefined) delete process.env.DEV_ACCOUNTS_PASSWORD;
+    else process.env.DEV_ACCOUNTS_PASSWORD = prevEnv.DEV_ACCOUNTS_PASSWORD;
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
