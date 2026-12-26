@@ -10681,7 +10681,10 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       if (pathname === '/api/business/owner-setup/code' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body, { allowSignin: true });
         if (user.role !== 'vendor') return json({ error: 'Only the owner can set up the company password.', code: 'OWNER_ONLY' }, 403);
-        if (!mailerConfigured(env) || !user.email || !user.email_verified) return json({ ok: true, method: 'password' });
+        // Reserved Dev accounts use their account password as owner proof; their placeholder email is not deliverable.
+        if (isTestAccountUid(user.uid) || !mailerConfigured(env) || !user.email || !user.email_verified) {
+          return json({ ok: true, method: 'password' });
+        }
         await issueOtpCode(env, user.uid, user.username, user.email, 'owner');
         return json({ ok: true, method: 'email', email: maskEmail(user.email) });
       }
@@ -10706,7 +10709,8 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         // Check the new password first, so a weak one does not use up the emailed code.
         const check = checkOwnerCompanyPassword(password, companyId);
         if (!check.ok) return json({ error: check.message, code: check.code }, 400);
-        if (mailerConfigured(env) && user.email && user.email_verified) {
+        // Keep real businesses on verified-email OTP. Reserved Dev accounts prove ownership with their account password.
+        if (!isTestAccountUid(user.uid) && mailerConfigured(env) && user.email && user.email_verified) {
           await verifyOtpCode(env.DB, user.uid, user.email, String(body.code || ''), 'owner');
         } else {
           const { userKey, ipKey } = await gateLoginLimit(request, env.DB, user.username);
