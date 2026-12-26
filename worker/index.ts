@@ -1623,10 +1623,6 @@ async function verifyCredentials(
   if (user.approved === 0) {
     throw new EdgeApiError(401, 'Your account is awaiting admin approval.');
   }
-  if (isTestAccountUid(user.uid) && classifyRuntimeEnvironment(env).isProduction) {
-    const configuredPassword = String(env?.DEV_ACCOUNTS_PASSWORD || '');
-    if (!constantTimeEqualText(password || '', configuredPassword)) return null;
-  }
   const { ok, needsUpgrade } = await verifyPasswordHash(
     password || '',
     { hash: user.hash, salt: user.salt, iterations: user.iterations },
