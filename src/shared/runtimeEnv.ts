@@ -19,6 +19,8 @@ export interface RuntimeEnvironmentInput {
   ENVIRONMENT?: string | null;
   NODE_ENV?: string | null;
   VERCEL?: string | null;
+  devAccountsPassword?: string | null;
+  DEV_ACCOUNTS_PASSWORD?: string | null;
 }
 
 export interface RuntimeEnvironmentClassification {
@@ -198,23 +200,46 @@ export function isStrictSecretsEnvironment(input?: RuntimeEnvironmentInput): boo
   return classifyRuntimeEnvironment(input).isStrictSecrets;
 }
 
+function constantTimeSecretMatch(candidate: string, expected: string): boolean {
+  if (!candidate || !expected || candidate.length !== expected.length) return false;
+  let diff = 0;
+  for (let i = 0; i < candidate.length; i += 1) {
+    diff |= candidate.charCodeAt(i) ^ expected.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
 export function assertTestAccountsAllowed(
   input?: RuntimeEnvironmentInput
 ): RuntimeEnvironmentClassification {
-  const classified = classifyRuntimeEnvironment(input);
-  if (classified.isProduction) {
+  const source = input ?? readProcessRuntimeInput();
+  const classified = classifyRuntimeEnvironment(source);
+  const configuredPassword = String(
+    source.DEV_ACCOUNTS_PASSWORD ?? source.devAccountsPassword ?? ''
+  );
+  if (classified.isProduction && configuredPassword.length < 16) {
     throw new TestAccountsDisabledError(
-      'Development test accounts are disabled in production.'
+      'Production development accounts are disabled until DEV_ACCOUNTS_PASSWORD is configured with at least 16 characters.'
     );
   }
   return classified;
 }
 
 export function assertTestAccountProvisioningAllowed(
-  _password: string,
+  password: string,
   input?: RuntimeEnvironmentInput
 ): RuntimeEnvironmentClassification {
-  return assertTestAccountsAllowed(input);
+  const source = input ?? readProcessRuntimeInput();
+  const classified = assertTestAccountsAllowed(source);
+  const configuredPassword = String(
+    source.DEV_ACCOUNTS_PASSWORD ?? source.devAccountsPassword ?? ''
+  );
+  if (classified.isProduction && !constantTimeSecretMatch(String(password || ''), configuredPassword)) {
+    throw new TestAccountsDisabledError(
+      'Production development-account provisioning must use the configured DEV_ACCOUNTS_PASSWORD secret.'
+    );
+  }
+  return classified;
 }
 
 export function findExplicitSecretInChain(
