@@ -55,6 +55,7 @@ import {
 } from '../accounting/posting.ts';
 import { appendAuditEventD1 } from '../governance/enforce.ts';
 import type { WorkerModule } from '../registry.ts';
+import { applyStocktakeToBlob, loadBlobSkus, type BlobSku } from './blobStock.ts';
 import { enqueueAnalyticsAggregateJob } from '../analytics/aggregateJob.ts';
 import { loadSkuValuationStates } from '../_shared/skuValuationBatch.ts';
 import { buildReservedQtyIncrementStatements } from '../_shared/operationsCommon.ts';
@@ -277,6 +278,49 @@ async function loadWarehouseSkuStates(
       skuId,
       { state: value.state, prevLayers: value.prevLayers },
     ])
+  );
+}
+
+/** Valuation for a document-stored business: the stock it was counted against, at the cost then. */
+async function loadBlobValuationStates(
+  db: Env['DB'],
+  opts: {
+    businessId: string;
+    branchId: string;
+    warehouseId: string;
+    asOfDate: string;
+    lines: StocktakeLineRecord[];
+    blobSkus: BlobSku[];
+  }
+): Promise<Map<string, LoadedWarehouseValuation>> {
+  const loaded = await loadSkuValuationStates(db, {
+    businessId: opts.businessId,
+    branchId: opts.branchId,
+    warehouseId: opts.warehouseId,
+    skuIds: opts.lines.map((line) => line.sku_id),
+    asOfDate: opts.asOfDate,
+    categoryOverrides: new Map(opts.blobSkus.map((sku) => [sku.id, sku.category ?? null])),
+  });
+  return new Map(
+    opts.lines.map((line) => {
+      const state = loaded.get(line.sku_id)!.state;
+      const qty = Number(line.system_qty || 0);
+      const cost = Number(line.system_unit_cost_minor || 0);
+      return [
+        line.sku_id,
+        {
+          state: {
+            ...state,
+            layers: [],
+            next_seq: 1,
+            qty_on_hand: qty,
+            avg_unit_cost_minor: cost,
+            total_value_minor: Math.round(qty * cost),
+          },
+          prevLayers: [],
+        },
+      ];
+    })
   );
 }
 
@@ -2075,20 +2119,33 @@ export const warehouseModule: WorkerModule = {
           ? (body.sku_ids as unknown[]).map((s) => String(s || '').trim()).filter(Boolean)
           : [];
 
-        const [skusRes, stockRes] = await Promise.all([
-          env.DB.prepare(
-            'SELECT id, name, barcode, cost_price_minor FROM vendor_skus WHERE business_id = ? AND deleted_at IS NULL LIMIT 500'
-          )
-            .bind(businessId)
-            .all<{ id: string; name: string; barcode: string | null; cost_price_minor: number }>(),
-          env.DB.prepare(
-            `SELECT sku_id, qty FROM vendor_stock_levels
-             WHERE business_id = ? AND branch_id = ? AND warehouse_id = ? AND deleted_at IS NULL
-             LIMIT 500`
-          )
-            .bind(businessId, branchId, warehouseId)
-            .all<{ sku_id: string; qty: number }>(),
-        ]);
+        const blobSkus = await loadBlobSkus(env.DB, businessId, branchId, warehouseId);
+        const [skusRes, stockRes] = blobSkus
+          ? [
+              {
+                results: blobSkus.map((sku) => ({
+                  id: sku.id,
+                  name: sku.name || sku.id,
+                  barcode: sku.barcode || null,
+                  cost_price_minor: Math.round(Number(sku.cost_price || 0) * 100),
+                })),
+              },
+              { results: blobSkus.map((sku) => ({ sku_id: sku.id, qty: Number(sku.units_remaining || 0) })) },
+            ]
+          : await Promise.all([
+              env.DB.prepare(
+                'SELECT id, name, barcode, cost_price_minor FROM vendor_skus WHERE business_id = ? AND deleted_at IS NULL LIMIT 500'
+              )
+                .bind(businessId)
+                .all<{ id: string; name: string; barcode: string | null; cost_price_minor: number }>(),
+              env.DB.prepare(
+                `SELECT sku_id, qty FROM vendor_stock_levels
+                 WHERE business_id = ? AND branch_id = ? AND warehouse_id = ? AND deleted_at IS NULL
+                 LIMIT 500`
+              )
+                .bind(businessId, branchId, warehouseId)
+                .all<{ sku_id: string; qty: number }>(),
+            ]);
 
         const stockMap = new Map((stockRes.results || []).map((s) => [s.sku_id, Number(s.qty || 0)]));
         const targetSkus = (skusRes.results || []).filter((sku) => {
@@ -2699,13 +2756,23 @@ export const warehouseModule: WorkerModule = {
         const countedLines = lines.filter(
           (line) => line.counted_qty !== null && line.counted_qty !== undefined
         );
-        const loadedBySku = await loadWarehouseSkuStates(env.DB, {
-          businessId,
-          branchId,
-          warehouseId: session.warehouse_id,
-          skuIds: countedLines.map((line) => line.sku_id),
-          asOfDate: session.count_date,
-        });
+        const blobSkus = await loadBlobSkus(env.DB, businessId, branchId, session.warehouse_id);
+        const loadedBySku = blobSkus
+          ? await loadBlobValuationStates(env.DB, {
+              businessId,
+              branchId,
+              warehouseId: session.warehouse_id,
+              asOfDate: session.count_date,
+              lines: countedLines,
+              blobSkus,
+            })
+          : await loadWarehouseSkuStates(env.DB, {
+              businessId,
+              branchId,
+              warehouseId: session.warehouse_id,
+              skuIds: countedLines.map((line) => line.sku_id),
+              asOfDate: session.count_date,
+            });
         const loadedPairs = countedLines.map((line) => {
           const loaded = loadedBySku.get(line.sku_id);
           if (!loaded) {
@@ -2742,7 +2809,17 @@ export const warehouseModule: WorkerModule = {
 
         for (const adj of plan.adjusted_lines) {
           const prev = loadedBySku.get(adj.sku_id)!;
-          stmts.push(...buildStatePersistStatements(env.DB, prev.prevLayers, adj.next_state, nowIso));
+          if (blobSkus) {
+            // Only a half-upgraded business has a row here to keep in step.
+            stmts.push(
+              env.DB.prepare(
+                `UPDATE vendor_stock_levels SET qty = MAX(0, qty + ?), rev = rev + 1, updated_at = ?
+                 WHERE business_id = ? AND sku_id = ? AND branch_id = ? AND warehouse_id = ?`
+              ).bind(adj.qty_delta, nowIso, businessId, adj.sku_id, session.branch_id, session.warehouse_id)
+            );
+          } else {
+            stmts.push(...buildStatePersistStatements(env.DB, prev.prevLayers, adj.next_state, nowIso));
+          }
           stmts.push(
             env.DB.prepare(
               `INSERT INTO inventory_movements (
@@ -2820,6 +2897,10 @@ export const warehouseModule: WorkerModule = {
           )
         );
 
+        if (blobSkus) {
+          // Stock first: a retry skips it, so a failed ledger write never counts twice.
+          await applyStocktakeToBlob(env.DB, businessId, session.id, plan.adjusted_lines, nowIso);
+        }
         await runBatches(env.DB, stmts);
         await appendAuditEventD1(env.DB, {
           businessId,

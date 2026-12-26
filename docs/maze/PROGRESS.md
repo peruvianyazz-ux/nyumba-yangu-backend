@@ -972,8 +972,14 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Validation: lint and tests NOT RUN (no code changed).
 
 ## Taxonomy release 1 (25 Dec 2026)
-- Built on feat/taxonomy-release-1; details in docs/maze/taxonomy/PROGRESS.md. Waiting for owner merge approval.
+- Built on feat/taxonomy-release-1; details in docs/maze/taxonomy/PROGRESS.md. Merged and deployed 25 Dec 2026.
 - Validation: npm test 1194 pass, 0 fail, 2 skipped; tsc, build PASS. Live site NOT RUN.
 
 ## Taxonomy release 2 (26 Dec 2026)
-- Built on feat/taxonomy-products; details in docs/maze/taxonomy/PROGRESS.md. Waiting for owner merge approval.
+- Built on feat/taxonomy-products; details in docs/maze/taxonomy/PROGRESS.md. Merged and deployed 26 Dec 2026.
+
+## Stock count and sale categories without table upgrade (26 Dec 2026)
+- Done: businesses on standard storage can run a stock count at the main branch; posting updates Inventory stock; new sales record their category; returns keep it. No owner action and no storage-mode change. Removed the in-app table upgrade button, which was not safe with more than one device. Recovery: redeploy the previous Worker.
+- Limits: one stock figure per product, so counts at other branches or warehouses still need table storage. Posted counts on standard storage do not create cost layers.
+- Open: records of any business that already pressed the upgrade need a separate repair.
+
