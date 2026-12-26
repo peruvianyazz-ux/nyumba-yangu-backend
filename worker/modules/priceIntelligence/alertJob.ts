@@ -11,7 +11,7 @@ import type {
   RawMarketOfferInput,
   ScoredMarketOffer,
 } from '../../../src/shared/priceIntelligence/types.ts';
-import type { JobRecord } from '../../../src/shared/jobs/types.ts';
+import type { EnqueueJobInput, JobRecord } from '../../../src/shared/jobs/types.ts';
 import type { Env } from '../../index.ts';
 import { D1JobBus } from '../jobs/d1JobBus.ts';
 import { cleanText, nextId, type D1Statement } from '../_shared/operationsCommon.ts';
@@ -134,7 +134,8 @@ export async function loadActivePriceIntelligenceRules(
 export async function loadScoredOffersForCanonicals(
   db: Env['DB'],
   canonicalIds: readonly string[],
-  asOfIso: string
+  asOfIso: string,
+  rulesRowsPromise?: Promise<PriceIntelligenceRuleRecord[]>
 ): Promise<ScoredMarketOffer[]> {
   const cleanIds = Array.from(new Set(canonicalIds.map((c) => c.trim()).filter(Boolean))).slice(
     0,
@@ -144,7 +145,7 @@ export async function loadScoredOffersForCanonicals(
 
   const placeholders = cleanIds.map(() => '?').join(', ');
   const [rulesRows, netRes, vendorRes] = await Promise.all([
-    loadActivePriceIntelligenceRules(db, '*'),
+    rulesRowsPromise || loadActivePriceIntelligenceRules(db, '*'),
     db
       .prepare(
         `SELECT l.id, l.business_id, l.branch_id, l.canonical_id, l.listing_type,
@@ -248,6 +249,8 @@ export async function loadScoredOffersForCanonicals(
 
   return rawOffers.map((raw) => scoreMarketOffer(raw, config, asOfIso));
 }
+
+type AlertDispatchResult = Awaited<ReturnType<typeof dispatchSingleAlertTrigger>>;
 
 export async function dispatchSingleAlertTrigger(
   env: Env,
@@ -385,6 +388,288 @@ export async function dispatchSingleAlertTrigger(
   };
 }
 
+type PriceAlertTrigger = ReturnType<typeof evaluatePriceAlerts>[number];
+
+async function dispatchInlineAlertTriggersBatch(
+  env: Env,
+  triggers: PriceAlertTrigger[],
+  nowIso: string
+): Promise<AlertDispatchResult[]> {
+  const out: AlertDispatchResult[] = [];
+  const bus = new D1JobBus(env.DB);
+  const CHUNK_SIZE = 19;
+  const INSERT_GROUP_SIZE = 5;
+
+  for (let offset = 0; offset < triggers.length; offset += CHUNK_SIZE) {
+    const chunk = triggers.slice(offset, offset + CHUNK_SIZE);
+    if (typeof env.DB.batch !== 'function') {
+      for (const trigger of chunk) {
+        out.push(await dispatchSingleAlertTrigger(env, {
+          alert: trigger.alert,
+          offer: trigger.matching_offer,
+          previous_price_minor: trigger.previous_price_minor,
+          message: trigger.delivery_message,
+          idempotency_key: trigger.idempotency_key,
+          job_id: null,
+          nowIso,
+        }));
+      }
+      continue;
+    }
+
+    const prepared = chunk.map((trigger) => ({
+      trigger,
+      businessId: trigger.alert.business_id || '__consumer__',
+      key: JSON.stringify([
+        trigger.alert.business_id || '__consumer__',
+        trigger.alert.id,
+        trigger.idempotency_key,
+      ]),
+    }));
+    const businessIds = [...new Set(prepared.map((entry) => entry.businessId))];
+    const businessPlaceholders = businessIds.map(() => '?').join(', ');
+    const lookupValuesSql = prepared.map(() => '(?, ?, ?)').join(', ');
+
+    try {
+      // Read existing deliveries first so retries do not recreate notification
+      // jobs for already-persisted deliveries.
+      const existingResult = await env.DB.prepare(
+        `SELECT * FROM price_alert_deliveries
+         WHERE business_id IN (${businessPlaceholders})
+           AND (business_id, alert_id, idempotency_key) IN (VALUES ${lookupValuesSql})`
+      ).bind(
+        ...businessIds,
+        ...prepared.flatMap((entry) => [
+          entry.businessId,
+          entry.trigger.alert.id,
+          entry.trigger.idempotency_key,
+        ])
+      ).all<PriceAlertDeliveryRecord>();
+      const existingByKey = new Map(
+        (existingResult.results || []).map((row) => [
+          JSON.stringify([row.business_id, row.alert_id, row.idempotency_key]),
+          row,
+        ])
+      );
+
+      const newEntries = prepared
+        .filter((entry) => !existingByKey.has(entry.key))
+        .map((entry) => ({ ...entry, deliveryId: nextId('aldel') }));
+
+      if (newEntries.length === 0) {
+        out.push(...prepared.map((entry) => {
+          const delivery = existingByKey.get(entry.key);
+          if (!delivery) throw new Error('Failed to retrieve an existing price alert delivery.');
+          return { delivery, deduplicated: true, child_notification_job_id: null };
+        }));
+        continue;
+      }
+
+      const insertStatements: D1Statement[] = [];
+      const insertRowValues = (entry: typeof newEntries[number]) => {
+        const t = entry.trigger;
+        return [
+          entry.deliveryId,
+          t.alert.id,
+          entry.businessId,
+          t.alert.branch_id || 'main',
+          t.alert.owner_uid,
+          t.alert.canonical_id,
+          t.matching_offer.id,
+          t.matching_offer.shop_name,
+          t.matching_offer.county,
+          t.matching_offer.town,
+          t.matching_offer.effective_price_minor,
+          t.previous_price_minor,
+          t.matching_offer.freshness.score_bps,
+          t.matching_offer.freshness.tier,
+          null,
+          t.alert.channel,
+          t.delivery_message,
+          t.idempotency_key,
+          nowIso,
+        ];
+      };
+
+      // Five rows × 19 bindings = 95, below D1's 100-bind statement limit.
+      for (let insertOffset = 0; insertOffset < newEntries.length; insertOffset += INSERT_GROUP_SIZE) {
+        const group = newEntries.slice(insertOffset, insertOffset + INSERT_GROUP_SIZE);
+        const rowSql = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'DELIVERED', ?, NULL, ?, ?)";
+        const valuesSql = group.map(() => rowSql).join(', ');
+        insertStatements.push(
+          env.DB.prepare(
+            `INSERT OR IGNORE INTO price_alert_deliveries (
+              id, alert_id, business_id, branch_id, owner_uid, canonical_id, listing_id,
+              shop_name, county, town, triggered_price_minor, previous_price_minor,
+              freshness_score_bps, freshness_tier, job_id, channel, delivery_status,
+              message, read_at, idempotency_key, created_at
+            ) VALUES ${valuesSql}`
+          ).bind(...group.flatMap(insertRowValues))
+        );
+      }
+
+      // One conditional UPDATE per batch; only rows inserted by this batch
+      // qualify, and the highest sequence preserves last-trigger-wins behavior.
+      const updateRows = newEntries.map((entry, sequence) => ({
+        businessId: entry.businessId,
+        alertId: entry.trigger.alert.id,
+        priceMinor: entry.trigger.matching_offer.effective_price_minor,
+        deliveryId: entry.deliveryId,
+        idempotencyKey: entry.trigger.idempotency_key,
+        sequence,
+      }));
+      const updateValuesSql = updateRows
+        .map((_, sequence) => `SELECT ? AS business_id, ? AS alert_id, ? AS price_minor, ? AS delivery_id, ? AS idempotency_key, ${sequence} AS sequence`)
+        .join(' UNION ALL ');
+      const updateStatement = env.DB.prepare(
+        `UPDATE price_alerts
+         SET last_notified_price_minor = ranked.price_minor,
+             last_triggered_at = ?,
+             updated_at = ?
+         FROM (
+           SELECT updates.business_id, updates.alert_id, updates.price_minor,
+                  ROW_NUMBER() OVER (PARTITION BY updates.alert_id ORDER BY updates.sequence DESC) AS rn
+           FROM (${updateValuesSql}) AS updates
+           JOIN price_alert_deliveries d
+             ON d.business_id = updates.business_id
+            AND d.id = updates.delivery_id
+            AND d.alert_id = updates.alert_id
+            AND d.idempotency_key = updates.idempotency_key
+         ) AS ranked
+         WHERE price_alerts.id = ranked.alert_id
+           AND COALESCE(NULLIF(price_alerts.business_id, ''), '__consumer__') = ranked.business_id
+           AND ranked.rn = 1`
+      ).bind(
+        nowIso,
+        nowIso,
+        ...updateRows.flatMap((row) => [
+          row.businessId,
+          row.alertId,
+          row.priceMinor,
+          row.deliveryId,
+          row.idempotencyKey,
+        ])
+      );
+
+      const newBusinessIds = [...new Set(newEntries.map((entry) => entry.businessId))];
+      const newBusinessPlaceholders = newBusinessIds.map(() => '?').join(', ');
+      const newLookupValuesSql = newEntries.map(() => '(?, ?, ?)').join(', ');
+      const deliveryLookupStatement = env.DB.prepare(
+        `SELECT * FROM price_alert_deliveries
+         WHERE business_id IN (${newBusinessPlaceholders})
+           AND (business_id, alert_id, idempotency_key) IN (VALUES ${newLookupValuesSql})`
+      ).bind(
+        ...newBusinessIds,
+        ...newEntries.flatMap((entry) => [
+          entry.businessId,
+          entry.trigger.alert.id,
+          entry.trigger.idempotency_key,
+        ])
+      );
+      const sidecarStatements = [
+        ...insertStatements,
+        deliveryLookupStatement,
+        updateStatement,
+      ];
+
+      const notificationInputs: EnqueueJobInput[] = [];
+      const notificationInputKeys: string[] = [];
+      for (const entry of newEntries) {
+        const t = entry.trigger;
+        if (!t.alert.recipient_contact) continue;
+        const business_id = entry.businessId;
+        const branch_id = t.alert.branch_id || 'main';
+        if (t.alert.channel === 'email') {
+          notificationInputKeys.push(entry.key);
+          notificationInputs.push({
+            business_id,
+            branch_id,
+            type: 'notify_email',
+            payload: {
+              to: t.alert.recipient_contact,
+              subject: `Maze Price Alert: ${t.alert.product_name_snapshot}`,
+              body: t.delivery_message,
+              alert_id: t.alert.id,
+            },
+            idempotency_key: `email_${t.idempotency_key}`,
+            run_at: nowIso,
+          });
+        } else if (t.alert.channel === 'sms') {
+          notificationInputKeys.push(entry.key);
+          notificationInputs.push({
+            business_id,
+            branch_id,
+            type: 'notify_sms',
+            payload: {
+              phone: t.alert.recipient_contact,
+              template: 'price_alert',
+              message: t.delivery_message,
+              alert_id: t.alert.id,
+            },
+            idempotency_key: `sms_${t.idempotency_key}`,
+            run_at: nowIso,
+          });
+        }
+      }
+
+      // Delivery rows, alert updates and notification jobs share one D1
+      // transaction. A failure rolls the whole chunk back, then the original
+      // per-trigger path restores the previous failure-isolation semantics.
+      let sidecarResults: unknown[];
+      const notificationJobIds = new Map<string, string>();
+      if (notificationInputs.length > 0) {
+        const enqueueResult = await bus.enqueueBatchWithSidecar(notificationInputs, sidecarStatements);
+        sidecarResults = enqueueResult.sidecarResults;
+        enqueueResult.jobs.forEach((result, index) => {
+          const key = notificationInputKeys[index];
+          if (key) notificationJobIds.set(key, result.job.id);
+        });
+      } else {
+        sidecarResults = await env.DB.batch(sidecarStatements);
+      }
+
+      const deliveryRows = (
+        sidecarResults[insertStatements.length] as { results?: PriceAlertDeliveryRecord[] } | undefined
+      )?.results || [];
+      const newDeliveriesByKey = new Map(
+        deliveryRows.map((row) => [
+          JSON.stringify([row.business_id, row.alert_id, row.idempotency_key]),
+          row,
+        ])
+      );
+      const newEntriesByKey = new Map(newEntries.map((entry) => [entry.key, entry]));
+      const chunkResults = prepared.map((entry) => {
+        const existing = existingByKey.get(entry.key);
+        if (existing) return { delivery: existing, deduplicated: true, child_notification_job_id: null };
+        const delivery = newDeliveriesByKey.get(entry.key);
+        const newEntry = newEntriesByKey.get(entry.key);
+        if (!delivery || !newEntry) {
+          throw new Error('Failed to retrieve a batched price alert delivery.');
+        }
+        return {
+          delivery,
+          deduplicated: delivery.id !== newEntry.deliveryId,
+          child_notification_job_id: notificationJobIds.get(entry.key) || null,
+        };
+      });
+      out.push(...chunkResults);
+    } catch {
+      for (const trigger of chunk) {
+        out.push(await dispatchSingleAlertTrigger(env, {
+          alert: trigger.alert,
+          offer: trigger.matching_offer,
+          previous_price_minor: trigger.previous_price_minor,
+          message: trigger.delivery_message,
+          idempotency_key: trigger.idempotency_key,
+          job_id: null,
+          nowIso,
+        }));
+      }
+    }
+  }
+  return out;
+}
+
 export async function runPriceAlertEvaluation(
   env: Env,
   opts: {
@@ -450,9 +735,10 @@ export async function runPriceAlertEvaluation(
   }
 
   const canonicalIds = alerts.map((a) => a.canonical_id);
+  const rulesRowsPromise = loadActivePriceIntelligenceRules(env.DB, '*');
   const [rulesRows, offers] = await Promise.all([
-    loadActivePriceIntelligenceRules(env.DB, '*'),
-    loadScoredOffersForCanonicals(env.DB, canonicalIds, nowIso),
+    rulesRowsPromise,
+    loadScoredOffersForCanonicals(env.DB, canonicalIds, nowIso, rulesRowsPromise),
   ]);
 
   const config = resolveEffectivePriceIntelligenceConfig(rulesRows, {
@@ -519,18 +805,14 @@ export async function runPriceAlertEvaluation(
       });
     }
   } else {
-    // Inline delivery has external notification side effects and intentionally
-    // remains per-trigger so each delivery retains its own failure isolation.
-    for (const t of triggers) {
-      const del = await dispatchSingleAlertTrigger(env, {
-        alert: t.alert,
-        offer: t.matching_offer,
-        previous_price_minor: t.previous_price_minor,
-        message: t.delivery_message,
-        idempotency_key: t.idempotency_key,
-        job_id: null,
-        nowIso,
-      });
+    // Delivery rows and alert timestamps are committed in bounded atomic chunks.
+    // A failed chunk falls back to the original per-trigger path; external email/SMS
+    // delivery remains isolated in its own notification job.
+    const deliveries = await dispatchInlineAlertTriggersBatch(env, triggers, nowIso);
+    for (let i = 0; i < triggers.length; i += 1) {
+      const t = triggers[i];
+      const del = deliveries[i];
+      if (!del) throw new Error('Price alert inline batch returned an incomplete result set.');
       if (!del.deduplicated) deliveredInline += 1;
       outTriggers.push({
         alert_id: t.alert.id,
