@@ -10,6 +10,7 @@ import {
   dummyPasswordCheck,
   hashPasswordArgon2id,
   verifyPasswordHash,
+  constantTimeEqualText,
 } from '../src/shared/passwordHash.ts';
 import { buildCanonicalProductKey } from '../src/shared/canonicalProduct.ts';
 import {
@@ -28,7 +29,6 @@ import {
   isTestAccountUid,
   isTestAccountUsername,
   TEST_ACCOUNT_COUNT,
-  TEST_ACCOUNT_DEFAULT_PASSWORD,
   type TestAccountsStatusResponse,
 } from '../src/shared/testAccounts.ts';
 import {
@@ -377,6 +377,7 @@ export interface Env {
   ENVIRONMENT?: string;
   NODE_ENV?: string;
   ALLOWED_ORIGINS?: string;
+  DEV_ACCOUNTS_PASSWORD?: string;
   DB: D1Database;
   VAULT_R2?: R2BucketLike;
   ASSETS?: AssetsBinding;
@@ -1604,6 +1605,10 @@ async function verifyCredentials(
   assertTestAccountEnabledForAuth(user.uid, env);
   if (user.approved === 0) {
     throw new EdgeApiError(401, 'Your account is awaiting admin approval.');
+  }
+  if (isTestAccountUid(user.uid) && classifyRuntimeEnvironment(env).isProduction) {
+    const configuredPassword = String(env?.DEV_ACCOUNTS_PASSWORD || '');
+    if (!constantTimeEqualText(password || '', configuredPassword)) return null;
   }
   const { ok, needsUpgrade } = await verifyPasswordHash(
     password || '',
@@ -3156,7 +3161,7 @@ async function getTestAccountsStatusEdge(
   db: D1Database,
   env?: Env
 ): Promise<TestAccountsStatusResponse> {
-  const classified = assertTestAccountsAllowed(env);
+  assertTestAccountsAllowed(env);
   const specs = buildTestAccountSpecs();
   const [userRows, listingCounts, priceCounts, eventCounts, adCounts, pitchMkt, pitchAds, pitchListings] =
     await Promise.all([
@@ -3217,9 +3222,6 @@ async function getTestAccountsStatusEdge(
     ok: true,
     active_count: activeCount,
     total_count: TEST_ACCOUNT_COUNT,
-    ...(classified.isLocalOrTest
-      ? { default_password_hint: TEST_ACCOUNT_DEFAULT_PASSWORD }
-      : {}),
     accounts,
     data_counts: {
       vendor_listings: totalListings,
@@ -15534,6 +15536,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           body.action === 'delete' || body.action === 'purge_legacy' ? body.action : 'launch';
 
         if (action === 'purge_legacy') {
+          if (classifyRuntimeEnvironment(env).isProduction) {
+            return json({ error: 'Legacy demo-data purge is disabled in production.' }, 403);
+          }
           await purgeLegacyPitchDataEdge(env.DB, true);
           await kvSet(env.DB, 'migration:purge_legacy_pitch_v1', '1', null);
           return json(await getTestAccountsStatusEdge(env.DB, env));
@@ -15574,10 +15579,17 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           return json(await getTestAccountsStatusEdge(env.DB, env));
         }
 
-        // action === 'launch' (authorize or relaunch dev1–dev20)
-        assertTestAccountProvisioningAllowed(TEST_ACCOUNT_DEFAULT_PASSWORD, env);
-        await purgeLegacyPitchDataEdge(env.DB, false);
-        await kvSet(env.DB, 'migration:purge_legacy_pitch_v1', '1', null);
+        // action === 'launch' (authorize or relaunch dev1–dev21).
+        // Production activation requires a Cloudflare Worker secret; no credential is stored in source.
+        const accountPassword = String(env.DEV_ACCOUNTS_PASSWORD || '');
+        if (accountPassword.length < 16 || accountPassword.length > 200) {
+          throw new EdgeApiError(503, 'Configure DEV_ACCOUNTS_PASSWORD (16–200 characters) in Cloudflare Worker secrets before activating Dev accounts.', 'MISSING_SECURITY_SECRET');
+        }
+        assertTestAccountProvisioningAllowed(accountPassword, env);
+        if (!classifyRuntimeEnvironment(env).isProduction) {
+          await purgeLegacyPitchDataEdge(env.DB, false);
+          await kvSet(env.DB, 'migration:purge_legacy_pitch_v1', '1', null);
+        }
 
         const specs = buildTestAccountSpecs();
         const placeholders = specs.map(() => '?').join(',');
@@ -15604,7 +15616,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           const batch = await Promise.all(
             chunk.map(async (spec) => ({
               spec,
-              hash: await hashPasswordArgon2id(TEST_ACCOUNT_DEFAULT_PASSWORD),
+              hash: await hashPasswordArgon2id(accountPassword),
             }))
           );
           hashedCreds.push(...batch);
