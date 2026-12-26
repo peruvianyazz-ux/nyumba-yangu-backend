@@ -86,12 +86,9 @@ import { listArCustomers } from '../lib/customerLedgerApi.ts';
 import {
   businessStore,
   hydrateBusinessStoreMeta,
-  isBusinessUpgradedToTables,
   isV2BusinessSyncEnabled,
   setActiveBusinessId,
   setV2BusinessSyncEnabled,
-  upgradeBusinessStateToTables,
-  type BusinessUpgradeStep,
 } from '../lib/businessStore.ts';
 import { getAppPlatform } from '../lib/appPlatform.ts';
 import { IS_UNIFIED_FLAVOR } from '../lib/appFlavor.ts';
@@ -1041,11 +1038,6 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const [v2SyncEnabled, setV2SyncEnabledState] = useState<boolean>(() =>
     isV2BusinessSyncEnabled(session.uid)
   );
-  const [v2UpgradedToTables, setV2UpgradedToTables] = useState<boolean>(() =>
-    isBusinessUpgradedToTables(session.uid)
-  );
-  const [v2UpgradeBusy, setV2UpgradeBusy] = useState(false);
-  const [v2UpgradeProgress, setV2UpgradeProgress] = useState<BusinessUpgradeStep | null>(null);
   const [pinModalOpen, setPinModalOpen] = useState(false);
 
   // The server rejected the staff token (expired, other session, revoked): go back to the PIN screen
@@ -1784,7 +1776,6 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     void hydrateBusinessStoreMeta(session.uid).then(() => {
       if (!active) return;
       setV2SyncEnabledState(isV2BusinessSyncEnabled(session.uid));
-      setV2UpgradedToTables(isBusinessUpgradedToTables(session.uid));
     });
     void hydrateLocalCacheForUser(session.uid).then(async () => {
       if (!active) return;
@@ -18558,24 +18549,26 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       </span>
                     </button>
 
-                    <button
-                      type="button"
-                      onClick={() => setV2SyncModalOpen(true)}
-                      className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] p-3.5 flex flex-col items-start gap-2 text-left transition-colors"
-                    >
-                      <div
-                        className="w-8 h-8 rounded-[6px] border flex items-center justify-center"
-                        style={{
-                          background: vertical.theme.tintBgCss,
-                          borderColor: vertical.theme.tintBorderCss,
-                        }}
+                    {v2SyncEnabled && (
+                      <button
+                        type="button"
+                        onClick={() => setV2SyncModalOpen(true)}
+                        className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] p-3.5 flex flex-col items-start gap-2 text-left transition-colors"
                       >
-                        <RefreshCw className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
-                      </div>
-                      <span className="text-xs font-semibold text-[#0F172A] leading-snug">
-                        Cloud Table Sync
-                      </span>
-                    </button>
+                        <div
+                          className="w-8 h-8 rounded-[6px] border flex items-center justify-center"
+                          style={{
+                            background: vertical.theme.tintBgCss,
+                            borderColor: vertical.theme.tintBorderCss,
+                          }}
+                        >
+                          <RefreshCw className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
+                        </div>
+                        <span className="text-xs font-semibold text-[#0F172A] leading-snug">
+                          Cloud Table Sync
+                        </span>
+                      </button>
+                    )}
 
                     <button
                       type="button"
@@ -19530,7 +19523,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
           className="fixed inset-0 z-50 w-full h-full bg-[#F8F8F8] dark:bg-black flex flex-col overflow-y-auto p-4 sm:p-8"
           role="dialog"
           aria-modal="true"
-          aria-label="Normalized Sync v2 Upgrade"
+          aria-label="Normalized Sync v2"
         >
           <div className="bg-white dark:bg-[#0A0A0A] rounded-2xl border border-slate-200 dark:border-neutral-800 max-w-2xl w-full mx-auto my-auto p-5 sm:p-6 space-y-4">
             <div className="flex items-start justify-between gap-3">
@@ -19539,7 +19532,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   Normalized Sync (v2)
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Migrate SKUs, stock, sales, restocks, and B2B orders to delta-synced D1 tables.
+                  Table sync is being retired on this device. Switch back to standard sync.
                 </p>
               </div>
               <button
@@ -19558,80 +19551,25 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   {v2SyncEnabled ? 'v2 Delta Tables' : 'v1 Snapshot Mode'}
                 </span>
               </div>
-              <div className="flex items-center justify-between">
-                <span className="text-slate-600">Tables Backfilled</span>
-                <span className="font-semibold text-slate-900">
-                  {v2UpgradedToTables ? 'Yes' : 'Not yet verified'}
-                </span>
-              </div>
-              {v2UpgradeProgress && (
-                <p className="text-[11px] text-emerald-700 font-medium pt-1">
-                  {v2UpgradeProgress.message}
-                </p>
-              )}
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-              {v2UpgradedToTables && (
+            {v2SyncEnabled && (
+              <div className="flex justify-end pt-1">
                 <button
                   type="button"
-                  disabled={v2UpgradeBusy}
                   onClick={() => {
-                    const next = !v2SyncEnabled;
-                    setV2BusinessSyncEnabled(session.uid, next);
-                    setV2SyncEnabledState(next);
-                    onNotify(
-                      next
-                        ? 'Enabled v2 delta table sync for this business'
-                        : 'Switched back to v1 snapshot sync'
-                    );
+                    setV2BusinessSyncEnabled(session.uid, false);
+                    setV2SyncEnabledState(false);
+                    setV2SyncModalOpen(false);
+                    onNotify('Switched back to v1 snapshot sync');
                     void loadState();
                   }}
                   className="px-3 py-2 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                 >
-                  {v2SyncEnabled ? 'Use v1 Fallback' : 'Enable v2 Sync'}
+                  Use v1 Fallback
                 </button>
-              )}
-              <button
-                type="button"
-                disabled={v2UpgradeBusy || !isOnline}
-                onClick={() => {
-                  setV2UpgradeBusy(true);
-                  setV2UpgradeProgress({
-                    step: 'checking_status',
-                    message: 'Starting normalized table upgrade…',
-                  });
-                  void upgradeBusinessStateToTables(session.token, {
-                    businessId: session.uid,
-                    onProgress: (step) => setV2UpgradeProgress(step),
-                  })
-                    .then((res) => {
-                      setV2UpgradedToTables(true);
-                      setV2SyncEnabledState(isV2BusinessSyncEnabled(session.uid));
-                      onNotify(
-                        res.already_upgraded
-                          ? 'Normalized tables synced & v2 delta mode active'
-                          : 'Upgraded business state to normalized D1 tables (v2)'
-                      );
-                      void loadState();
-                    })
-                    .catch((err) => {
-                      onNotify(
-                        err instanceof Error ? err.message : 'Normalized table upgrade failed',
-                        'err'
-                      );
-                    })
-                    .finally(() => setV2UpgradeBusy(false));
-                }}
-                className="ml-auto px-4 py-2 rounded-lg bg-[#2EAB48] hover:bg-[#248F3B] disabled:opacity-50 text-white text-xs font-semibold"
-              >
-                {v2UpgradeBusy
-                  ? 'Upgrading…'
-                  : v2UpgradedToTables
-                    ? 'Re-verify & Resync Tables'
-                    : 'Upgrade to Normalized Sync (v2)'}
-              </button>
-            </div>
+              </div>
+            )}
           </div>
         </div>
       )}

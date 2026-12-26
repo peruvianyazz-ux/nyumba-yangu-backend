@@ -521,6 +521,9 @@ export interface VendorSale {
   credit_note_of_sale_id?: string;
   credit_note_of_receipt_id?: string;
   etims?: EtimsReceiptMetadata;
+  /** The product's category when the sale was recorded. */
+  category_id?: string;
+  category_name?: string;
 }
 
 export type VendorExpenseMode =

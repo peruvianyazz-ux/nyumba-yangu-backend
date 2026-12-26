@@ -3,7 +3,7 @@ import { isLogoDataUrl, parseColors, parseDetails } from '../src/shared/orgRegis
 import { firstWithSessionScope, staffTokenState } from './modules/_shared/sessionScope.ts';
 import { validateShopperIdentity } from '../src/shared/shopperIdentity.ts';
 import { attachListingRatings } from './modules/marketplaceReviews/routes.ts';
-import { attachShelfCategories } from './modules/taxonomy/productRoutes.ts';
+import { attachShelfCategories, shelfCategories } from './modules/taxonomy/productRoutes.ts';
 import { deflate, inflate } from 'pako';
 import {
   Argon2BusyError,
@@ -533,6 +533,7 @@ interface VendorStateDoc {
   etims_source?: EtimsBillingSource;
   etims_override_reason?: string | null;
   batch_ids_seen?: string[];
+  stocktake_applied?: string[];
 }
 
 interface MarketPriceRow {
@@ -1944,6 +1945,7 @@ function parseVendorStateDoc(payload?: string | null): VendorStateDoc {
       etims_source: doc.etims_source || 'disabled',
       etims_override_reason: doc.etims_override_reason || null,
       batch_ids_seen: Array.isArray(doc.batch_ids_seen) ? doc.batch_ids_seen : [],
+      stocktake_applied: Array.isArray(doc.stocktake_applied) ? doc.stocktake_applied : [],
     };
   } catch {
     return emptyVendorStateDoc();
@@ -2004,6 +2006,35 @@ async function touchVendorStateVersionEdge(db: D1Database, uid: string): Promise
   return nextStamp;
 }
 
+/** Record each new sale's category. Never stops a sale from being saved. */
+async function stampSaleCategories(
+  db: D1Database,
+  uid: string,
+  sales: VendorSale[],
+  knownSaleIds: Set<string>
+): Promise<void> {
+  const added = sales.filter((sale) => !knownSaleIds.has(sale.id));
+  if (added.length === 0) return;
+  try {
+    const rows = await shelfCategories({ DB: db } as Env, [uid]);
+    const bySku = new Map(rows.map((row) => [row.sku_id, row]));
+    const byId = new Map(sales.map((sale) => [sale.id, sale]));
+    for (const sale of added) {
+      // A return keeps the category of the sale it reverses.
+      const original = sale.credit_note_of_sale_id ? byId.get(sale.credit_note_of_sale_id) : undefined;
+      const current = sale.credit_note_of_sale_id ? undefined : bySku.get(sale.sku_id);
+      const categoryId = original?.category_id ?? current?.category_id;
+      const categoryName = original?.category_name ?? current?.name;
+      delete sale.category_id;
+      delete sale.category_name;
+      if (categoryId) sale.category_id = categoryId;
+      if (categoryName) sale.category_name = categoryName;
+    }
+  } catch (err) {
+    console.warn('Sale category not recorded', err);
+  }
+}
+
 async function mutateVendorStateEdge<T>(
   db: D1Database,
   uid: string,
@@ -2023,6 +2054,7 @@ async function mutateVendorStateEdge<T>(
           .first<{ payload: string; updated: string }>();
     const prevUpdated = useInitialSnapshot ? initialSnapshot.version : row?.updated ?? null;
     const state = useInitialSnapshot ? initialSnapshot.state : parseVendorStateDoc(row?.payload);
+    const knownSaleIds = new Set(state.sales.map((sale) => sale.id));
     let mutation: { changed: boolean; result: T };
     try {
       mutation = fn(state);
@@ -2053,6 +2085,7 @@ async function mutateVendorStateEdge<T>(
       return { state, result, version: prevUpdated };
     }
     const trimmed = trimVendorStateDoc(state);
+    await stampSaleCategories(db, uid, trimmed.sales, knownSaleIds);
     const encoded = encodeZ(trimmed);
     const nextStamp = nextVendorStateStamp(prevUpdated);
 
