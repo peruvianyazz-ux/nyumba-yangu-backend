@@ -989,3 +989,6 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 
 ## Taxonomy release 3 (26 Dec 2026)
 - Built on feat/taxonomy-brands; details in docs/maze/taxonomy/PROGRESS.md. Waiting for owner merge approval.
+
+## Taxonomy release 4 (26 Dec 2026)
+- Built on feat/taxonomy-fields; details in docs/maze/taxonomy/PROGRESS.md. Waiting for owner merge approval.

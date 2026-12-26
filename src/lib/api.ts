@@ -1,4 +1,4 @@
-import type { AdminTaxonomyState, BrandList, BrandRequest, BusinessBrand, ProductCategory, TaxonomyCategoriesResponse } from '../shared/taxonomy/types.ts';
+import type { AdminTaxonomyState, BrandList, BrandRequest, BusinessBrand, ProductCategory, ProductFieldData, TaxonomyCategoriesResponse } from '../shared/taxonomy/types.ts';
 import type {
   ActiveSessionInfo,
   AdTierId,
@@ -2210,6 +2210,13 @@ export const api = {
     requestJson<{ requests: BrandRequest[] }>('GET', '/api/v2/admin/brands/requests', undefined, token),
   adminDecideBrand: (token: string | null, requestId: string, action: 'approve' | 'reject', name?: string) =>
     requestJson<{ status: string }>('POST', `/api/v2/admin/brands/requests/${encodeURIComponent(requestId)}`, { action, name }, token),
+  productFields: (token: string | null) => requestJson<ProductFieldData>('GET', '/api/v2/business/fields', undefined, token),
+  addProductField: (token: string | null, field: Record<string, unknown>) =>
+    requestJson<{ id: string }>('POST', '/api/v2/business/fields', field, token),
+  removeProductField: (token: string | null, fieldId: string) =>
+    requestJson<{ removed: boolean }>('DELETE', `/api/v2/business/fields/${encodeURIComponent(fieldId)}`, undefined, token),
+  saveProductFields: (token: string | null, skuId: string, values: Record<string, unknown>) =>
+    requestJson<{ saved: number }>('PUT', '/api/v2/business/fields/values', { sku_id: skuId, values }, token),
   adminPublishTaxonomy: (token: string | null) =>
     requestJson<AdminTaxonomyState>('POST', '/api/v2/admin/taxonomy/publish', {}, token),
 

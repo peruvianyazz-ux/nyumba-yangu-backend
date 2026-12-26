@@ -47,3 +47,8 @@ export interface BrandRequest {
   proposed_name: string;
   created_at: string;
 }
+
+export interface ProductFieldData {
+  fields: import('./productFields.ts').ProductField[];
+  values: Array<{ sku_id: string; field_id: string; value: string }>;
+}
