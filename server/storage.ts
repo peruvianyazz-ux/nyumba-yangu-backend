@@ -8128,7 +8128,19 @@ export class HouseholdStore {
             auth_provider: 'password',
             has_local_password: true,
           };
-      if (runtime.isProduction) await this.dropTokensForUid(spec.uid);
+      if (runtime.isProduction) {
+        await this.dropTokensForUid(spec.uid);
+        const previousVendorState = await this.loadVendorState(spec.uid);
+        if (previousVendorState.pos_key_hash) {
+          await this.kv.delete(POS_KEY_HASH_PREFIX + previousVendorState.pos_key_hash).catch(() => undefined);
+        }
+        await this.mutateVendorState(spec.uid, (doc) => {
+          if (!doc.pos_key_hash && !doc.pos_key_prefix) return { changed: false, result: undefined };
+          doc.pos_key_hash = null;
+          doc.pos_key_prefix = null;
+          return { changed: true, result: undefined };
+        });
+      }
       await this.kv.set(USER_RECORD_PREFIX + spec.uid, JSON.stringify(nextUser));
       await this.syncUserDirectories(prev, nextUser);
     }
@@ -8281,6 +8293,7 @@ export class HouseholdStore {
     }
     const mapping = JSON.parse(mappingRaw) as { uid: string };
     assertTestAccountEnabledForAuth(mapping.uid);
+    await this.assertProductionDevAccountsActivated(mapping.uid);
     const vendor = await this.userByUid(mapping.uid);
     assertTestAccountEnabledForAuth(vendor?.uid);
     if (!vendor || vendor.pending) {
