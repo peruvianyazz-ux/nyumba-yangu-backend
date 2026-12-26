@@ -1588,8 +1588,8 @@ async function requireSession(
   return { user, token, body: parsedBody || {} };
 }
 
-async function assertProductionTestAccountsActivated(env: Env): Promise<void> {
-  if (!classifyRuntimeEnvironment(env).isProduction) return;
+async function assertProductionTestAccountsActivated(env?: Env): Promise<void> {
+  if (!env || !classifyRuntimeEnvironment(env).isProduction) return;
   const password = String(env.DEV_ACCOUNTS_PASSWORD || '');
   if (password.length < 16) {
     throw new EdgeApiError(403, 'Development test accounts are disabled in production.', 'TEST_ACCOUNTS_DISABLED_IN_PRODUCTION');
