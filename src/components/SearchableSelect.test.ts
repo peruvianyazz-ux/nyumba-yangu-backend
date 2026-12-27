@@ -14,7 +14,7 @@ describe('SearchableSelect option filtering', () => {
   });
 
   it('matches secondary search text such as international dialling codes', () => {
-    assert.deepEqual(filterSearchableOptions(options, '+25', { emptyLabel: 'Choose', includeEmpty: false }).map((option) => option.value), ['ug', 'tz']);
+    assert.deepEqual(filterSearchableOptions(options, '+25', { emptyLabel: 'Choose', includeEmpty: false }).map((option) => option.value), ['ke', 'ug', 'tz']);
   });
 
   it('keeps the empty choice available and first when requested', () => {
