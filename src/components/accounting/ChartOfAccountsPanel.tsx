@@ -1,3 +1,4 @@
+import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Download,
@@ -422,7 +423,7 @@ export const ChartOfAccountsPanel: React.FC<ChartOfAccountsPanelProps> = ({
           </button>
           {!effectiveReadOnly && (
             <>
-              <button
+              <Allow need="ledger.post"><button
                 type="button"
                 disabled={busy}
                 onClick={() => setImportOpen(true)}
@@ -430,8 +431,8 @@ export const ChartOfAccountsPanel: React.FC<ChartOfAccountsPanelProps> = ({
               >
                 <Upload className="w-3.5 h-3.5" />
                 Import CSV
-              </button>
-              <button
+              </button></Allow>
+              <Allow need="ledger.post"><button
                 type="button"
                 disabled={busy}
                 onClick={handleOpenAdd}
@@ -439,7 +440,7 @@ export const ChartOfAccountsPanel: React.FC<ChartOfAccountsPanelProps> = ({
               >
                 <Plus className="w-3.5 h-3.5" />
                 Add Account
-              </button>
+              </button></Allow>
             </>
           )}
         </div>
@@ -503,14 +504,14 @@ export const ChartOfAccountsPanel: React.FC<ChartOfAccountsPanelProps> = ({
               />
               Reset names
             </label>
-            <button
+            <Allow need="ledger.post"><button
               type="button"
               disabled={busy}
               onClick={() => void handleApplyTemplate()}
               className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 font-semibold text-slate-800"
             >
               Apply Vertical Template
-            </button>
+            </button></Allow>
           </div>
         )}
       </div>
@@ -657,7 +658,7 @@ export const ChartOfAccountsPanel: React.FC<ChartOfAccountsPanelProps> = ({
                       {!effectiveReadOnly && (
                         <td className="py-2 px-3 text-right whitespace-nowrap">
                           <div className="inline-flex items-center gap-1">
-                            <button
+                            <Allow need="ledger.post"><button
                               type="button"
                               disabled={busy}
                               onClick={() => handleOpenEdit(acct)}
@@ -665,8 +666,8 @@ export const ChartOfAccountsPanel: React.FC<ChartOfAccountsPanelProps> = ({
                               className="p-1.5 rounded hover:bg-slate-100 text-slate-600"
                             >
                               <Edit3 className="w-3.5 h-3.5" />
-                            </button>
-                            <button
+                            </button></Allow>
+                            <Allow need="ledger.post"><button
                               type="button"
                               disabled={busy}
                               onClick={() => void handleToggleActive(acct)}
@@ -674,8 +675,8 @@ export const ChartOfAccountsPanel: React.FC<ChartOfAccountsPanelProps> = ({
                               className="p-1.5 rounded hover:bg-slate-100 text-slate-600"
                             >
                               <Power className="w-3.5 h-3.5" />
-                            </button>
-                            <button
+                            </button></Allow>
+                            <Allow need="ledger.post"><button
                               type="button"
                               disabled={busy || acct.is_system || isUsed}
                               onClick={() => void handleDeleteAccount(acct)}
@@ -689,7 +690,7 @@ export const ChartOfAccountsPanel: React.FC<ChartOfAccountsPanelProps> = ({
                               className="p-1.5 rounded hover:bg-red-50 text-red-600 disabled:opacity-30 disabled:hover:bg-transparent"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
-                            </button>
+                            </button></Allow>
                           </div>
                         </td>
                       )}
@@ -708,14 +709,14 @@ export const ChartOfAccountsPanel: React.FC<ChartOfAccountsPanelProps> = ({
               target accounts using these roles rather than hardcoded account numbers.
             </p>
             {!effectiveReadOnly && (
-              <button
+              <Allow need="ledger.post"><button
                 type="button"
                 disabled={busy || !roleAssignmentsDirty}
                 onClick={() => void handleSaveSystemRoles()}
                 className="px-4 py-1.5 rounded-lg bg-[#2EAB48] hover:bg-[#248F3B] disabled:opacity-50 text-white text-xs font-semibold"
               >
                 Save Role Mappings
-              </button>
+              </button></Allow>
             )}
           </div>
 
@@ -785,7 +786,7 @@ export const ChartOfAccountsPanel: React.FC<ChartOfAccountsPanelProps> = ({
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <form onSubmit={handleCreateAccount} className="p-5 space-y-3 text-xs">
+            <Allow need="ledger.post"><form onSubmit={handleCreateAccount} className="p-5 space-y-3 text-xs">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-medium text-slate-600 mb-1">Account Code *</label>
@@ -917,7 +918,7 @@ export const ChartOfAccountsPanel: React.FC<ChartOfAccountsPanelProps> = ({
                   {busy ? 'Saving...' : 'Create Account'}
                 </button>
               </div>
-            </form>
+            </form></Allow>
           </div>
         </div>
       )}
@@ -938,7 +939,7 @@ export const ChartOfAccountsPanel: React.FC<ChartOfAccountsPanelProps> = ({
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <form onSubmit={handleSaveEdit} className="p-5 space-y-3 text-xs">
+            <Allow need="ledger.post"><form onSubmit={handleSaveEdit} className="p-5 space-y-3 text-xs">
               <div>
                 <label className="block font-medium text-slate-600 mb-1">Account Name *</label>
                 <input
@@ -1005,7 +1006,7 @@ export const ChartOfAccountsPanel: React.FC<ChartOfAccountsPanelProps> = ({
                   {busy ? 'Saving...' : 'Save Changes'}
                 </button>
               </div>
-            </form>
+            </form></Allow>
           </div>
         </div>
       )}
@@ -1024,7 +1025,7 @@ export const ChartOfAccountsPanel: React.FC<ChartOfAccountsPanelProps> = ({
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <form onSubmit={handleImportCsv} className="p-5 space-y-3 text-xs">
+            <Allow need="ledger.post"><form onSubmit={handleImportCsv} className="p-5 space-y-3 text-xs">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-slate-600">
                   Columns: <code>account_code,name,account_type,normal_balance,parent_code,level,is_postable,active,tags,system_role</code>
@@ -1064,7 +1065,7 @@ export const ChartOfAccountsPanel: React.FC<ChartOfAccountsPanelProps> = ({
                   {busy ? 'Importing...' : 'Import CSV'}
                 </button>
               </div>
-            </form>
+            </form></Allow>
           </div>
         </div>
       )}

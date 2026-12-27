@@ -1,3 +1,4 @@
+import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -528,7 +529,7 @@ export const PricingCustomerAnalyticsPanel: React.FC<PricingCustomerAnalyticsPan
               Recompute
             </button>
             {canApplyDecisions && (
-              <button
+              <Allow need="reports.view"><button
                 type="button"
                 onClick={() => void handleRefreshRollups()}
                 disabled={refreshing}
@@ -536,7 +537,7 @@ export const PricingCustomerAnalyticsPanel: React.FC<PricingCustomerAnalyticsPan
               >
                 <TrendingUp className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
                 {refreshing ? 'Syncing Sales...' : 'Sync Price Points & Baskets'}
-              </button>
+              </button></Allow>
             )}
           </div>
         </div>
@@ -824,7 +825,7 @@ export const PricingCustomerAnalyticsPanel: React.FC<PricingCustomerAnalyticsPan
                           {canApplyDecisions ? (
                             <div className="inline-flex items-center gap-1">
                               {isActionable && (
-                                <button
+                                <Allow need="inventory.adjust|sales.create"><button
                                   type="button"
                                   disabled={busy}
                                   onClick={() => void handleApplyPrice(s)}
@@ -832,9 +833,9 @@ export const PricingCustomerAnalyticsPanel: React.FC<PricingCustomerAnalyticsPan
                                 >
                                   <CheckCircle2 className="w-3 h-3" />
                                   {busy ? 'Saving...' : 'Apply Price'}
-                                </button>
+                                </button></Allow>
                               )}
-                              <button
+                              <Allow need="inventory.adjust|sales.create"><button
                                 type="button"
                                 disabled={busy}
                                 onClick={() =>
@@ -853,7 +854,7 @@ export const PricingCustomerAnalyticsPanel: React.FC<PricingCustomerAnalyticsPan
                               >
                                 <XCircle className="w-3 h-3" />
                                 Dismiss
-                              </button>
+                              </button></Allow>
                             </div>
                           ) : (
                             <span className="text-[11px] text-[#94A3B8]">Locked</span>
@@ -1007,15 +1008,15 @@ export const PricingCustomerAnalyticsPanel: React.FC<PricingCustomerAnalyticsPan
                       <td className="py-2 text-right whitespace-nowrap">
                         {canApplyDecisions && (
                           <div className="inline-flex gap-1">
-                            <button
+                            <Allow need="inventory.adjust|sales.create"><button
                               type="button"
                               disabled={busyDecisionId === p.suggestion_id}
                               onClick={() => void handleApplyPromoAction(p)}
                               className="px-2.5 py-1 rounded-[6px] bg-[#0F5132] text-white text-[11px] font-semibold disabled:opacity-50"
                             >
                               Acknowledge
-                            </button>
-                            <button
+                            </button></Allow>
+                            <Allow need="inventory.adjust|sales.create"><button
                               type="button"
                               disabled={busyDecisionId === p.suggestion_id}
                               onClick={() =>
@@ -1033,7 +1034,7 @@ export const PricingCustomerAnalyticsPanel: React.FC<PricingCustomerAnalyticsPan
                               className="px-2 py-1 rounded-[6px] border border-[#E2E8F0] text-[#475569] text-[11px] font-semibold"
                             >
                               Dismiss
-                            </button>
+                            </button></Allow>
                           </div>
                         )}
                       </td>
@@ -1114,15 +1115,15 @@ export const PricingCustomerAnalyticsPanel: React.FC<PricingCustomerAnalyticsPan
                       <td className="py-2 text-right whitespace-nowrap">
                         {canApplyDecisions && (
                           <div className="inline-flex gap-1">
-                            <button
+                            <Allow need="inventory.adjust|sales.create"><button
                               type="button"
                               disabled={busyDecisionId === b.suggestion_id}
                               onClick={() => void handleCreateBundle(b)}
                               className="px-2.5 py-1 rounded-[6px] bg-[#0F5132] text-white text-[11px] font-semibold disabled:opacity-50"
                             >
                               Create Bundle
-                            </button>
-                            <button
+                            </button></Allow>
+                            <Allow need="inventory.adjust|sales.create"><button
                               type="button"
                               disabled={busyDecisionId === b.suggestion_id}
                               onClick={() =>
@@ -1140,7 +1141,7 @@ export const PricingCustomerAnalyticsPanel: React.FC<PricingCustomerAnalyticsPan
                               className="px-2 py-1 rounded-[6px] border border-[#E2E8F0] text-[#475569] text-[11px] font-semibold"
                             >
                               Dismiss
-                            </button>
+                            </button></Allow>
                           </div>
                         )}
                       </td>
@@ -1320,14 +1321,14 @@ export const PricingCustomerAnalyticsPanel: React.FC<PricingCustomerAnalyticsPan
                           }
                         />
                         {canApplyDecisions && (
-                          <button
+                          <Allow need="inventory.adjust|sales.create"><button
                             type="button"
                             disabled={busyDecisionId === c.suggestion_id}
                             onClick={() => void handleApplyCustomerAction(c)}
                             className="px-2.5 py-1 rounded-[6px] bg-[#0F5132] text-white text-[11px] font-semibold disabled:opacity-50"
                           >
                             Log Action
-                          </button>
+                          </button></Allow>
                         )}
                       </div>
                     </td>
@@ -1482,7 +1483,7 @@ export const PricingCustomerAnalyticsPanel: React.FC<PricingCustomerAnalyticsPan
             </div>
 
             {canManageRules && (
-              <form onSubmit={handleSaveRule} className="rounded-[8px] border border-[#E2E8F0] bg-[#F8FAFC] p-3 space-y-2 text-xs">
+              <Allow need="branches.manage"><form onSubmit={handleSaveRule} className="rounded-[8px] border border-[#E2E8F0] bg-[#F8FAFC] p-3 space-y-2 text-xs">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <select
                     value={editRuleKey}
@@ -1523,7 +1524,7 @@ export const PricingCustomerAnalyticsPanel: React.FC<PricingCustomerAnalyticsPan
                     {savingRule ? 'Saving...' : 'Save Effective-Dated Rule'}
                   </button>
                 </div>
-              </form>
+              </form></Allow>
             )}
 
             <div className="overflow-x-auto max-h-72 overflow-y-auto">
