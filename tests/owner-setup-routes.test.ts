@@ -186,7 +186,9 @@ test('owner who lost their ID resets it with an emailed code; the ID is kept and
   try {
     const asked = await call(mail, 'POST', '/api/business/owner-setup/code', 'tok_r', {});
     assert.equal(asked.json.method, 'email', JSON.stringify(asked.json));
-    const code = /is: (\d{6})/.exec(sent)![1];
+    const codeMatch = /\b(\d{6})\b/.exec(sent);
+    assert.ok(codeMatch, 'email payload should contain the six-digit owner reset code');
+    const code = codeMatch[1];
 
     // The account password alone is not enough once email is available.
     const noCode = await call(mail, 'POST', '/api/business/owner-setup', 'tok_r', { password: 'NewOwner2026x', account_password });
