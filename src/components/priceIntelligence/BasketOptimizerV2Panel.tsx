@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import React, { useState } from 'react';
 import {
   ArrowRight,
@@ -138,7 +139,7 @@ export const BasketOptimizerV2Panel: React.FC<BasketOptimizerV2PanelProps> = ({
                 </span>
                 <div className="flex items-center gap-1.5">
                   <Bus className="w-3.5 h-3.5 text-[#64748B]" />
-                  <select
+                  <MazeSelect
                     value={transportMode}
                     onChange={(e) => onChangeTransportMode(e.target.value as TransportMode)}
                     aria-label="Transport mode for fare calculation"
@@ -149,7 +150,7 @@ export const BasketOptimizerV2Panel: React.FC<BasketOptimizerV2PanelProps> = ({
                         {m.label}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </div>
               </div>
 

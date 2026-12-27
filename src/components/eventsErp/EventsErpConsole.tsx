@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -971,7 +972,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
 
           <div className="flex flex-wrap items-center gap-2">
             {data && data.events.length > 0 && (
-              <select
+              <MazeSelect
                 aria-label="Active Event"
                 value={activeEvent?.id || ''}
                 onChange={(e) => setSelectedEventId(e.target.value)}
@@ -982,7 +983,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                     {ev.title} ({ev.event_date})
                   </option>
                 ))}
-              </select>
+              </MazeSelect>
             )}
             <button
               type="button"
@@ -1110,7 +1111,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                     </div>
                     <div>
                       <label className="block font-medium text-slate-600 mb-1">County</label>
-                      <select
+                      <MazeSelect
                         value={evCounty}
                         onChange={(e) => setEvCounty(e.target.value)}
                         className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white"
@@ -1120,7 +1121,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                             {c.name}
                           </option>
                         ))}
-                      </select>
+                      </MazeSelect>
                     </div>
                     <div>
                       <label className="block font-medium text-slate-600 mb-1">Event Date *</label>
@@ -1172,7 +1173,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                     </div>
                     <div>
                       <label className="block font-medium text-slate-600 mb-1">Status</label>
-                      <select
+                      <MazeSelect
                         value={evStatus}
                         onChange={(e) => setEvStatus(e.target.value as ErpEventStatus)}
                         className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white"
@@ -1183,7 +1184,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                         <option value="CHECKIN_OPEN">CHECKIN_OPEN</option>
                         <option value="COMPLETED">COMPLETED</option>
                         <option value="CANCELLED">CANCELLED</option>
-                      </select>
+                      </MazeSelect>
                     </div>
                     <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-2 pt-1">
                       <label className="inline-flex items-center gap-2 font-medium text-slate-700 cursor-pointer">
@@ -1922,7 +1923,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                           <label htmlFor="cat-tax" className="block font-medium text-slate-600 mb-1">
                             VAT Tax Code
                           </label>
-                          <select
+                          <MazeSelect
                             id="cat-tax"
                             value={catTaxTyCd}
                             onChange={(e) => setCatTaxTyCd(e.target.value)}
@@ -1932,7 +1933,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                             <option value="E">E (8% Special)</option>
                             <option value="C">C (Zero-Rated 0%)</option>
                             <option value="D">D (Exempt 0%)</option>
-                          </select>
+                          </MazeSelect>
                         </div>
                         <div>
                           <label htmlFor="cat-win-start" className="block font-medium text-slate-600 mb-1">
@@ -2034,7 +2035,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                         </div>
                         <div>
                           <label className="block font-medium text-rose-900 mb-1">Refund Method</label>
-                          <select
+                          <MazeSelect
                             value={refundMethod}
                             onChange={(e) => setRefundMethod(e.target.value as EventPaymentMethod)}
                             className="w-full px-2.5 py-1.5 rounded border border-rose-300 bg-white"
@@ -2042,7 +2043,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                             <option value="mpesa">M-Pesa</option>
                             <option value="cash">Cash</option>
                             <option value="bank">Bank</option>
-                          </select>
+                          </MazeSelect>
                         </div>
                         <div>
                           <label className="block font-medium text-rose-900 mb-1">Reason *</label>
@@ -2210,7 +2211,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                       placeholder="Initial Collected KES"
                       className="px-2.5 py-2 rounded-lg border border-slate-300 font-mono"
                     />
-                    <select
+                    <MazeSelect
                       value={spMethod}
                       onChange={(e) => setSpMethod(e.target.value as EventPaymentMethod)}
                       className="px-2.5 py-2 rounded-lg border border-slate-300 bg-white"
@@ -2218,8 +2219,8 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                       <option value="bank">Bank Deposit</option>
                       <option value="mpesa">M-Pesa Paybill</option>
                       <option value="cash">Cash</option>
-                    </select>
-                    <select
+                    </MazeSelect>
+                    <MazeSelect
                       value={spCampaignId}
                       onChange={(e) => setSpCampaignId(e.target.value)}
                       className="px-2.5 py-2 rounded-lg border border-slate-300 bg-white"
@@ -2230,7 +2231,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                           {c.campaign_name} ({c.promo_code || c.channel})
                         </option>
                       ))}
-                    </select>
+                    </MazeSelect>
                     <input
                       type="text"
                       value={spDeliverables}
@@ -2343,7 +2344,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                       placeholder="Phone"
                       className="px-2.5 py-2 rounded-lg border border-slate-300"
                     />
-                    <select
+                    <MazeSelect
                       value={vnMethod}
                       onChange={(e) => setVnMethod(e.target.value as EventPaymentMethod)}
                       className="px-2.5 py-2 rounded-lg border border-slate-300 bg-white"
@@ -2351,7 +2352,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                       <option value="mpesa">M-Pesa</option>
                       <option value="bank">Bank Transfer</option>
                       <option value="cash">Cash</option>
-                    </select>
+                    </MazeSelect>
                     <input
                       type="text"
                       value={vnDeliverables}
@@ -2491,7 +2492,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                           Unplanned expenses occurring during or after the event automatically post to GL (5225 / 1350), update Budget Variance, P&amp;L Net Profit, and Business Summary costs.
                         </p>
                         <Allow need="ledger.post"><form onSubmit={handleCreateExpense} className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
-                          <select
+                          <MazeSelect
                             value={exBudgetLineId}
                             onChange={(e) => setExBudgetLineId(e.target.value)}
                             className="px-2.5 py-2 rounded-lg border border-slate-300 bg-white"
@@ -2502,8 +2503,8 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                                 {bl.line_name} ({bl.category})
                               </option>
                             ))}
-                          </select>
-                          <select
+                          </MazeSelect>
+                          <MazeSelect
                             value={exVendorId}
                             onChange={(e) => setExVendorId(e.target.value)}
                             className="px-2.5 py-2 rounded-lg border border-slate-300 bg-white"
@@ -2514,8 +2515,8 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                                 {v.vendor_name}
                               </option>
                             ))}
-                          </select>
-                          <select
+                          </MazeSelect>
+                          <MazeSelect
                             aria-label="Expense Stage"
                             value={exStage}
                             onChange={(e) => setExStage(e.target.value as EventExpenseStage)}
@@ -2524,7 +2525,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                             <option value="PRE_EVENT">Stage: Pre-Event Prep</option>
                             <option value="DURING_EVENT">Stage: During Event / Gate Day</option>
                             <option value="POST_EVENT">Stage: Post-Event / After Event</option>
-                          </select>
+                          </MazeSelect>
                           <input
                             type="text"
                             value={exCategory}
@@ -2555,7 +2556,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                             onChange={(e) => setExDate(e.target.value)}
                             className="px-2.5 py-2 rounded-lg border border-slate-300 font-mono"
                           />
-                          <select
+                          <MazeSelect
                             value={exTaxTyCd}
                             onChange={(e) => setExTaxTyCd(e.target.value)}
                             className="px-2.5 py-2 rounded-lg border border-slate-300 bg-white"
@@ -2563,8 +2564,8 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                             <option value="B">B (16% VAT Input)</option>
                             <option value="D">D (Exempt 0%)</option>
                             <option value="C">C (Zero-Rated 0%)</option>
-                          </select>
-                          <select
+                          </MazeSelect>
+                          <MazeSelect
                             value={exPaymentMethod}
                             onChange={(e) => setExPaymentMethod(e.target.value as EventPaymentMethod)}
                             className="px-2.5 py-2 rounded-lg border border-slate-300 bg-white"
@@ -2573,7 +2574,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                             <option value="cash">Cash (1010)</option>
                             <option value="bank">Bank (1030)</option>
                             <option value="credit">On Credit AP (2010)</option>
-                          </select>
+                          </MazeSelect>
                           <input
                             type="text"
                             value={exNotes}
@@ -2748,7 +2749,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                                 <td className="py-2 px-3 text-right">
                                   {!isReadOnlyRole && payStatus === 'UNPAID' && (
                                     <div className="inline-flex items-center gap-1">
-                                      <select
+                                      <MazeSelect
                                         value={exSettleMethods[ex.id] || 'mpesa'}
                                         onChange={(e) =>
                                           setExSettleMethods((prev) => ({
@@ -2761,7 +2762,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                                         <option value="mpesa">M-Pesa</option>
                                         <option value="bank">Bank</option>
                                         <option value="cash">Cash</option>
-                                      </select>
+                                      </MazeSelect>
                                       <Allow need="ledger.post"><button
                                         type="button"
                                         disabled={busy}
@@ -2864,7 +2865,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                     </div>
                     <div>
                       <label className="block font-medium text-slate-600 mb-1">Spend Method</label>
-                      <select
+                      <MazeSelect
                         value={cmMethod}
                         onChange={(e) => setCmMethod(e.target.value as EventPaymentMethod)}
                         className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white"
@@ -2872,7 +2873,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                         <option value="mpesa">M-Pesa</option>
                         <option value="bank">Bank</option>
                         <option value="cash">Cash</option>
-                      </select>
+                      </MazeSelect>
                     </div>
                     <button
                       type="submit"
@@ -3213,7 +3214,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
 
                 {!isReadOnlyRole && (
                   <Allow need="ledger.post"><form onSubmit={handleSavePolicy} className="grid grid-cols-1 sm:grid-cols-6 gap-2 text-xs">
-                    <select
+                    <MazeSelect
                       value={polRuleKey}
                       onChange={(e) => setPolRuleKey(e.target.value as EventPolicyRuleKey)}
                       className="sm:col-span-2 px-2.5 py-2 rounded-lg border border-slate-300 bg-white"
@@ -3223,7 +3224,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                           {POLICY_LABELS[k]}
                         </option>
                       ))}
-                    </select>
+                    </MazeSelect>
                     <input
                       type="number"
                       value={polValueInt}
@@ -3238,7 +3239,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                       placeholder="Text Value (e.g. B or 2300)"
                       className="px-2.5 py-2 rounded-lg border border-slate-300 font-mono"
                     />
-                    <select
+                    <MazeSelect
                       value={polStatus}
                       onChange={(e) =>
                         setPolStatus(e.target.value as 'VERIFIED' | 'NEEDS_VERIFICATION')
@@ -3247,7 +3248,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                     >
                       <option value="VERIFIED">VERIFIED</option>
                       <option value="NEEDS_VERIFICATION">NEEDS_VERIFICATION</option>
-                    </select>
+                    </MazeSelect>
                     <button
                       type="submit"
                       disabled={busy}

@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
@@ -508,7 +509,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
               <label className="block text-xs font-bold text-[#0F172A]">
                 Select Customer Record
               </label>
-              <select
+              <MazeSelect
                 value={selectedCustomerId}
                 onChange={(e) => setSelectedCustomerId(e.target.value)}
                 className="w-full px-3 py-2 rounded-[6px] border border-[#E2E8F0] text-xs bg-white"
@@ -519,7 +520,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                     {c.name} {c.phone ? `(${c.phone})` : ''}
                   </option>
                 ))}
-              </select>
+              </MazeSelect>
 
               {!isReadOnlyRole && (
                 <Allow need="sales.create"><form
@@ -728,7 +729,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
             >
               <div className="sm:col-span-2">
                 <label className="block text-[11px] font-semibold text-[#64748B] mb-1">Customer</label>
-                <select
+                <MazeSelect
                   value={qtCustomerId}
                   onChange={(e) => setQtCustomerId(e.target.value)}
                   className="w-full px-2.5 py-1.5 rounded border border-[#E2E8F0] text-xs bg-white"
@@ -738,7 +739,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                       {c.name}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
               <div className="sm:col-span-2">
                 <label className="block text-[11px] font-semibold text-[#64748B] mb-1">Item / Scope</label>
@@ -767,7 +768,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                     onChange={(e) => setQtPriceKes(e.target.value)}
                     className="w-full px-2 py-1.5 rounded border border-[#E2E8F0] text-xs"
                   />
-                  <select
+                  <MazeSelect
                     value={qtTaxTy}
                     onChange={(e) => setQtTaxTy(e.target.value)}
                     className="px-1.5 py-1.5 rounded border border-[#E2E8F0] text-xs bg-white"
@@ -775,7 +776,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                     <option value="B">VAT 16%</option>
                     <option value="A">Exempt</option>
                     <option value="C">Zero</option>
-                  </select>
+                  </MazeSelect>
                 </div>
               </div>
               <button
@@ -996,7 +997,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                         <div className="text-[11px] text-[#64748B]">{l.phone || l.email || '—'}</div>
                       </td>
                       <td className="p-2">
-                        <select
+                        <MazeSelect
                           disabled={isReadOnlyRole || busy}
                           value={l.stage}
                           onChange={(e) =>
@@ -1019,7 +1020,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                               </option>
                             )
                           )}
-                        </select>
+                        </MazeSelect>
                       </td>
                       <td className="p-2 text-right font-mono">{fmtMinor(l.expected_value_minor)}</td>
                       <td className="p-2 text-right">
@@ -1080,7 +1081,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                 }}
                 className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2"
               >
-                <select
+                <MazeSelect
                   value={oppCustId}
                   onChange={(e) => setOppCustId(e.target.value)}
                   className="px-2 py-1.5 rounded border border-[#E2E8F0] text-xs bg-white"
@@ -1090,7 +1091,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                       {c.name}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
                 <input
                   type="text"
                   placeholder="Deal Title"
@@ -1130,7 +1131,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                       <td className="p-2 font-semibold">{o.title}</td>
                       <td className="p-2">{o.customer_name || o.customer_id}</td>
                       <td className="p-2">
-                        <select
+                        <MazeSelect
                           disabled={isReadOnlyRole || busy}
                           value={o.stage}
                           onChange={(e) =>
@@ -1160,7 +1161,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                               {st}
                             </option>
                           ))}
-                        </select>
+                        </MazeSelect>
                       </td>
                       <td className="p-2 text-right font-mono">{fmtMinor(o.expected_value_minor)}</td>
                     </tr>
@@ -1202,7 +1203,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
             >
               <div>
                 <label className="block text-[11px] font-semibold text-[#64748B] mb-1">Customer</label>
-                <select
+                <MazeSelect
                   value={ctrCustId}
                   onChange={(e) => setCtrCustId(e.target.value)}
                   className="w-full px-2 py-1.5 rounded border border-[#E2E8F0] text-xs bg-white"
@@ -1212,7 +1213,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                       {c.name}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
               <div>
                 <label className="block text-[11px] font-semibold text-[#64748B] mb-1">Title</label>
@@ -1226,7 +1227,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
               </div>
               <div>
                 <label className="block text-[11px] font-semibold text-[#64748B] mb-1">Billing</label>
-                <select
+                <MazeSelect
                   value={ctrFreq}
                   onChange={(e) => setCtrFreq(e.target.value as ContractBillingFrequency)}
                   className="w-full px-2 py-1.5 rounded border border-[#E2E8F0] text-xs bg-white"
@@ -1234,7 +1235,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                   <option value="MONTHLY">MONTHLY</option>
                   <option value="QUARTERLY">QUARTERLY</option>
                   <option value="ANNUAL">ANNUAL</option>
-                </select>
+                </MazeSelect>
               </div>
               <div>
                 <label className="block text-[11px] font-semibold text-[#64748B] mb-1">Start / End</label>
@@ -1484,7 +1485,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
             {!isReadOnlyRole && (
               <div className="space-y-2 border-b border-[#E2E8F0] pb-3">
                 <div className="flex items-center gap-2">
-                  <select
+                  <MazeSelect
                     value={loyCustId}
                     onChange={(e) => {
                       setLoyCustId(e.target.value);
@@ -1497,7 +1498,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                         {c.name}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                   <span className="text-[11px] font-mono font-semibold text-[#0F5132] whitespace-nowrap">
                     Bal: {selectedAcct ? selectedAcct.points_balance : 0} pts
                   </span>
@@ -1599,7 +1600,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                     onChange={(e) => setLoyRedeemPts(e.target.value)}
                     className="w-24 px-2 py-1.5 rounded border border-[#E2E8F0] text-xs"
                   />
-                  <select
+                  <MazeSelect
                     value={loyInvoiceId}
                     onChange={(e) => setLoyInvoiceId(e.target.value)}
                     className="flex-1 px-2 py-1.5 rounded border border-[#E2E8F0] text-xs bg-white"
@@ -1612,7 +1613,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                           {inv.invoice_no} ({fmtMinor(inv.balance_minor)})
                         </option>
                       ))}
-                  </select>
+                  </MazeSelect>
                   <Allow need="ledger.post"><button
                     type="button"
                     disabled={busy || !loyCustId || !validRedeemPts}
@@ -1705,7 +1706,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
             </h4>
             {!isReadOnlyRole && (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 border-b border-[#E2E8F0] pb-3">
-                <select
+                <MazeSelect
                   value={gcCustId}
                   onChange={(e) => setGcCustId(e.target.value)}
                   className="px-2 py-1.5 rounded border border-[#E2E8F0] text-xs bg-white"
@@ -1716,7 +1717,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                       {c.name}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
                 <input
                   type="number"
                   placeholder="Amount KES"
@@ -1724,7 +1725,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                   onChange={(e) => setGcAmountKes(e.target.value)}
                   className="px-2 py-1.5 rounded border border-[#E2E8F0] text-xs"
                 />
-                <select
+                <MazeSelect
                   value={gcMethod}
                   onChange={(e) => setGcMethod(e.target.value)}
                   className="px-2 py-1.5 rounded border border-[#E2E8F0] text-xs bg-white"
@@ -1732,7 +1733,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                   <option value="mpesa">M-Pesa</option>
                   <option value="cash">Cash</option>
                   <option value="bank_transfer">Bank/Card</option>
-                </select>
+                </MazeSelect>
                 <Allow need="ledger.post"><button
                   type="button"
                   disabled={busy}
@@ -1855,7 +1856,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                 }}
                 className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 border-b border-[#E2E8F0] pb-3"
               >
-                <select
+                <MazeSelect
                   value={layCustId}
                   onChange={(e) => setLayCustId(e.target.value)}
                   className="px-2 py-1.5 rounded border border-[#E2E8F0] text-xs bg-white"
@@ -1865,7 +1866,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                       {c.name}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
                 <input
                   type="number"
                   placeholder="Total KES"
@@ -1962,7 +1963,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
             <h4 className="text-xs font-bold text-[#0F172A]">Customer Deposits ({deposits.length})</h4>
             {!isReadOnlyRole && (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 border-b border-[#E2E8F0] pb-3">
-                <select
+                <MazeSelect
                   value={depCustId}
                   onChange={(e) => setDepCustId(e.target.value)}
                   className="px-2 py-1.5 rounded border border-[#E2E8F0] text-xs bg-white"
@@ -1972,7 +1973,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                       {c.name}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
                 <input
                   type="number"
                   placeholder="Amount KES"
@@ -1980,7 +1981,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                   onChange={(e) => setDepAmtKes(e.target.value)}
                   className="px-2 py-1.5 rounded border border-[#E2E8F0] text-xs"
                 />
-                <select
+                <MazeSelect
                   value={depMethod}
                   onChange={(e) => setDepMethod(e.target.value)}
                   className="px-2 py-1.5 rounded border border-[#E2E8F0] text-xs bg-white"
@@ -1988,7 +1989,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                   <option value="mpesa">M-Pesa</option>
                   <option value="cash">Cash</option>
                   <option value="bank_transfer">Bank</option>
-                </select>
+                </MazeSelect>
                 <Allow need="ledger.post"><button
                   type="button"
                   disabled={busy || !depCustId}
@@ -2115,7 +2116,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                 }}
                 className="grid grid-cols-1 sm:grid-cols-5 gap-2 border-b border-[#E2E8F0] pb-3"
               >
-                <select
+                <MazeSelect
                   value={tktCustId}
                   onChange={(e) => setTktCustId(e.target.value)}
                   className="px-2 py-1.5 rounded border border-[#E2E8F0] text-xs bg-white"
@@ -2125,7 +2126,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                       {c.name}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
                 <input
                   type="text"
                   placeholder="Ticket subject"
@@ -2133,7 +2134,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                   onChange={(e) => setTktSubject(e.target.value)}
                   className="sm:col-span-2 px-2 py-1.5 rounded border border-[#E2E8F0] text-xs"
                 />
-                <select
+                <MazeSelect
                   value={tktPriority}
                   onChange={(e) => setTktPriority(e.target.value as SupportTicketPriority)}
                   className="px-2 py-1.5 rounded border border-[#E2E8F0] text-xs bg-white"
@@ -2142,7 +2143,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                   <option value="MEDIUM">MEDIUM</option>
                   <option value="HIGH">HIGH</option>
                   <option value="URGENT">URGENT</option>
-                </select>
+                </MazeSelect>
                 <button
                   type="submit"
                   disabled={busy || !tktCustId || !tktSubject.trim()}

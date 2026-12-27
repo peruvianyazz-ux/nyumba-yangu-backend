@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
@@ -334,7 +335,7 @@ export const ProjectsConsole: React.FC<ProjectsConsoleProps> = ({
               </div>
               <div>
                 <label className="block text-[11px] font-semibold text-slate-600 mb-1">Billing Type</label>
-                <select
+                <MazeSelect
                   value={billingType}
                   onChange={(e) => setBillingType(e.target.value as ProjectBillingType)}
                   className="w-full rounded-lg border border-slate-200 px-2.5 py-2 text-xs"
@@ -343,7 +344,7 @@ export const ProjectsConsole: React.FC<ProjectsConsoleProps> = ({
                   <option value="FIXED_PRICE">Fixed Price</option>
                   <option value="TIME_AND_MATERIALS">Time &amp; Materials</option>
                   <option value="INTERNAL">Internal Capex/R&amp;D</option>
-                </select>
+                </MazeSelect>
               </div>
               <div>
                 <label className="block text-[11px] font-semibold text-slate-600 mb-1">Contract Rev (KES)</label>
@@ -434,7 +435,7 @@ export const ProjectsConsole: React.FC<ProjectsConsoleProps> = ({
           <div className="rounded-xl border border-slate-200 bg-white p-4 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3">
               <label className="text-xs font-semibold text-slate-700">Active Project:</label>
-              <select
+              <MazeSelect
                 value={selectedProject?.id || ''}
                 onChange={(e) => setSelectedId(e.target.value)}
                 className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold"
@@ -444,7 +445,7 @@ export const ProjectsConsole: React.FC<ProjectsConsoleProps> = ({
                     {p.project_code} — {p.name}
                   </option>
                 ))}
-              </select>
+              </MazeSelect>
             </div>
             {selectedProject && !isReadOnlyRole && Number(selectedProject.actual_wip_minor) > 0 && (
               <Allow need="ledger.post"><button
@@ -525,7 +526,7 @@ export const ProjectsConsole: React.FC<ProjectsConsoleProps> = ({
                 </h4>
                 {!isReadOnlyRole && engineEnabled && (
                   <Allow need="ledger.post"><form onSubmit={handleRecordCost} className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <select
+                    <MazeSelect
                       value={costType}
                       onChange={(e) => setCostType(e.target.value as 'MATERIAL' | 'LABOUR' | 'SUBCONTRACT' | 'OVERHEAD')}
                       className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
@@ -534,9 +535,9 @@ export const ProjectsConsole: React.FC<ProjectsConsoleProps> = ({
                       <option value="MATERIAL">Material (Stock Issue)</option>
                       <option value="SUBCONTRACT">Subcontract</option>
                       <option value="OVERHEAD">Overhead</option>
-                    </select>
+                    </MazeSelect>
                     {costType === 'MATERIAL' ? (
-                      <select
+                      <MazeSelect
                         value={costSkuId}
                         onChange={(e) => setCostSkuId(e.target.value)}
                         className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
@@ -544,7 +545,7 @@ export const ProjectsConsole: React.FC<ProjectsConsoleProps> = ({
                         {skus.map((s) => (
                           <option key={s.id} value={s.id}>{s.name}</option>
                         ))}
-                      </select>
+                      </MazeSelect>
                     ) : (
                       <input
                         type="text"

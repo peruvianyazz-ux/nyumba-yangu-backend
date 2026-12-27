@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ArrowUpRight,
@@ -284,7 +285,7 @@ export const WorkflowDesignerPanel: React.FC<WorkflowDesignerPanelProps> = ({
                       }
                       className="col-span-2 px-2 py-1 rounded border border-slate-200 text-xs bg-white"
                     />
-                    <select
+                    <MazeSelect
                       value={st.approver_role}
                       onChange={(e) =>
                         setSteps((prev) =>
@@ -297,7 +298,7 @@ export const WorkflowDesignerPanel: React.FC<WorkflowDesignerPanelProps> = ({
                       <option value="manager">Role: manager</option>
                       <option value="owner">Role: owner</option>
                       <option value="admin">Role: admin</option>
-                    </select>
+                    </MazeSelect>
                     <input
                       type="number"
                       min={0}

@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -998,7 +999,7 @@ export const SchoolBookshopConsole: React.FC<SchoolBookshopConsoleProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
                 <label className="block">
                   <span className="block font-semibold text-[#334155] mb-1">Default Term Demand Marker</span>
-                  <select
+                  <MazeSelect
                     value={importDefaultTerm}
                     onChange={(e) => setImportDefaultTerm(e.target.value as TermDemandMarker)}
                     className="w-full px-2.5 py-2 rounded-[6px] border border-[#CBD5E1] bg-white"
@@ -1008,7 +1009,7 @@ export const SchoolBookshopConsole: React.FC<SchoolBookshopConsoleProps> = ({
                         {lbl}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </label>
                 <label className="block sm:col-span-2">
                   <span className="block font-semibold text-[#334155] mb-1">Import Batch Notes (optional)</span>
@@ -1122,7 +1123,7 @@ export const SchoolBookshopConsole: React.FC<SchoolBookshopConsoleProps> = ({
                     className="pl-8 pr-3 py-1.5 rounded-[6px] border border-[#CBD5E1] w-56"
                   />
                 </div>
-                <select
+                <MazeSelect
                   value={filterLevel}
                   onChange={(e) => setFilterLevel(e.target.value)}
                   className="px-2.5 py-1.5 rounded-[6px] border border-[#CBD5E1] bg-white"
@@ -1133,8 +1134,8 @@ export const SchoolBookshopConsole: React.FC<SchoolBookshopConsoleProps> = ({
                       {lbl}
                     </option>
                   ))}
-                </select>
-                <select
+                </MazeSelect>
+                <MazeSelect
                   value={filterTerm}
                   onChange={(e) => setFilterTerm(e.target.value)}
                   className="px-2.5 py-1.5 rounded-[6px] border border-[#CBD5E1] bg-white"
@@ -1145,8 +1146,8 @@ export const SchoolBookshopConsole: React.FC<SchoolBookshopConsoleProps> = ({
                       {lbl}
                     </option>
                   ))}
-                </select>
-                <select
+                </MazeSelect>
+                <MazeSelect
                   value={filterObs}
                   onChange={(e) => setFilterObs(e.target.value)}
                   className="px-2.5 py-1.5 rounded-[6px] border border-[#CBD5E1] bg-white"
@@ -1155,7 +1156,7 @@ export const SchoolBookshopConsole: React.FC<SchoolBookshopConsoleProps> = ({
                   <option value="CURRENT">Current Editions</option>
                   <option value="SUPERSEDED">Superseded</option>
                   <option value="OBSOLETE">Obsolete</option>
-                </select>
+                </MazeSelect>
               </div>
             </div>
 
@@ -1281,7 +1282,7 @@ export const SchoolBookshopConsole: React.FC<SchoolBookshopConsoleProps> = ({
               <Allow need="inventory.adjust"><form onSubmit={handleSaveIsbnEdit} className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
                 <label className="block">
                   <span className="block font-semibold text-[#334155] mb-1">Seasonal Term Marker</span>
-                  <select
+                  <MazeSelect
                     value={editTermMarker}
                     onChange={(e) => setEditTermMarker(e.target.value as TermDemandMarker)}
                     className="w-full px-2.5 py-2 rounded-[6px] border border-[#CBD5E1]"
@@ -1291,7 +1292,7 @@ export const SchoolBookshopConsole: React.FC<SchoolBookshopConsoleProps> = ({
                         {lbl}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </label>
                 <label className="block">
                   <span className="block font-semibold text-[#334155] mb-1">Term Demand Multiplier (x)</span>
@@ -1307,7 +1308,7 @@ export const SchoolBookshopConsole: React.FC<SchoolBookshopConsoleProps> = ({
                 </label>
                 <label className="block">
                   <span className="block font-semibold text-[#334155] mb-1">Obsolescence Status</span>
-                  <select
+                  <MazeSelect
                     value={editObsStatus}
                     onChange={(e) => setEditObsStatus(e.target.value as EditionObsolescenceStatus)}
                     className="w-full px-2.5 py-2 rounded-[6px] border border-[#CBD5E1]"
@@ -1315,7 +1316,7 @@ export const SchoolBookshopConsole: React.FC<SchoolBookshopConsoleProps> = ({
                     <option value="CURRENT">CURRENT (Active Edition)</option>
                     <option value="SUPERSEDED">SUPERSEDED (New Edition Exists)</option>
                     <option value="OBSOLETE">OBSOLETE (Discontinued)</option>
-                  </select>
+                  </MazeSelect>
                 </label>
                 <label className="block">
                   <span className="block font-semibold text-[#334155] mb-1">Replacement ISBN-13 / ISBN-10</span>
@@ -1408,7 +1409,7 @@ export const SchoolBookshopConsole: React.FC<SchoolBookshopConsoleProps> = ({
                   </label>
                   <label className="block">
                     <span className="block font-semibold text-[#334155] mb-1">Academic / CBC Level</span>
-                    <select
+                    <MazeSelect
                       value={catLevel}
                       onChange={(e) => setCatLevel(e.target.value as AcademicLevel)}
                       className="w-full px-2.5 py-2 rounded-[6px] border border-[#CBD5E1]"
@@ -1418,7 +1419,7 @@ export const SchoolBookshopConsole: React.FC<SchoolBookshopConsoleProps> = ({
                           {lbl}
                         </option>
                       ))}
-                    </select>
+                    </MazeSelect>
                   </label>
                   <label className="block">
                     <span className="block font-semibold text-[#334155] mb-1">Class / Course Name *</span>
@@ -1467,7 +1468,7 @@ export const SchoolBookshopConsole: React.FC<SchoolBookshopConsoleProps> = ({
                 <div className="rounded-[6px] border border-[#E2E8F0] bg-[#F8FAFC] p-3 space-y-2.5">
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
                     <div className="flex items-center gap-2">
-                      <select
+                      <MazeSelect
                         value={pickBookId}
                         onChange={(e) => setPickBookId(e.target.value)}
                         className="flex-1 px-2.5 py-1.5 rounded-[6px] border border-[#CBD5E1] bg-white"
@@ -1478,7 +1479,7 @@ export const SchoolBookshopConsole: React.FC<SchoolBookshopConsoleProps> = ({
                             {b.title} ({b.edition}) · {b.isbn_13} [{b.obsolescence_status}]
                           </option>
                         ))}
-                      </select>
+                      </MazeSelect>
                       <button
                         type="button"
                         onClick={addBookToCourse}
@@ -1488,7 +1489,7 @@ export const SchoolBookshopConsole: React.FC<SchoolBookshopConsoleProps> = ({
                       </button>
                     </div>
                     <div className="flex items-center gap-2">
-                      <select
+                      <MazeSelect
                         value={pickStatId}
                         onChange={(e) => setPickStatId(e.target.value)}
                         className="flex-1 px-2.5 py-1.5 rounded-[6px] border border-[#CBD5E1] bg-white"
@@ -1499,7 +1500,7 @@ export const SchoolBookshopConsole: React.FC<SchoolBookshopConsoleProps> = ({
                             {s.name} ({s.unit}) · {fmtKes(s.sell_price_minor)}
                           </option>
                         ))}
-                      </select>
+                      </MazeSelect>
                       <button
                         type="button"
                         onClick={addStationeryToCourse}
@@ -1647,7 +1648,7 @@ export const SchoolBookshopConsole: React.FC<SchoolBookshopConsoleProps> = ({
                 </label>
                 <label className="block">
                   <span className="block font-semibold text-[#334155] mb-1">Category</span>
-                  <select
+                  <MazeSelect
                     value={stCategory}
                     onChange={(e) => setStCategory(e.target.value as StationeryCategory)}
                     className="w-full px-2.5 py-2 rounded-[6px] border border-[#CBD5E1]"
@@ -1657,7 +1658,7 @@ export const SchoolBookshopConsole: React.FC<SchoolBookshopConsoleProps> = ({
                         {lbl}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </label>
                 <label className="block">
                   <span className="block font-semibold text-[#334155] mb-1">Brand</span>
@@ -1733,7 +1734,7 @@ export const SchoolBookshopConsole: React.FC<SchoolBookshopConsoleProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <label className="block">
                     <span className="block font-semibold text-[#334155] mb-1">Term Marker</span>
-                    <select
+                    <MazeSelect
                       value={stTerm}
                       onChange={(e) => setStTerm(e.target.value as TermDemandMarker)}
                       className="w-full px-2 py-2 rounded-[6px] border border-[#CBD5E1]"
@@ -1743,18 +1744,18 @@ export const SchoolBookshopConsole: React.FC<SchoolBookshopConsoleProps> = ({
                           {lbl}
                         </option>
                       ))}
-                    </select>
+                    </MazeSelect>
                   </label>
                   <label className="block">
                     <span className="block font-semibold text-[#334155] mb-1">VAT</span>
-                    <select
+                    <MazeSelect
                       value={stTaxCat}
                       onChange={(e) => setStTaxCat(e.target.value as 'STANDARD' | 'EXEMPT')}
                       className="w-full px-2 py-2 rounded-[6px] border border-[#CBD5E1]"
                     >
                       <option value="STANDARD">Standard ({(effStatTaxBps / 100).toFixed(0)}%)</option>
                       <option value="EXEMPT">Exempt (0%)</option>
-                    </select>
+                    </MazeSelect>
                   </label>
                 </div>
                 <div className="lg:col-span-5 flex justify-end">
@@ -1860,7 +1861,7 @@ export const SchoolBookshopConsole: React.FC<SchoolBookshopConsoleProps> = ({
                 <Allow need="inventory.adjust"><form onSubmit={handleReceiveConsignment} className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                   <label className="block sm:col-span-2">
                     <span className="block font-semibold text-[#334155] mb-1">Link Imported ISBN Entry (optional)</span>
-                    <select
+                    <MazeSelect
                       value={consBookId}
                       onChange={(e) => handleSelectConsignmentBook(e.target.value)}
                       className="w-full px-2.5 py-2 rounded-[6px] border border-[#CBD5E1]"
@@ -1871,7 +1872,7 @@ export const SchoolBookshopConsole: React.FC<SchoolBookshopConsoleProps> = ({
                           {b.title} · {b.isbn_13} ({b.publisher})
                         </option>
                       ))}
-                    </select>
+                    </MazeSelect>
                   </label>
                   <label className="block">
                     <span className="block font-semibold text-[#334155] mb-1">Publisher Name *</span>
@@ -1968,7 +1969,7 @@ export const SchoolBookshopConsole: React.FC<SchoolBookshopConsoleProps> = ({
                 <Allow need="ledger.post"><form onSubmit={handleSettlePublisher} className="space-y-3 text-xs">
                   <label className="block">
                     <span className="block font-semibold text-[#334155] mb-1">Consignment Batch With Unsettled Sales</span>
-                    <select
+                    <MazeSelect
                       value={settleBatchId}
                       onChange={(e) => setSettleBatchId(e.target.value)}
                       className="w-full px-2.5 py-2 rounded-[6px] border border-[#CBD5E1]"
@@ -1984,12 +1985,12 @@ export const SchoolBookshopConsole: React.FC<SchoolBookshopConsoleProps> = ({
                             </option>
                           );
                         })}
-                    </select>
+                    </MazeSelect>
                   </label>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <label className="block">
                       <span className="block font-semibold text-[#334155] mb-1">Payment Method</span>
-                      <select
+                      <MazeSelect
                         value={settlePayMethod}
                         onChange={(e) => setSettlePayMethod(e.target.value as BookshopPaymentMethod)}
                         className="w-full px-2.5 py-2 rounded-[6px] border border-[#CBD5E1]"
@@ -1997,7 +1998,7 @@ export const SchoolBookshopConsole: React.FC<SchoolBookshopConsoleProps> = ({
                         <option value="bank">Bank EFT / RTGS (1030)</option>
                         <option value="mpesa">M-Pesa Paybill (1020)</option>
                         <option value="cash">Cash Till (1010)</option>
-                      </select>
+                      </MazeSelect>
                     </label>
                     <label className="block">
                       <span className="block font-semibold text-[#334155] mb-1">EFT / M-Pesa Ref</span>
@@ -2187,7 +2188,7 @@ export const SchoolBookshopConsole: React.FC<SchoolBookshopConsoleProps> = ({
                       />
                     </label>
                     <div className="md:col-span-5 flex items-end gap-1.5">
-                      <select
+                      <MazeSelect
                         value={ordPickBookId}
                         onChange={(e) => setOrdPickBookId(e.target.value)}
                         className="flex-1 px-2 py-1.5 rounded-[6px] border border-[#CBD5E1] bg-white"
@@ -2198,7 +2199,7 @@ export const SchoolBookshopConsole: React.FC<SchoolBookshopConsoleProps> = ({
                             {b.title} ({b.edition}) · {fmtKes(b.sell_price_minor)} [{b.obsolescence_status}]
                           </option>
                         ))}
-                      </select>
+                      </MazeSelect>
                       <button
                         type="button"
                         onClick={addOrderLineBook}
@@ -2208,7 +2209,7 @@ export const SchoolBookshopConsole: React.FC<SchoolBookshopConsoleProps> = ({
                       </button>
                     </div>
                     <div className="md:col-span-5 flex items-end gap-1.5">
-                      <select
+                      <MazeSelect
                         value={ordPickStatId}
                         onChange={(e) => setOrdPickStatId(e.target.value)}
                         className="flex-1 px-2 py-1.5 rounded-[6px] border border-[#CBD5E1] bg-white"
@@ -2219,7 +2220,7 @@ export const SchoolBookshopConsole: React.FC<SchoolBookshopConsoleProps> = ({
                             {s.name} · {fmtKes(s.sell_price_minor)}
                           </option>
                         ))}
-                      </select>
+                      </MazeSelect>
                       <button
                         type="button"
                         onClick={addOrderLineStationery}
@@ -2297,7 +2298,7 @@ export const SchoolBookshopConsole: React.FC<SchoolBookshopConsoleProps> = ({
                   </label>
                   <label className="block">
                     <span className="block font-semibold text-[#334155] mb-1">Settlement Channel</span>
-                    <select
+                    <MazeSelect
                       value={ordPayMethod}
                       onChange={(e) => setOrdPayMethod(e.target.value as BookshopPaymentMethod)}
                       className="w-full px-2.5 py-2 rounded-[6px] border border-[#CBD5E1]"
@@ -2306,7 +2307,7 @@ export const SchoolBookshopConsole: React.FC<SchoolBookshopConsoleProps> = ({
                       <option value="mpesa">M-Pesa Paybill</option>
                       <option value="cash">Cash</option>
                       <option value="credit">Approved School Credit (AR 1100)</option>
-                    </select>
+                    </MazeSelect>
                   </label>
                   <div className="rounded-[6px] border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-2 text-right font-mono tabular-nums">
                     <p className="text-[10px] text-[#64748B]">

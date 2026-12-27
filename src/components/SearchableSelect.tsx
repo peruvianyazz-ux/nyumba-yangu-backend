@@ -3,19 +3,21 @@ import { useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 export interface SearchableOption {
   value: string;
   label: string;
-  /** Extra text matched by the search (for example a phone number). */
+  /** Extra text matched by search (for example a phone number or country code). */
   searchText?: string;
+  disabled?: boolean;
 }
 
-/** Filters options by a case-insensitive query over label and searchText. The empty option leads when included. */
 export function filterSearchableOptions(
   options: readonly SearchableOption[],
   query: string,
   opts: { emptyLabel: string; includeEmpty: boolean }
 ): SearchableOption[] {
-  const q = query.trim().toLowerCase();
+  const q = query.trim().toLocaleLowerCase();
   const base: SearchableOption[] = opts.includeEmpty ? [{ value: '', label: opts.emptyLabel }] : [];
-  const matches = options.filter((o) => !q || `${o.label} ${o.searchText ?? ''}`.toLowerCase().includes(q));
+  const matches = options.filter((option) =>
+    !q || `${option.label} ${option.searchText ?? ''}`.toLocaleLowerCase().includes(q)
+  );
   return [...base, ...matches];
 }
 
@@ -24,18 +26,15 @@ interface SearchableSelectProps {
   value: string;
   options: readonly SearchableOption[];
   onChange: (value: string) => void;
-  /** Label shown for the empty value, and as the input placeholder when nothing is selected. */
   emptyLabel: string;
   placeholder?: string;
   className?: string;
-  /** Show the empty option in the list too (for example "Walk-in"). Defaults to true. */
   includeEmpty?: boolean;
+  disabled?: boolean;
+  name?: string;
+  id?: string;
 }
 
-/**
- * A select that can be searched by typing. Keyboard: Arrow keys move, Enter picks, Escape closes.
- * Filtering is case-insensitive and matches the label and searchText of every option.
- */
 export function SearchableSelect({
   ariaLabel,
   value,
@@ -45,47 +44,64 @@ export function SearchableSelect({
   placeholder,
   className,
   includeEmpty = true,
+  disabled = false,
+  name,
+  id,
 }: SearchableSelectProps) {
   const listId = useId();
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
 
-  const selected = options.find((o) => o.value === value);
+  const selected = options.find((option) => option.value === value);
   const shown = useMemo(
     () => filterSearchableOptions(options, query, { emptyLabel, includeEmpty }),
     [options, query, emptyLabel, includeEmpty]
   );
+  const enabledIndexes = useMemo(
+    () => shown.flatMap((option, index) => option.disabled ? [] : [index]),
+    [shown]
+  );
+
+  const close = () => {
+    setOpen(false);
+    setQuery('');
+  };
 
   const pick = (option: SearchableOption) => {
+    if (option.disabled) return;
     onChange(option.value);
-    setQuery('');
-    setOpen(false);
+    close();
     inputRef.current?.blur();
   };
 
-  const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'ArrowDown') {
-      e.preventDefault();
+  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
       setOpen(true);
-      setActive((i) => Math.min(i + 1, Math.max(shown.length - 1, 0)));
-    } else if (e.key === 'ArrowUp') {
-      e.preventDefault();
-      setActive((i) => Math.max(i - 1, 0));
-    } else if (e.key === 'Enter' && open && shown[active]) {
-      e.preventDefault();
+      if (!enabledIndexes.length) return;
+      const current = enabledIndexes.indexOf(active);
+      const next = event.key === 'ArrowDown'
+        ? enabledIndexes[Math.min(current < 0 ? 0 : current + 1, enabledIndexes.length - 1)]
+        : enabledIndexes[Math.max(current < 0 ? enabledIndexes.length - 1 : current - 1, 0)];
+      setActive(next);
+    } else if (event.key === 'Enter' && open && shown[active] && !shown[active].disabled) {
+      event.preventDefault();
       pick(shown[active]);
-    } else if (e.key === 'Escape') {
-      setOpen(false);
-      setQuery('');
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      close();
     }
   };
 
   return (
-    <div className={`relative ${className ?? ''}`}>
+    <div ref={rootRef} className={`relative min-w-0 ${className ?? ''}`}>
+      {name && <input type="hidden" name={name} value={value} />}
       <input
         ref={inputRef}
+        id={id}
         type="text"
         role="combobox"
         aria-label={ariaLabel}
@@ -93,49 +109,43 @@ export function SearchableSelect({
         aria-controls={listId}
         aria-autocomplete="list"
         aria-activedescendant={open && shown[active] ? `${listId}-${active}` : undefined}
-        value={open ? query : selected ? selected.label : ''}
+        aria-haspopup="listbox"
+        aria-disabled={disabled || undefined}
+        disabled={disabled}
+        value={open ? query : selected?.label ?? ''}
         placeholder={placeholder ?? emptyLabel}
+        autoComplete="off"
         onFocus={() => {
-          setOpen(true);
-          setActive(0);
+          if (!disabled) {
+            setOpen(true);
+            setActive(enabledIndexes[0] ?? 0);
+          }
         }}
-        onBlur={() => {
-          // Let a click on an option register before closing.
-          window.setTimeout(() => {
-            setOpen(false);
-            setQuery('');
-          }, 120);
-        }}
-        onChange={(e) => {
-          setQuery(e.target.value);
+        onChange={(event) => {
+          setQuery(event.target.value);
           setOpen(true);
-          setActive(0);
+          setActive(enabledIndexes[0] ?? 0);
         }}
         onKeyDown={onKeyDown}
-        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800"
+        onBlur={(event) => {
+          if (!rootRef.current?.contains(event.relatedTarget as Node | null)) close();
+        }}
+        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
       />
-      {open && (
-        <ul
-          id={listId}
-          role="listbox"
-          aria-label={ariaLabel}
-          className="absolute z-30 mt-1 max-h-60 w-full overflow-auto rounded-lg border border-slate-200 bg-white text-xs shadow-lg"
-        >
-          {shown.length === 0 && <li className="px-2.5 py-2 text-slate-500">No match</li>}
-          {shown.map((o, i) => (
-            <li
-              key={`${o.value}-${i}`}
-              id={`${listId}-${i}`}
-              role="option"
-              aria-selected={i === active}
-              onMouseDown={(e) => {
-                e.preventDefault();
-                pick(o);
+      {open && !disabled && (
+        <ul id={listId} role="listbox" aria-label={ariaLabel}
+          className="absolute z-50 mt-1 max-h-60 w-full min-w-[12rem] overflow-auto overscroll-contain rounded-lg border border-slate-200 bg-white text-xs shadow-xl">
+          {shown.length === 0 && <li className="px-2.5 py-2 text-slate-500" role="status">No matching options</li>}
+          {shown.map((option, index) => (
+            <li key={`${option.value}-${index}`} id={`${listId}-${index}`} role="option"
+              aria-selected={option.value === value} aria-disabled={option.disabled || undefined}
+              onPointerDown={(event) => {
+                if (event.pointerType === 'mouse') event.preventDefault();
+                if (!option.disabled) pick(option);
               }}
-              onMouseEnter={() => setActive(i)}
-              className={`cursor-pointer px-2.5 py-1.5 ${i === active ? 'bg-slate-100' : ''} ${o.value === value ? 'font-semibold' : ''}`}
-            >
-              {o.label}
+              onMouseEnter={() => !option.disabled && setActive(index)}
+              className={`px-2.5 py-2 ${option.disabled ? 'cursor-not-allowed opacity-45' : 'cursor-pointer'} ${index === active ? 'bg-slate-100' : ''} ${option.value === value ? 'font-semibold' : ''}`}>
+              {option.label}
             </li>
           ))}
         </ul>

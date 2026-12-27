@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
@@ -633,7 +634,7 @@ export const SalonServicesConsole: React.FC<SalonServicesConsoleProps> = ({
                 onChange={(e) => setAptCustPhone(e.target.value)}
                 className="sm:col-span-2 px-2.5 py-1.5 text-xs border border-[#E2E8F0] rounded-[6px]"
               />
-              <select
+              <MazeSelect
                 value={aptStaffId}
                 onChange={(e) => setAptStaffId(e.target.value)}
                 className="px-2 py-1.5 text-xs border border-[#E2E8F0] rounded-[6px]"
@@ -645,8 +646,8 @@ export const SalonServicesConsole: React.FC<SalonServicesConsoleProps> = ({
                     {s.staff_name}
                   </option>
                 ))}
-              </select>
-              <select
+              </MazeSelect>
+              <MazeSelect
                 value={aptStationId}
                 onChange={(e) => setAptStationId(e.target.value)}
                 className="px-2 py-1.5 text-xs border border-[#E2E8F0] rounded-[6px]"
@@ -657,7 +658,7 @@ export const SalonServicesConsole: React.FC<SalonServicesConsoleProps> = ({
                     {st.station_code} · {st.station_name}
                   </option>
                 ))}
-              </select>
+              </MazeSelect>
               <input
                 type="date"
                 value={aptDate}
@@ -715,7 +716,7 @@ export const SalonServicesConsole: React.FC<SalonServicesConsoleProps> = ({
                 onChange={(e) => setAptDepositKes(e.target.value)}
                 className="px-2.5 py-1.5 text-xs border border-[#E2E8F0] rounded-[6px]"
               />
-              <select
+              <MazeSelect
                 value={aptDepositMethod}
                 onChange={(e) => setAptDepositMethod(e.target.value as SalonDepositMethod)}
                 className="px-2 py-1.5 text-xs border border-[#E2E8F0] rounded-[6px]"
@@ -723,7 +724,7 @@ export const SalonServicesConsole: React.FC<SalonServicesConsoleProps> = ({
                 <option value="mpesa">M-Pesa</option>
                 <option value="cash">Cash</option>
                 <option value="bank">Bank/Card</option>
-              </select>
+              </MazeSelect>
             </div>
             <button
               type="submit"
@@ -830,7 +831,7 @@ export const SalonServicesConsole: React.FC<SalonServicesConsoleProps> = ({
                         </button></Allow>
 
                         {activeCustPkgs.length > 0 && (
-                          <select
+                          <MazeSelect
                             value={completePkgId[a.id] || ''}
                             onChange={(e) =>
                               setCompletePkgId((p) => ({ ...p, [a.id]: e.target.value }))
@@ -843,10 +844,10 @@ export const SalonServicesConsole: React.FC<SalonServicesConsoleProps> = ({
                                 {cp.package_name} ({cp.remaining_sessions} sess / {fmtKes(cp.balance_minor)})
                               </option>
                             ))}
-                          </select>
+                          </MazeSelect>
                         )}
 
-                        <select
+                        <MazeSelect
                           value={completeMethod[a.id] || 'mpesa'}
                           onChange={(e) =>
                             setCompleteMethod((p) => ({
@@ -860,7 +861,7 @@ export const SalonServicesConsole: React.FC<SalonServicesConsoleProps> = ({
                           <option value="cash">Cash</option>
                           <option value="bank">Bank/Card</option>
                           <option value="credit">Credit</option>
-                        </select>
+                        </MazeSelect>
 
                         <Allow need="sales.create"><button
                           type="button"
@@ -955,7 +956,7 @@ export const SalonServicesConsole: React.FC<SalonServicesConsoleProps> = ({
                 Product Consumption per Service
               </p>
               {skus.length > 0 && (
-                <select
+                <MazeSelect
                   value={srvConsSkuId}
                   onChange={(e) => setSrvConsSkuId(e.target.value)}
                   className="w-full px-2 py-1.5 text-xs border border-[#E2E8F0] rounded-[6px]"
@@ -966,7 +967,7 @@ export const SalonServicesConsole: React.FC<SalonServicesConsoleProps> = ({
                       {s.name} ({s.sku_code})
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               )}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
                 <input
@@ -1156,7 +1157,7 @@ export const SalonServicesConsole: React.FC<SalonServicesConsoleProps> = ({
                 className="px-2.5 py-1.5 text-xs border border-[#E2E8F0] rounded-[6px]"
                 required
               />
-              <select
+              <MazeSelect
                 value={stnType}
                 onChange={(e) => setStnType(e.target.value)}
                 className="px-2 py-1.5 text-xs border border-[#E2E8F0] rounded-[6px]"
@@ -1166,7 +1167,7 @@ export const SalonServicesConsole: React.FC<SalonServicesConsoleProps> = ({
                 <option value="WASH">Wash Basin</option>
                 <option value="NAIL_DESK">Nail Desk</option>
                 <option value="SPA_ROOM">Spa / Treatment Room</option>
-              </select>
+              </MazeSelect>
               <input
                 type="number"
                 min="0"
@@ -1203,7 +1204,7 @@ export const SalonServicesConsole: React.FC<SalonServicesConsoleProps> = ({
           >
             <h4 className="text-sm font-bold text-[#0F172A]">Staff Calendar &amp; Shift Roster</h4>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <select
+              <MazeSelect
                 value={schStaffId}
                 onChange={(e) => setSchStaffId(e.target.value)}
                 className="px-2 py-1.5 text-xs border border-[#E2E8F0] rounded-[6px]"
@@ -1215,8 +1216,8 @@ export const SalonServicesConsole: React.FC<SalonServicesConsoleProps> = ({
                     {s.staff_name}
                   </option>
                 ))}
-              </select>
-              <select
+              </MazeSelect>
+              <MazeSelect
                 value={schStationId}
                 onChange={(e) => setSchStationId(e.target.value)}
                 className="px-2 py-1.5 text-xs border border-[#E2E8F0] rounded-[6px]"
@@ -1227,14 +1228,14 @@ export const SalonServicesConsole: React.FC<SalonServicesConsoleProps> = ({
                     {st.station_code}
                   </option>
                 ))}
-              </select>
+              </MazeSelect>
               <input
                 type="date"
                 value={schDate}
                 onChange={(e) => setSchDate(e.target.value)}
                 className="px-2 py-1.5 text-xs border border-[#E2E8F0] rounded-[6px]"
               />
-              <select
+              <MazeSelect
                 value={schStatus}
                 onChange={(e) => setSchStatus(e.target.value as SalonScheduleStatus)}
                 className="px-2 py-1.5 text-xs border border-[#E2E8F0] rounded-[6px]"
@@ -1242,7 +1243,7 @@ export const SalonServicesConsole: React.FC<SalonServicesConsoleProps> = ({
                 <option value="AVAILABLE">Available</option>
                 <option value="ON_LEAVE">On Leave</option>
                 <option value="BLOCKED">Blocked</option>
-              </select>
+              </MazeSelect>
               <input
                 type="time"
                 value={schStart}
@@ -1283,7 +1284,7 @@ export const SalonServicesConsole: React.FC<SalonServicesConsoleProps> = ({
               Commission Structure (Per Staff &amp; Service)
             </h4>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <select
+              <MazeSelect
                 value={cmrStaffId}
                 onChange={(e) => setCmrStaffId(e.target.value)}
                 className="px-2 py-1.5 text-xs border border-[#E2E8F0] rounded-[6px]"
@@ -1294,8 +1295,8 @@ export const SalonServicesConsole: React.FC<SalonServicesConsoleProps> = ({
                     {s.staff_name}
                   </option>
                 ))}
-              </select>
-              <select
+              </MazeSelect>
+              <MazeSelect
                 value={cmrServiceId}
                 onChange={(e) => setCmrServiceId(e.target.value)}
                 className="px-2 py-1.5 text-xs border border-[#E2E8F0] rounded-[6px]"
@@ -1306,15 +1307,15 @@ export const SalonServicesConsole: React.FC<SalonServicesConsoleProps> = ({
                     {s.name}
                   </option>
                 ))}
-              </select>
-              <select
+              </MazeSelect>
+              <MazeSelect
                 value={cmrType}
                 onChange={(e) => setCmrType(e.target.value as SalonCommissionType)}
                 className="px-2 py-1.5 text-xs border border-[#E2E8F0] rounded-[6px]"
               >
                 <option value="PERCENT_BPS">Percentage (%)</option>
                 <option value="FLAT_MINOR">Flat KES</option>
-              </select>
+              </MazeSelect>
               {cmrType === 'PERCENT_BPS' ? (
                 <input
                   type="number"
@@ -1380,15 +1381,15 @@ export const SalonServicesConsole: React.FC<SalonServicesConsoleProps> = ({
               required
             />
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <select
+              <MazeSelect
                 value={pkgType}
                 onChange={(e) => setPkgType(e.target.value as SalonPackageType)}
                 className="px-2 py-1.5 text-xs border border-[#E2E8F0] rounded-[6px]"
               >
                 <option value="SESSION_PACK">Session Pack</option>
                 <option value="MEMBERSHIP">Wallet Membership</option>
-              </select>
-              <select
+              </MazeSelect>
+              <MazeSelect
                 value={pkgServiceId}
                 onChange={(e) => setPkgServiceId(e.target.value)}
                 className="px-2 py-1.5 text-xs border border-[#E2E8F0] rounded-[6px]"
@@ -1399,7 +1400,7 @@ export const SalonServicesConsole: React.FC<SalonServicesConsoleProps> = ({
                     {s.name}
                   </option>
                 ))}
-              </select>
+              </MazeSelect>
               <input
                 type="number"
                 min="0"
@@ -1449,7 +1450,7 @@ export const SalonServicesConsole: React.FC<SalonServicesConsoleProps> = ({
             <h4 className="text-sm font-bold text-[#0F172A] flex items-center gap-1.5">
               <UserCheck className="w-4 h-4 text-[#0F5132]" /> Issue Package to Client
             </h4>
-            <select
+            <MazeSelect
               value={sellPkgId}
               onChange={(e) => setSellPkgId(e.target.value)}
               className="w-full px-2 py-1.5 text-xs border border-[#E2E8F0] rounded-[6px]"
@@ -1461,7 +1462,7 @@ export const SalonServicesConsole: React.FC<SalonServicesConsoleProps> = ({
                   {p.name} · {fmtKes(p.price_minor)}
                 </option>
               ))}
-            </select>
+            </MazeSelect>
             <input
               type="text"
               placeholder="Client Name *"
@@ -1478,7 +1479,7 @@ export const SalonServicesConsole: React.FC<SalonServicesConsoleProps> = ({
               className="w-full px-2.5 py-1.5 text-xs border border-[#E2E8F0] rounded-[6px]"
               required
             />
-            <select
+            <MazeSelect
               value={sellPayMethod}
               onChange={(e) => setSellPayMethod(e.target.value as SalonPaymentMethod)}
               className="w-full px-2 py-1.5 text-xs border border-[#E2E8F0] rounded-[6px]"
@@ -1486,7 +1487,7 @@ export const SalonServicesConsole: React.FC<SalonServicesConsoleProps> = ({
               <option value="mpesa">M-Pesa</option>
               <option value="cash">Cash</option>
               <option value="bank">Bank/Card</option>
-            </select>
+            </MazeSelect>
             <button
               type="submit"
               disabled={busy || isReadOnlyRole}

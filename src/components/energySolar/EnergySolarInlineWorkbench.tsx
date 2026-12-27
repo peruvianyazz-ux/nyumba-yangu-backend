@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
@@ -417,7 +418,7 @@ export const EnergySolarInlineWorkbench: React.FC<EnergySolarInlineWorkbenchProp
             onSubmit={handleQuickLpgPost}
             className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2 text-xs"
           >
-            <select
+            <MazeSelect
               value={lpgCylId}
               onChange={(e) => setLpgCylId(e.target.value)}
               className="lg:col-span-2 px-2.5 py-2 rounded-lg border border-slate-300 bg-white"
@@ -428,8 +429,8 @@ export const EnergySolarInlineWorkbench: React.FC<EnergySolarInlineWorkbenchProp
                   {c.brand_name} {c.size_kg}kg ({c.full_qty}F / {c.empty_qty}E)
                 </option>
               ))}
-            </select>
-            <select
+            </MazeSelect>
+            <MazeSelect
               value={lpgTxType}
               onChange={(e) => setLpgTxType(e.target.value as LpgTransactionType)}
               className="px-2.5 py-2 rounded-lg border border-slate-300 bg-white"
@@ -437,7 +438,7 @@ export const EnergySolarInlineWorkbench: React.FC<EnergySolarInlineWorkbenchProp
               <option value="SWAP_REFILL">Cylinder Swap Refill</option>
               <option value="ISSUE_DEPOSIT">New Bottle Deposit (2310)</option>
               <option value="RETURN_REFUND">Return &amp; Refund (2310)</option>
-            </select>
+            </MazeSelect>
             <input
               type="number"
               min="1"
@@ -454,7 +455,7 @@ export const EnergySolarInlineWorkbench: React.FC<EnergySolarInlineWorkbenchProp
               className="px-2.5 py-2 rounded-lg border border-slate-300 bg-white"
             />
             <div className="flex gap-1.5">
-              <select
+              <MazeSelect
                 value={lpgMethod}
                 onChange={(e) => setLpgMethod(e.target.value as EnergyPaymentMethod)}
                 className="w-full min-w-0 px-2 py-2 rounded-lg border border-slate-300 bg-white"
@@ -462,7 +463,7 @@ export const EnergySolarInlineWorkbench: React.FC<EnergySolarInlineWorkbenchProp
                 <option value="mpesa">M-Pesa</option>
                 <option value="cash">Cash</option>
                 <option value="bank">Bank</option>
-              </select>
+              </MazeSelect>
               <button
                 type="submit"
                 disabled={saving || !lpgCylId}
@@ -480,7 +481,7 @@ export const EnergySolarInlineWorkbench: React.FC<EnergySolarInlineWorkbenchProp
             onSubmit={handleQuickPaygCollect}
             className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2 text-xs"
           >
-            <select
+            <MazeSelect
               value={paygPlanId}
               onChange={(e) => setPaygPlanId(e.target.value)}
               className="lg:col-span-2 px-2.5 py-2 rounded-lg border border-slate-300 bg-white"
@@ -491,7 +492,7 @@ export const EnergySolarInlineWorkbench: React.FC<EnergySolarInlineWorkbenchProp
                   {p.account_no} · {p.customer_name} ({fmtKes(p.balance_minor)} · {p.lock_status})
                 </option>
               ))}
-            </select>
+            </MazeSelect>
             <input
               type="number"
               min="1"
@@ -500,7 +501,7 @@ export const EnergySolarInlineWorkbench: React.FC<EnergySolarInlineWorkbenchProp
               placeholder="KES Amount"
               className="px-2.5 py-2 rounded-lg border border-slate-300 bg-white font-mono"
             />
-            <select
+            <MazeSelect
               value={paygMethod}
               onChange={(e) => setPaygMethod(e.target.value as EnergyPaymentMethod)}
               className="px-2.5 py-2 rounded-lg border border-slate-300 bg-white"
@@ -508,7 +509,7 @@ export const EnergySolarInlineWorkbench: React.FC<EnergySolarInlineWorkbenchProp
               <option value="mpesa">M-Pesa</option>
               <option value="cash">Cash</option>
               <option value="bank">Bank</option>
-            </select>
+            </MazeSelect>
             <button
               type="submit"
               disabled={saving || !paygPlanId}

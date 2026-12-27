@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
@@ -352,7 +353,7 @@ export const EtimsCompliancePanel: React.FC<EtimsCompliancePanelProps> = ({
             <h4 className="text-sm font-bold text-slate-900">
               Per-Invoice eTIMS Submission Status ({submissions.length})
             </h4>
-            <select
+            <MazeSelect
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
               className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
@@ -363,7 +364,7 @@ export const EtimsCompliancePanel: React.FC<EtimsCompliancePanelProps> = ({
               <option value="retrying">Retrying</option>
               <option value="accepted">Accepted (Compliant Tax Invoice)</option>
               <option value="rejected">Rejected</option>
-            </select>
+            </MazeSelect>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-xs text-left">
@@ -562,14 +563,14 @@ export const EtimsCompliancePanel: React.FC<EtimsCompliancePanelProps> = ({
               For purchases from small or non-VAT suppliers. Uses effective-dated DB tax rates and posts balanced ERP journals.
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <select
+              <MazeSelect
                 value={revType}
                 onChange={(e) => setRevType(e.target.value as ReverseInvoiceType)}
                 className="rounded-lg border border-slate-300 px-2 py-1.5"
               >
                 <option value="BUYER_INITIATED">Buyer-Initiated</option>
                 <option value="REVERSE_INVOICE">Reverse Invoice</option>
-              </select>
+              </MazeSelect>
               <input
                 type="date"
                 value={revDate}
@@ -600,7 +601,7 @@ export const EtimsCompliancePanel: React.FC<EtimsCompliancePanelProps> = ({
                 className="rounded-lg border border-slate-300 px-2 py-1.5 font-mono"
               />
             </div>
-            <select
+            <MazeSelect
               value={revSupplierStatus}
               onChange={(e) => setRevSupplierStatus(e.target.value as SmallSupplierStatus)}
               className="w-full rounded-lg border border-slate-300 px-2 py-1.5"
@@ -609,9 +610,9 @@ export const EtimsCompliancePanel: React.FC<EtimsCompliancePanelProps> = ({
               <option value="NON_VAT_PRESUMPTIVE">Non-VAT / Presumptive Supplier</option>
               <option value="TOT_REGISTERED">TOT Registered Supplier</option>
               <option value="NEEDS_VERIFICATION">Needs Verification</option>
-            </select>
+            </MazeSelect>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <select
+              <MazeSelect
                 value={revVatCatId}
                 onChange={(e) => setRevVatCatId(e.target.value)}
                 className="rounded-lg border border-slate-300 px-2 py-1.5"
@@ -621,8 +622,8 @@ export const EtimsCompliancePanel: React.FC<EtimsCompliancePanelProps> = ({
                     {c.name} ({c.verification_status})
                   </option>
                 ))}
-              </select>
-              <select
+              </MazeSelect>
+              <MazeSelect
                 value={revWhtCatId}
                 onChange={(e) => setRevWhtCatId(e.target.value)}
                 className="rounded-lg border border-slate-300 px-2 py-1.5"
@@ -633,7 +634,7 @@ export const EtimsCompliancePanel: React.FC<EtimsCompliancePanelProps> = ({
                     {c.name}
                   </option>
                 ))}
-              </select>
+              </MazeSelect>
             </div>
             <input
               type="text"
@@ -659,7 +660,7 @@ export const EtimsCompliancePanel: React.FC<EtimsCompliancePanelProps> = ({
                 placeholder="Unit Price KES"
                 className="rounded-lg border border-slate-300 px-2 py-1.5 font-mono"
               />
-              <select
+              <MazeSelect
                 value={revSettlement}
                 onChange={(e) => setRevSettlement(e.target.value as ReverseSettlementMode)}
                 className="rounded-lg border border-slate-300 px-2 py-1.5"
@@ -668,7 +669,7 @@ export const EtimsCompliancePanel: React.FC<EtimsCompliancePanelProps> = ({
                 <option value="CASH">Cash</option>
                 <option value="MPESA">M-Pesa</option>
                 <option value="BANK">Bank</option>
-              </select>
+              </MazeSelect>
             </div>
             <label className="flex items-center gap-2 text-slate-700">
               <input
@@ -772,7 +773,7 @@ export const EtimsCompliancePanel: React.FC<EtimsCompliancePanelProps> = ({
                 </button>
               )}
             </div>
-            <select
+            <MazeSelect
               value={mvSkuId}
               onChange={(e) => {
                 setMvSkuId(e.target.value);
@@ -786,8 +787,8 @@ export const EtimsCompliancePanel: React.FC<EtimsCompliancePanelProps> = ({
                   {s.name} ({s.sku_code}) · On hand: {s.qty}
                 </option>
               ))}
-            </select>
-            <select
+            </MazeSelect>
+            <MazeSelect
               value={mvCode}
               onChange={(e) => setMvCode(e.target.value as KraStockMovementCode)}
               className="w-full rounded-lg border border-slate-300 px-2 py-1.5"
@@ -797,7 +798,7 @@ export const EtimsCompliancePanel: React.FC<EtimsCompliancePanelProps> = ({
                   {sp.label} ({sp.direction})
                 </option>
               ))}
-            </select>
+            </MazeSelect>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <input
                 type="number"

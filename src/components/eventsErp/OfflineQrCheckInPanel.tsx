@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import {
@@ -775,7 +776,7 @@ export const OfflineQrCheckInPanel: React.FC<OfflineQrCheckInPanelProps> = ({
                   placeholder="Phone (e.g. 0712...)"
                   className="px-2.5 py-2 rounded-lg border border-slate-300"
                 />
-                <select
+                <MazeSelect
                   value={guestType}
                   onChange={(e) => setGuestType(e.target.value as EventGuestType)}
                   className="px-2.5 py-2 rounded-lg border border-slate-300 bg-white"
@@ -786,7 +787,7 @@ export const OfflineQrCheckInPanel: React.FC<OfflineQrCheckInPanelProps> = ({
                   <option value="MEDIA">Media / Press</option>
                   <option value="COMP">Complimentary</option>
                   <option value="TICKET_HOLDER">Ticket Holder</option>
-                </select>
+                </MazeSelect>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <input
                     type="text"
@@ -846,7 +847,7 @@ export const OfflineQrCheckInPanel: React.FC<OfflineQrCheckInPanelProps> = ({
                       </p>
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
-                      <select
+                      <MazeSelect
                         disabled={isReadOnlyRole}
                         value={g.rsvp_status}
                         onChange={(e) =>
@@ -858,7 +859,7 @@ export const OfflineQrCheckInPanel: React.FC<OfflineQrCheckInPanelProps> = ({
                         <option value="INVITED">Invited</option>
                         <option value="WAITLIST">Waitlist</option>
                         <option value="DECLINED">Declined</option>
-                      </select>
+                      </MazeSelect>
                       <button
                         type="button"
                         disabled={isReadOnlyRole}

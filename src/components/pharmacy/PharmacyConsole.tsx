@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -732,7 +733,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
                 <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                   Patient Record (Allergy Check)
                 </label>
-                <select
+                <MazeSelect
                   value={dispPatientId}
                   onChange={(e) => setDispPatientId(e.target.value)}
                   className="w-full px-2.5 py-2 rounded-lg border border-slate-300 bg-white"
@@ -744,7 +745,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
                       {p.allergens_csv || p.allergy_notes ? ' · ALLERGY NOTE' : ''}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
               {!dispPatientId ? (
                 <div>
@@ -773,7 +774,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
                 <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                   Prescription / Refill Reference
                 </label>
-                <select
+                <MazeSelect
                   value={dispRxId}
                   onChange={(e) => setDispRxId(e.target.value)}
                   className="w-full px-2.5 py-2 rounded-lg border border-slate-300 bg-white"
@@ -784,14 +785,14 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
                       {rx.rx_no} · {rx.patient_name} (Refills {rx.refills_used}/{rx.max_refills})
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
 
               <div>
                 <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                   Dispensing Staff (Named Audit)
                 </label>
-                <select
+                <MazeSelect
                   value={dispStaffId}
                   onChange={(e) => setDispStaffId(e.target.value)}
                   className="w-full px-2.5 py-2 rounded-lg border border-slate-300 bg-white"
@@ -802,7 +803,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
                       {pr.staff_name} ({pr.role_code})
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
             </div>
 
@@ -830,7 +831,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
 
             {/* Add Medicine Line */}
             <div className="flex flex-wrap gap-2 items-center pt-2 border-t border-slate-200">
-              <select
+              <MazeSelect
                 value={addMedId}
                 onChange={(e) => setAddMedId(e.target.value)}
                 className="flex-1 min-w-[200px] px-2.5 py-2 text-xs rounded-lg border border-slate-300 bg-white"
@@ -841,7 +842,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
                     {m.brand_name} ({m.generic_name} {m.strength}) · {m.dispense_schedule} · {fmtKes(m.default_price_minor)}
                   </option>
                 ))}
-              </select>
+              </MazeSelect>
               <input
                 type="number"
                 min="1"
@@ -940,7 +941,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
                     </span>
                   </label>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <select
+                    <MazeSelect
                       value={confirmStaffId}
                       onChange={(e) => setConfirmStaffId(e.target.value)}
                       className="px-2.5 py-1.5 rounded border border-amber-300 bg-white"
@@ -958,7 +959,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
                             {p.staff_name} ({p.licence_no || 'No Licence No'})
                           </option>
                         ))}
-                    </select>
+                    </MazeSelect>
                     <input
                       value={confirmNote}
                       onChange={(e) => setConfirmNote(e.target.value)}
@@ -971,7 +972,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
             )}
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-slate-200 text-xs">
-              <select
+              <MazeSelect
                 value={dispMethod}
                 onChange={(e) => setDispMethod(e.target.value as PharmacyDispensePaymentMethod)}
                 className="px-2.5 py-2 rounded-lg border border-slate-300 bg-white"
@@ -980,7 +981,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
                 <option value="cash">Cash</option>
                 <option value="bank">Bank / Card</option>
                 <option value="credit">Patient Credit (1100)</option>
-              </select>
+              </MazeSelect>
               <input
                 value={dispNotes}
                 onChange={(e) => setDispNotes(e.target.value)}
@@ -1085,7 +1086,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
                   placeholder="Strength (e.g. 500mg / 100ml)"
                   className="px-2.5 py-1.5 rounded border border-slate-300"
                 />
-                <select
+                <MazeSelect
                   value={medForm}
                   onChange={(e) => setMedForm(e.target.value as PharmacyDosageForm)}
                   className="px-2.5 py-1.5 rounded border border-slate-300 bg-white"
@@ -1095,7 +1096,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
                       {v}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
                 <input
                   value={medPackSize}
                   onChange={(e) => setMedPackSize(e.target.value)}
@@ -1118,7 +1119,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
                     className="px-2 py-1.5 rounded border border-slate-300 font-mono"
                   />
                 </div>
-                <select
+                <MazeSelect
                   value={medSchedule}
                   onChange={(e) => setMedSchedule(e.target.value as PharmacyDispenseSchedule)}
                   className="px-2.5 py-1.5 rounded border border-slate-300 bg-white"
@@ -1128,8 +1129,8 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
                       {v}
                     </option>
                   ))}
-                </select>
-                <select
+                </MazeSelect>
+                <MazeSelect
                   value={medStorage}
                   onChange={(e) => {
                     const next = e.target.value as PharmacyStorageCondition;
@@ -1143,7 +1144,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
                       {v}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
                 <input
                   value={medTherapeutic}
                   onChange={(e) => setMedTherapeutic(e.target.value)}
@@ -1162,14 +1163,14 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
                   placeholder="Registration Body (e.g. PPB)"
                   className="px-2.5 py-1.5 rounded border border-slate-300"
                 />
-                <select
+                <MazeSelect
                   value={medVerif}
                   onChange={(e) => setMedVerif(e.target.value as PharmacyVerificationStatus)}
                   className="px-2.5 py-1.5 rounded border border-slate-300 bg-white"
                 >
                   <option value="NEEDS_VERIFICATION">NEEDS_VERIFICATION</option>
                   <option value="VERIFIED">VERIFIED</option>
-                </select>
+                </MazeSelect>
                 <input
                   type="number"
                   step="0.01"
@@ -1224,7 +1225,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
               <h3 className="text-sm font-bold text-slate-900">
                 Receive Batch / Lot Intake (1210 Drugs Inventory)
               </h3>
-              <select
+              <MazeSelect
                 value={batMedId}
                 onChange={(e) => {
                   setBatMedId(e.target.value);
@@ -1242,7 +1243,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
                     {m.brand_name} ({m.generic_name} {m.strength}) · {m.dispense_schedule}
                   </option>
                 ))}
-              </select>
+              </MazeSelect>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <input
                   value={batNo}
@@ -1303,7 +1304,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
                 />
               </div>
               <div className="flex items-center justify-between gap-2 pt-1">
-                <select
+                <MazeSelect
                   value={batMethod}
                   onChange={(e) => setBatMethod(e.target.value as PharmacyIntakePaymentMethod)}
                   className="px-2.5 py-1.5 rounded border border-slate-300 bg-white"
@@ -1312,7 +1313,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
                   <option value="cash">Paid via Cash</option>
                   <option value="bank">Paid via Bank</option>
                   <option value="credit">Wholesaler Credit (2010)</option>
-                </select>
+                </MazeSelect>
                 <button
                   type="submit"
                   disabled={saving || isReadOnlyRole || !batMedId}
@@ -1468,7 +1469,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
                                 placeholder="Qty"
                                 className="w-14 px-1.5 py-1 rounded border border-slate-300 font-mono"
                               />
-                              <select
+                              <MazeSelect
                                 value={woReasonMap[b.id] || 'EXPIRED'}
                                 onChange={(e) =>
                                   setWoReasonMap((p) => ({
@@ -1482,7 +1483,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
                                 <option value="COLD_CHAIN_FAILURE">COLD_CHAIN_FAILURE (5105)</option>
                                 <option value="DAMAGED">DAMAGED (5105)</option>
                                 <option value="RECALLED_DISPOSAL">RECALLED_DISPOSAL</option>
-                              </select>
+                              </MazeSelect>
                               <Allow need="inventory.adjust"><button
                                 type="button"
                                 disabled={saving || isReadOnlyRole || !woQtyMap[b.id]}
@@ -1600,7 +1601,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
                 Capture Prescription (R2 Attachment &amp; Refill Allowance)
               </h3>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <select
+                <MazeSelect
                   value={rxPatientId}
                   onChange={(e) => setRxPatientId(e.target.value)}
                   className="px-2.5 py-1.5 rounded border border-slate-300 bg-white"
@@ -1611,7 +1612,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
                       {p.full_name} ({p.patient_no})
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
                 <input
                   value={rxPrescriber}
                   onChange={(e) => setRxPrescriber(e.target.value)}
@@ -1630,7 +1631,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
                   placeholder="Clinic / Hospital Facility"
                   className="px-2.5 py-1.5 rounded border border-slate-300"
                 />
-                <select
+                <MazeSelect
                   value={rxMedId}
                   onChange={(e) => setRxMedId(e.target.value)}
                   className="px-2.5 py-1.5 rounded border border-slate-300 bg-white"
@@ -1641,7 +1642,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
                       {m.brand_name} ({m.generic_name} {m.strength})
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                   <input
                     type="number"
@@ -2117,7 +2118,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
               }}
               className="space-y-2"
             >
-              <select
+              <MazeSelect
                 value={recBatchId}
                 onChange={(e) => setRecBatchId(e.target.value)}
                 className="w-full px-2.5 py-1.5 rounded border border-slate-300 bg-white"
@@ -2133,7 +2134,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
                       </option>
                     );
                   })}
-              </select>
+              </MazeSelect>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <input
                   value={recReason}
@@ -2321,7 +2322,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
                   placeholder="Staff Full Name *"
                   className="w-full min-w-0 px-2.5 py-2 rounded border border-slate-300"
                 />
-                <select
+                <MazeSelect
                   value={prRole}
                   onChange={(e) => setPrRole(e.target.value as PharmacyPractitionerRoleCode)}
                   className="w-full min-w-0 px-2.5 py-2 rounded border border-slate-300 bg-white"
@@ -2331,7 +2332,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
                   <option value="cashier">cashier (OTC Only when enforced)</option>
                   <option value="manager">manager</option>
                   <option value="owner">owner</option>
-                </select>
+                </MazeSelect>
                 <input
                   value={prBody}
                   onChange={(e) => setPrBody(e.target.value)}
@@ -2350,14 +2351,14 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
                   onChange={(e) => setPrExpiry(e.target.value)}
                   className="w-full min-w-0 px-2.5 py-2 rounded border border-slate-300 font-mono"
                 />
-                <select
+                <MazeSelect
                   value={prVerif}
                   onChange={(e) => setPrVerif(e.target.value as PharmacyVerificationStatus)}
                   className="w-full min-w-0 px-2.5 py-2 rounded border border-slate-300 bg-white"
                 >
                   <option value="NEEDS_VERIFICATION">NEEDS_VERIFICATION</option>
                   <option value="VERIFIED">VERIFIED</option>
-                </select>
+                </MazeSelect>
               </div>
               <button
                 type="submit"
@@ -2436,14 +2437,14 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
                   onChange={(e) => setLicExpiry(e.target.value)}
                   className="w-full min-w-0 px-2.5 py-2 rounded border border-slate-300 font-mono"
                 />
-                <select
+                <MazeSelect
                   value={licVerif}
                   onChange={(e) => setLicVerif(e.target.value as PharmacyVerificationStatus)}
                   className="w-full min-w-0 px-2.5 py-2 rounded border border-slate-300 bg-white"
                 >
                   <option value="NEEDS_VERIFICATION">NEEDS_VERIFICATION</option>
                   <option value="VERIFIED">VERIFIED</option>
-                </select>
+                </MazeSelect>
               </div>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-slate-300 bg-slate-50 cursor-pointer">
@@ -2506,7 +2507,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
               }}
               className="grid grid-cols-1 sm:grid-cols-6 gap-2"
             >
-              <select
+              <MazeSelect
                 value={polKey}
                 onChange={(e) => setPolKey(e.target.value as PharmacyPolicyRuleKey)}
                 className="sm:col-span-2 px-2.5 py-1.5 rounded border border-slate-300 bg-white"
@@ -2522,7 +2523,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
                 <option value="PHARMACY_ALLOW_CASHIER_OTC_ONLY">PHARMACY_ALLOW_CASHIER_OTC_ONLY</option>
                 <option value="PHARMACY_REQUIRE_PRESCRIPTION_FOR_RX">PHARMACY_REQUIRE_PRESCRIPTION_FOR_RX</option>
                 <option value="PHARMACY_ENFORCE_FEFO_AT_CHECKOUT">PHARMACY_ENFORCE_FEFO_AT_CHECKOUT</option>
-              </select>
+              </MazeSelect>
               <input
                 type="number"
                 value={polVal}
@@ -2543,14 +2544,14 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
                 className="px-2.5 py-1.5 rounded border border-slate-300 font-mono"
               />
               <div className="flex gap-1.5">
-                <select
+                <MazeSelect
                   value={polVerif}
                   onChange={(e) => setPolVerif(e.target.value as PharmacyVerificationStatus)}
                   className="px-2 py-1.5 rounded border border-slate-300 bg-white flex-1"
                 >
                   <option value="VERIFIED">VERIFIED</option>
                   <option value="NEEDS_VERIFICATION">NEEDS_VERIFICATION</option>
-                </select>
+                </MazeSelect>
                 <button
                   type="submit"
                   disabled={saving || isReadOnlyRole}

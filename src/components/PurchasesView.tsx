@@ -1,3 +1,4 @@
+import { MazeSelect } from './MazeSelect.tsx';
 import React, { useMemo, useState } from 'react';
 import {
   CheckCircle2,
@@ -951,7 +952,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">Unit</label>
-                  <select
+                  <MazeSelect
                     value={modal.unit}
                     onChange={(e) => setModal((s) => ({ ...s, unit: e.target.value }))}
                     className="w-full min-h-[42px] rounded-xl border border-slate-300 px-2.5 py-2 text-sm bg-white"
@@ -961,7 +962,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                         {u}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -1115,7 +1116,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Renewal Frequency
                 </label>
-                <select
+                <MazeSelect
                   value={subModal.frequency}
                   onChange={(e) => {
                     const freq = e.target.value;
@@ -1132,7 +1133,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                       {f}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">

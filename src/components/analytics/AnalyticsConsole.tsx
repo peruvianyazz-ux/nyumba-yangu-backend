@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -713,7 +714,7 @@ export const AnalyticsConsole: React.FC<AnalyticsConsoleProps> = ({
           </label>
           <label className="flex items-center gap-1.5 text-[#475569] font-medium">
             <span>Branch</span>
-            <select
+            <MazeSelect
               value={branchFilter}
               onChange={(e) => setBranchFilter(e.target.value)}
               className="px-2.5 py-1.5 rounded-[7px] border border-[#CBD5E1] bg-white text-xs text-[#0F172A]"
@@ -724,11 +725,11 @@ export const AnalyticsConsole: React.FC<AnalyticsConsoleProps> = ({
                   {b}
                 </option>
               ))}
-            </select>
+            </MazeSelect>
           </label>
           <label className="flex items-center gap-1.5 text-[#475569] font-medium">
             <span>Forecast Horizon</span>
-            <select
+            <MazeSelect
               value={horizonFilter}
               onChange={(e) => setHorizonFilter(Number(e.target.value))}
               className="px-2.5 py-1.5 rounded-[7px] border border-[#CBD5E1] bg-white text-xs text-[#0F172A]"
@@ -737,7 +738,7 @@ export const AnalyticsConsole: React.FC<AnalyticsConsoleProps> = ({
               <option value={14}>14 Days</option>
               <option value={30}>30 Days</option>
               <option value={0}>All Horizons</option>
-            </select>
+            </MazeSelect>
           </label>
         </div>
 
@@ -1093,7 +1094,7 @@ export const AnalyticsConsole: React.FC<AnalyticsConsoleProps> = ({
                     </button>
                   ))}
                 </div>
-                <select
+                <MazeSelect
                   value={dimensionFilter}
                   onChange={(e) =>
                     setDimensionFilter(
@@ -1107,8 +1108,8 @@ export const AnalyticsConsole: React.FC<AnalyticsConsoleProps> = ({
                   <option value="branch">Per Branch</option>
                   <option value="category">Per Category</option>
                   <option value="sku">Per SKU</option>
-                </select>
-                <select
+                </MazeSelect>
+                <MazeSelect
                   value={forecastSource}
                   onChange={(e) =>
                     setForecastSource(e.target.value as 'worker_ts' | 'persisted_d1')
@@ -1117,7 +1118,7 @@ export const AnalyticsConsole: React.FC<AnalyticsConsoleProps> = ({
                 >
                   <option value="worker_ts">Live TypeScript Backtest (Web Worker)</option>
                   <option value="persisted_d1">Persisted Cloud Forecasts (Python + TS)</option>
-                </select>
+                </MazeSelect>
               </div>
             </div>
 
@@ -1409,7 +1410,7 @@ export const AnalyticsConsole: React.FC<AnalyticsConsoleProps> = ({
               >
                 <label className="space-y-1">
                   <span className="block font-semibold text-[#334155]">Event Type</span>
-                  <select
+                  <MazeSelect
                     value={ruleEventType}
                     onChange={(e) => setRuleEventType(e.target.value as CalendarRuleEventType)}
                     className="w-full px-2.5 py-1.5 rounded-[7px] border border-[#CBD5E1] bg-white text-xs text-[#0F172A]"
@@ -1417,7 +1418,7 @@ export const AnalyticsConsole: React.FC<AnalyticsConsoleProps> = ({
                     <option value="school_term">School Term</option>
                     <option value="public_holiday">Public Holiday</option>
                     <option value="month_end">Month-End Window</option>
-                  </select>
+                  </MazeSelect>
                 </label>
                 <label className="space-y-1 sm:col-span-2">
                   <span className="block font-semibold text-[#334155]">Label</span>

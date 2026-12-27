@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import React, { useEffect, useState } from 'react';
 import {
   Bell,
@@ -188,7 +189,7 @@ export const PriceAlertsPanel: React.FC<PriceAlertsPanelProps> = ({
                 placeholder="Product (e.g. Cooking Oil 2L)"
                 className="sm:col-span-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs"
               />
-              <select
+              <MazeSelect
                 value={alertType}
                 onChange={(e) => setAlertType(e.target.value as PriceAlertType)}
                 className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold"
@@ -196,7 +197,7 @@ export const PriceAlertsPanel: React.FC<PriceAlertsPanelProps> = ({
                 <option value="TARGET_PRICE">Target Price (KES)</option>
                 <option value="PRICE_DROP">Price Drop (%)</option>
                 <option value="BACK_IN_STOCK">Back in Stock</option>
-              </select>
+              </MazeSelect>
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2">
               {alertType === 'TARGET_PRICE' ? (

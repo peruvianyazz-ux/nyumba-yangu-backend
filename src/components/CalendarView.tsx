@@ -1,3 +1,4 @@
+import { MazeSelect } from './MazeSelect.tsx';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpRight,
@@ -1322,7 +1323,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                 <label className="relative inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#F0F0F2] dark:bg-[#141414] text-xs font-mono font-semibold text-[#141414] dark:text-white cursor-pointer hover:opacity-85 tabular-nums">
                   <span>{viewYear}</span>
                   <ChevronDown className="w-3.5 h-3.5 text-[#7A7A7E]" />
-                  <select
+                  <MazeSelect
                     aria-label="Select year"
                     value={viewYear}
                     onChange={(e) => {
@@ -1338,7 +1339,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                         {y}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </label>
 
                 {/* Month / Year Segmented Toggle */}
@@ -1564,7 +1565,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                       {MONTH_NAMES[viewMonth]}
                     </h2>
                     <ChevronDown className="w-4 h-4 text-[#7A7A7E]" />
-                    <select
+                    <MazeSelect
                       aria-label="Select month"
                       value={viewMonth}
                       onChange={(e) => {
@@ -1580,7 +1581,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                           {name}
                         </option>
                       ))}
-                    </select>
+                    </MazeSelect>
                   </label>
                   <span className="text-xl sm:text-2xl font-mono font-medium text-[#7A7A7E] dark:text-[#B4B4BA] tabular-nums leading-none">
                     {String(viewMonth + 1).padStart(2, '0')}
@@ -2198,7 +2199,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                     + Custom
                   </button>
                 </div>
-                <select
+                <MazeSelect
                   value={productModal.category}
                   onChange={(e) => setProductModal((s) => ({ ...s, category: e.target.value }))}
                   className="w-full min-h-[42px] rounded-xl border border-slate-300 px-2.5 py-2 text-sm bg-white"
@@ -2210,7 +2211,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                         {c}
                       </option>
                     ))}
-                </select>
+                </MazeSelect>
                 {showNewCategoryInput && (
                   <div className="mt-1.5 flex gap-1.5">
                     <input
@@ -2244,7 +2245,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                     + Custom
                   </button>
                 </div>
-                <select
+                <MazeSelect
                   value={productModal.cadence}
                   onChange={(e) => setProductModal((s) => ({ ...s, cadence: e.target.value }))}
                   className="w-full min-h-[42px] rounded-xl border border-slate-300 px-2.5 py-2 text-sm bg-white"
@@ -2254,7 +2255,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                       {c}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
                 {showNewCadenceInput && (
                   <div className="mt-1.5 flex gap-1.5">
                     <input
@@ -2405,7 +2406,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">Unit</label>
-                  <select
+                  <MazeSelect
                     value={purchaseModal.unit}
                     onChange={(e) => setPurchaseModal((s) => ({ ...s, unit: e.target.value }))}
                     className="w-full min-h-[40px] rounded-xl border border-slate-300 px-2 text-sm bg-white"
@@ -2415,7 +2416,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                         {u}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -2548,7 +2549,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Renewal Frequency
                 </label>
-                <select
+                <MazeSelect
                   value={subModal.frequency}
                   onChange={(e) => {
                     const freq = e.target.value;
@@ -2565,7 +2566,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                       {f}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -2735,7 +2736,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                         />
                       );
                     })()}
-                    <select
+                    <MazeSelect
                       value={depleteModal.purchaseId}
                       onChange={(e) => setDepleteModal((s) => ({ ...s, purchaseId: e.target.value }))}
                       className="flex-1 min-h-[42px] rounded-xl border border-slate-300 px-3 text-sm bg-white"
@@ -2745,7 +2746,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                           {p.product} {p.brand ? `(${p.brand})` : ''} — Bought {p.bought}
                         </option>
                       ))}
-                    </select>
+                    </MazeSelect>
                   </div>
                 </div>
                 <div>
@@ -2947,7 +2948,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                 <label className="block text-xs font-semibold text-[#141414] dark:text-white mb-1">
                   County
                 </label>
-                <select
+                <MazeSelect
                   value={eventModal.county}
                   onChange={(e) => setEventModal((s) => ({ ...s, county: e.target.value }))}
                   className="w-full min-h-[42px] rounded-xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-[#F8F8F8] dark:bg-[#141414] px-2.5 text-sm text-[#141414] dark:text-white"
@@ -2957,13 +2958,13 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                       {c.name}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
               <div>
                 <label className="block text-xs font-semibold text-[#141414] dark:text-white mb-1">
                   Category
                 </label>
-                <select
+                <MazeSelect
                   value={eventModal.category}
                   onChange={(e) =>
                     setEventModal((s) => ({ ...s, category: e.target.value as EventCategory }))
@@ -2984,7 +2985,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                       {cat}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
             </div>
 

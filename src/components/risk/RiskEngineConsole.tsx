@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -554,7 +555,7 @@ export const RiskEngineConsole: React.FC<RiskEngineConsoleProps> = ({
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <select
+            <MazeSelect
               aria-label="Risk Scope Branch"
               value={branchId}
               onChange={(e) => setBranchId(e.target.value)}
@@ -566,7 +567,7 @@ export const RiskEngineConsole: React.FC<RiskEngineConsoleProps> = ({
                   {b.name} ({b.code})
                 </option>
               ))}
-            </select>
+            </MazeSelect>
             <button
               type="button"
               onClick={() => void loadAndCompute(branchId, false)}
@@ -1760,7 +1761,7 @@ export const RiskEngineConsole: React.FC<RiskEngineConsoleProps> = ({
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
                     <label className="space-y-1">
                       <span className="font-semibold text-[#475569] block">Parameter</span>
-                      <select
+                      <MazeSelect
                         value={editingRuleKey}
                         onChange={(e) => {
                           const nextKey = e.target.value as RiskRuleKey;
@@ -1775,7 +1776,7 @@ export const RiskEngineConsole: React.FC<RiskEngineConsoleProps> = ({
                             {RULE_LABELS[k]}
                           </option>
                         ))}
-                      </select>
+                      </MazeSelect>
                     </label>
                     <label className="space-y-1">
                       <span className="font-semibold text-[#475569] block">Value (bps or count)</span>
@@ -1789,7 +1790,7 @@ export const RiskEngineConsole: React.FC<RiskEngineConsoleProps> = ({
                     </label>
                     <label className="space-y-1">
                       <span className="font-semibold text-[#475569] block">Verification Status</span>
-                      <select
+                      <MazeSelect
                         value={editingRuleStatus}
                         onChange={(e) =>
                           setEditingRuleStatus(
@@ -1800,7 +1801,7 @@ export const RiskEngineConsole: React.FC<RiskEngineConsoleProps> = ({
                       >
                         <option value="VERIFIED">VERIFIED</option>
                         <option value="NEEDS_VERIFICATION">NEEDS_VERIFICATION</option>
-                      </select>
+                      </MazeSelect>
                     </label>
                     <label className="space-y-1">
                       <span className="font-semibold text-[#475569] block">Rationale / Note</span>

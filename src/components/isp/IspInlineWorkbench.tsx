@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
@@ -265,7 +266,7 @@ export const IspInlineWorkbench: React.FC<IspInlineWorkbenchProps> = ({
               placeholder="Subscriber / Estate Client *"
               className="lg:col-span-2 px-2.5 py-2 rounded-lg border border-slate-300 bg-white"
             />
-            <select
+            <MazeSelect
               required
               value={qSubPlanId}
               onChange={(e) => setQSubPlanId(e.target.value)}
@@ -277,7 +278,7 @@ export const IspInlineWorkbench: React.FC<IspInlineWorkbenchProps> = ({
                   {p.name} ({p.download_mbps}M)
                 </option>
               ))}
-            </select>
+            </MazeSelect>
             <input
               type="text"
               value={qSubZone}
@@ -323,7 +324,7 @@ export const IspInlineWorkbench: React.FC<IspInlineWorkbenchProps> = ({
               placeholder="Plan Name (e.g. Home Fiber 25M) *"
               className="lg:col-span-2 px-2.5 py-2 rounded-lg border border-slate-300 bg-white"
             />
-            <select
+            <MazeSelect
               value={qPlanConnType}
               onChange={(e) => setQPlanConnType(e.target.value as IspConnectionType)}
               className="px-2.5 py-2 rounded-lg border border-slate-300 bg-white"
@@ -332,7 +333,7 @@ export const IspInlineWorkbench: React.FC<IspInlineWorkbenchProps> = ({
               <option value="WISP">Fixed Wireless (WISP)</option>
               <option value="DEDICATED_DIA">Dedicated DIA</option>
               <option value="HOTSPOT">Hotspot Tier</option>
-            </select>
+            </MazeSelect>
             <input
               type="number"
               min="1"

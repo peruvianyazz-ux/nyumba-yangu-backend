@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -874,7 +875,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
             <div className="space-y-2.5 text-xs">
               <div>
                 <label className="block font-medium text-slate-600 mb-1">Link Catalog SKU (Optional)</label>
-                <select
+                <MazeSelect
                   value={itemSkuId}
                   onChange={(e) => {
                     setItemSkuId(e.target.value);
@@ -889,7 +890,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                       {s.name}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
               <div>
                 <label className="block font-medium text-slate-600 mb-1">Material Name</label>
@@ -905,7 +906,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div>
                   <label className="block font-medium text-slate-600 mb-1">Dimension Type</label>
-                  <select
+                  <MazeSelect
                     value={itemDimType}
                     onChange={(e) => {
                       const next = e.target.value as HardwareDimensionType;
@@ -919,11 +920,11 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                     <option value="VOLUME">VOLUME</option>
                     <option value="WEIGHT">WEIGHT</option>
                     <option value="UNIT">UNIT</option>
-                  </select>
+                  </MazeSelect>
                 </div>
                 <div>
                   <label className="block font-medium text-slate-600 mb-1">Pricing Unit</label>
-                  <select
+                  <MazeSelect
                     value={itemPricingUnit}
                     onChange={(e) => setItemPricingUnit(e.target.value)}
                     className="w-full rounded-md border border-slate-200 px-2.5 py-2 bg-white"
@@ -933,7 +934,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                         {u}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </div>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -1050,7 +1051,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
               ) : (
                 <>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
-                    <select
+                    <MazeSelect
                       value={selectedCalcItem?.id || ''}
                       onChange={(e) => {
                         const found = dimItems.find((i) => i.id === e.target.value);
@@ -1064,7 +1065,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                           {i.item_name} ({i.dimension_type} · {fmtKes(i.unit_price_minor)}/{i.pricing_unit})
                         </option>
                       ))}
-                    </select>
+                    </MazeSelect>
                     <input
                       type="number"
                       step="0.01"
@@ -1072,7 +1073,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                       onChange={(e) => setCalcInputQty(e.target.value)}
                       className="rounded-md border border-slate-200 px-2.5 py-2 tabular-nums"
                     />
-                    <select
+                    <MazeSelect
                       value={calcInputUnit}
                       onChange={(e) => setCalcInputUnit(e.target.value)}
                       className="rounded-md border border-slate-200 px-2.5 py-2 bg-white"
@@ -1084,7 +1085,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                           </option>
                         )
                       )}
-                    </select>
+                    </MazeSelect>
                   </div>
                   {liveConversionPreview && 'error' in liveConversionPreview ? (
                     <p className="text-xs text-red-600">{liveConversionPreview.error}</p>
@@ -1190,7 +1191,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                 <div className="sm:col-span-2">
                   <label className="block font-medium text-slate-600 mb-1">Material</label>
-                  <select
+                  <MazeSelect
                     value={pcSkuId}
                     onChange={(e) => setPcSkuId(e.target.value)}
                     className="w-full rounded-md border border-slate-200 px-2.5 py-2 bg-white"
@@ -1201,18 +1202,18 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                         {i.item_name}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </div>
                 <div>
                   <label className="block font-medium text-slate-600 mb-1">Cut Mode</label>
-                  <select
+                  <MazeSelect
                     value={pcMode}
                     onChange={(e) => setPcMode(e.target.value as CuttingDimensionMode)}
                     className="w-full rounded-md border border-slate-200 px-2.5 py-2 bg-white"
                   >
                     <option value="1D_LENGTH">1D Length (Timber / Rebar / Pipe)</option>
                     <option value="2D_SHEET">2D Sheet (Plywood / Glass / Iron Sheet)</option>
-                  </select>
+                  </MazeSelect>
                 </div>
                 <div>
                   <label className="block font-medium text-slate-600 mb-1">Qty Pieces</label>
@@ -1285,7 +1286,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                 <div className="sm:col-span-2">
                   <label className="block font-medium text-slate-600 mb-1">Material</label>
-                  <select
+                  <MazeSelect
                     value={cutSkuId}
                     onChange={(e) => setCutSkuId(e.target.value)}
                     className="w-full rounded-md border border-slate-200 px-2.5 py-2 bg-white"
@@ -1296,18 +1297,18 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                         {i.item_name}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </div>
                 <div>
                   <label className="block font-medium text-slate-600 mb-1">Cut Mode</label>
-                  <select
+                  <MazeSelect
                     value={cutMode}
                     onChange={(e) => setCutMode(e.target.value as CuttingDimensionMode)}
                     className="w-full rounded-md border border-slate-200 px-2.5 py-2 bg-white"
                   >
                     <option value="1D_LENGTH">1D Length</option>
                     <option value="2D_SHEET">2D Sheet</option>
-                  </select>
+                  </MazeSelect>
                 </div>
                 <div>
                   <label className="block font-medium text-slate-600 mb-1">Saw Kerf (mm)</label>
@@ -1585,7 +1586,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                 </div>
                 <div>
                   <label className="block font-medium text-slate-600 mb-1">Contractor</label>
-                  <select
+                  <MazeSelect
                     value={boqContractorId}
                     onChange={(e) => setBoqContractorId(e.target.value)}
                     className="w-full rounded-md border border-slate-200 px-2.5 py-2 bg-white"
@@ -1596,7 +1597,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                         {c.company_name}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </div>
                 <div>
                   <label className="block font-medium text-slate-600 mb-1">Site Location</label>
@@ -1628,7 +1629,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                     placeholder="Section (e.g. Roofing)"
                     className="rounded-md border border-slate-200 bg-white px-2 py-1.5"
                   />
-                  <select
+                  <MazeSelect
                     value={boqLineSkuId}
                     onChange={(e) => {
                       setBoqLineSkuId(e.target.value);
@@ -1650,7 +1651,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                         {i.item_name}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                   <input
                     type="text"
                     value={boqLineItemName}
@@ -1901,7 +1902,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                 </div>
                 <div>
                   <label className="block font-medium text-slate-600 mb-1">Contractor</label>
-                  <select
+                  <MazeSelect
                     value={qteContractorId}
                     onChange={(e) => setQteContractorId(e.target.value)}
                     className="w-full rounded-md border border-slate-200 px-2.5 py-2 bg-white"
@@ -1912,11 +1913,11 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                         {c.company_name}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </div>
                 <div className="sm:col-span-2">
                   <label className="block font-medium text-slate-600 mb-1">Material (auto-converts units)</label>
-                  <select
+                  <MazeSelect
                     value={qteSkuId}
                     onChange={(e) => {
                       setQteSkuId(e.target.value);
@@ -1936,7 +1937,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                         {i.item_name} ({fmtKes(i.unit_price_minor)}/{i.pricing_unit})
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </div>
                 <div className="sm:col-span-2">
                   <input
@@ -2001,7 +2002,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                 <div>
                   <label className="block font-medium text-slate-600 mb-1">Link Quotation (Optional)</label>
-                  <select
+                  <MazeSelect
                     value={delQuoteId}
                     onChange={(e) => setDelQuoteId(e.target.value)}
                     className="w-full rounded-md border border-slate-200 px-2.5 py-2 bg-white"
@@ -2012,11 +2013,11 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                         {q.quote_no} · {q.project_name || q.contractor_name}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </div>
                 <div>
                   <label className="block font-medium text-slate-600 mb-1">Contractor</label>
-                  <select
+                  <MazeSelect
                     value={delContractorId}
                     onChange={(e) => setDelContractorId(e.target.value)}
                     className="w-full rounded-md border border-slate-200 px-2.5 py-2 bg-white"
@@ -2027,7 +2028,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                         {c.company_name}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </div>
                 <div>
                   <label className="block font-medium text-slate-600 mb-1">Delivery Date</label>
@@ -2040,7 +2041,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                 </div>
                 <div>
                   <label className="block font-medium text-slate-600 mb-1">Window</label>
-                  <select
+                  <MazeSelect
                     value={delWindow}
                     onChange={(e) => setDelWindow(e.target.value as 'MORNING' | 'AFTERNOON' | 'FULL_DAY' | 'EXPRESS')}
                     className="w-full rounded-md border border-slate-200 px-2.5 py-2 bg-white"
@@ -2049,7 +2050,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                     <option value="AFTERNOON">Afternoon</option>
                     <option value="FULL_DAY">Full Day</option>
                     <option value="EXPRESS">Express</option>
-                  </select>
+                  </MazeSelect>
                 </div>
                 <div className="sm:col-span-2">
                   <label className="block font-medium text-slate-600 mb-1">Site Address / Plot No.</label>
@@ -2262,7 +2263,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
             <div className="space-y-2.5 text-xs">
               <div>
                 <label className="block font-medium text-slate-600 mb-1">Material</label>
-                <select
+                <MazeSelect
                   value={supSkuId}
                   onChange={(e) => {
                     setSupSkuId(e.target.value);
@@ -2281,7 +2282,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                       {i.item_name}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
               <input
                 type="text"
@@ -2520,7 +2521,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                 </div>
                 <div className="sm:col-span-2">
                   <label className="block font-medium text-slate-600 mb-1">Material</label>
-                  <select
+                  <MazeSelect
                     value={issSkuId}
                     onChange={(e) => {
                       setIssSkuId(e.target.value);
@@ -2539,7 +2540,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                         {i.item_name}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </div>
                 <input
                   type="text"
@@ -2615,7 +2616,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                 </div>
                 <div>
                   <label className="block font-medium text-slate-600 mb-1">Contractor</label>
-                  <select
+                  <MazeSelect
                     value={clmContractorId}
                     onChange={(e) => setClmContractorId(e.target.value)}
                     className="w-full rounded-md border border-slate-200 px-2.5 py-2 bg-white"
@@ -2626,7 +2627,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                         {c.company_name}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </div>
                 <div>
                   <label className="block font-medium text-slate-600 mb-1">Milestone / Stage</label>
@@ -2669,7 +2670,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                 </div>
                 <div>
                   <label className="block font-medium text-slate-600 mb-1">Settlement Method</label>
-                  <select
+                  <MazeSelect
                     value={clmPayMethod}
                     onChange={(e) => setClmPayMethod(e.target.value as 'credit' | 'mpesa' | 'bank' | 'cash')}
                     className="w-full rounded-md border border-slate-200 px-2.5 py-2 bg-white"
@@ -2678,7 +2679,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                     <option value="mpesa">M-Pesa</option>
                     <option value="bank">Bank Transfer</option>
                     <option value="cash">Cash</option>
-                  </select>
+                  </MazeSelect>
                 </div>
               </div>
               {!isReadOnlyRole && (

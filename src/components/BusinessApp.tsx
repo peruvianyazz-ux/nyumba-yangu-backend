@@ -1,3 +1,4 @@
+import { MazeSelect } from './MazeSelect.tsx';
 import { shouldLockToCounter } from './business/roleSignInModel.ts';
 import { PasswordInput } from './ui/PasswordInput.tsx';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -8185,7 +8186,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   County (Required)
                 </label>
-                <select
+                <MazeSelect
                   value={profile.county}
                   onChange={(e) => {
                     const nextCounty = e.target.value;
@@ -8208,7 +8209,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       {c.name}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
 
               <div>
@@ -8357,7 +8358,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           placeholder="Label (e.g. KCB Wholesale)"
                           className="sm:col-span-3 rounded-lg border border-slate-300 px-2.5 py-1.5"
                         />
-                        <select
+                        <MazeSelect
                           aria-label={`Bank institution ${idx + 1}`}
                           value={
                             KENYA_DEFAULT_BANKS.includes(
@@ -8385,7 +8386,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                             </option>
                           ))}
                           <option value="Other">Other Bank</option>
-                        </select>
+                        </MazeSelect>
                         <input
                           type="text"
                           value={acc.account_number || ''}
@@ -8400,7 +8401,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           placeholder="Account / Till No."
                           className="sm:col-span-3 rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono"
                         />
-                        <select
+                        <MazeSelect
                           aria-label={`Default transfer rail ${idx + 1}`}
                           value={acc.default_rail || 'PesaLink'}
                           onChange={(e) =>
@@ -8420,7 +8421,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                               {rail.id}
                             </option>
                           ))}
-                        </select>
+                        </MazeSelect>
                         <div className="sm:col-span-1 flex justify-end">
                           <button
                             type="button"
@@ -8518,7 +8519,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     Anti-Price-Scraping Visibility
                   </label>
                   <div className="flex flex-wrap items-center gap-2">
-                    <select
+                    <MazeSelect
                       value={profile.price_visibility || 'public'}
                       onChange={(e) =>
                         setProfile((p) => ({
@@ -8531,7 +8532,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       <option value="public">Public Prices (All Shoppers)</option>
                       <option value="promo_only">Stock + Promo Offers Only (Hide Shelf Prices)</option>
                       <option value="geo_radius">Local Radius Only (Hide Outside Catchment)</option>
-                    </select>
+                    </MazeSelect>
                     {(profile.price_visibility || 'public') === 'geo_radius' && (
                       <div className="flex items-center gap-1">
                         <input
@@ -9038,7 +9039,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                             </p>
                           </div>
                           {b2bScopedListings.length > 0 && (
-                            <select
+                            <MazeSelect
                               aria-label="Quick-add from Maze Wholesaler listing"
                               defaultValue=""
                               onChange={(e) => {
@@ -9083,7 +9084,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                   {l.product} — {l.shop_name} (KES {l.promo_price || l.price})
                                 </option>
                               ))}
-                            </select>
+                            </MazeSelect>
                           )}
                         </div>
 
@@ -9117,7 +9118,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                             <label className="block font-semibold text-slate-600 mb-1">
                               Delivery Stage
                             </label>
-                            <select
+                            <MazeSelect
                               value={newPoStatus}
                               onChange={(e) =>
                                 setNewPoStatus(
@@ -9129,13 +9130,13 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                               <option value="ORDERED">Ordered (Sent to Wholesaler)</option>
                               <option value="DISPATCHED">Dispatched (In Transit)</option>
                               <option value="DELIVERED">Delivered (Ready to Verify)</option>
-                            </select>
+                            </MazeSelect>
                           </div>
                           <div>
                             <label className="block font-semibold text-slate-600 mb-1">
                               Expected Payment Terms
                             </label>
-                            <select
+                            <MazeSelect
                               value={newPoPaymentStatus}
                               onChange={(e) =>
                                 setNewPoPaymentStatus(e.target.value as 'paid' | 'credit')
@@ -9144,7 +9145,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                             >
                               <option value="credit">Supplier Credit (AP 2010)</option>
                               <option value="paid">Paid Cash / M-Pesa (1010)</option>
-                            </select>
+                            </MazeSelect>
                           </div>
                           <div>
                             <label className="block font-semibold text-slate-600 mb-1">
@@ -9169,7 +9170,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                 <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                                   Link Existing SKU (optional)
                                 </label>
-                                <select
+                                <MazeSelect
                                   value={it.sku_id}
                                   onChange={(e) => {
                                     const picked = skus.find((s) => s.id === e.target.value);
@@ -9201,7 +9202,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                       {s.name} ({s.units_remaining} {s.unit})
                                     </option>
                                   ))}
-                                </select>
+                                </MazeSelect>
                               </div>
                               <div className="md:col-span-3">
                                 <label className="block text-[11px] font-semibold text-slate-600 mb-1">
@@ -9587,7 +9588,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                           </span>
                                         )}
                                       </div>
-                                      <select
+                                      <MazeSelect
                                         aria-label={`Map ${line.item_name} to Inventory SKU`}
                                         value={line.sku_id}
                                         onChange={(e) =>
@@ -9608,7 +9609,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                             {s.cost_price})
                                           </option>
                                         ))}
-                                      </select>
+                                      </MazeSelect>
                                     </div>
 
                                     <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-xs">
@@ -9771,7 +9772,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                 <label className="block font-semibold text-slate-600 mb-1">
                                   Payment Terms
                                 </label>
-                                <select
+                                <MazeSelect
                                   value={receiveDraftPaymentStatus}
                                   onChange={(e) =>
                                     setReceiveDraftPaymentStatus(
@@ -9790,7 +9791,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                     Pay Later (Supplier Credit)
                                   </option>
                                   <option value="paid">Paid (Cash / M-Pesa)</option>
-                                </select>
+                                </MazeSelect>
                               </div>
                               <div>
                                 <label className="block font-semibold text-slate-600 mb-1">
@@ -10054,7 +10055,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                             placeholder="10:30"
                             className="w-full rounded-lg border border-slate-300 bg-white px-2 py-2 min-h-[38px]"
                           />
-                          <select
+                          <MazeSelect
                             value={dispatchForm.status}
                             onChange={(e) =>
                               setDispatchForm((f) => ({
@@ -10067,7 +10068,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                             <option value="boarding">Boarding</option>
                             <option value="en_route">En Route</option>
                             <option value="arrived">Arrived</option>
-                          </select>
+                          </MazeSelect>
                         </div>
                       </div>
 
@@ -10378,7 +10379,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                               </span>
                             </label>
                             {!row.add_to_skus && (
-                              <select
+                              <MazeSelect
                                 value={row.expense_mode}
                                 onChange={(e) =>
                                   setRestockRows((prev) =>
@@ -10395,7 +10396,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                 <option value="service_consumable">Service Consumables &amp; Tools</option>
                                 <option value="fleet_expense">Fuel, Stage &amp; Maintenance</option>
                                 <option value="event_expense">Event Crew &amp; Operations</option>
-                              </select>
+                              </MazeSelect>
                             )}
                           </div>
 
@@ -10407,7 +10408,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                   : vertical.fields.purchaseItemLabel || 'Supply / Expense Name'}
                               </label>
                               {row.add_to_skus && (
-                                <select
+                                <MazeSelect
                                   value={row.sku_id}
                                   onChange={(e) => {
                                     const sid = e.target.value;
@@ -10436,7 +10437,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                       {s.name} ({s.sku_code})
                                     </option>
                                   ))}
-                                </select>
+                                </MazeSelect>
                               )}
                               {(!row.add_to_skus || !row.sku_id) && (
                                 <input
@@ -10484,7 +10485,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                               <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                                 Category
                               </label>
-                              <select
+                              <MazeSelect
                                 value={row.category}
                                 disabled={Boolean(row.add_to_skus && row.sku_id)}
                                 onChange={(e) =>
@@ -10501,7 +10502,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                     {c}
                                   </option>
                                 ))}
-                              </select>
+                              </MazeSelect>
                             </div>
 
                             <div className="md:col-span-1">
@@ -10591,7 +10592,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                 <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                                   Terms
                                 </label>
-                                <select
+                                <MazeSelect
                                   value={row.payment_status}
                                   onChange={(e) =>
                                     setRestockRows((prev) =>
@@ -10617,7 +10618,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                       ? 'Credit (Starter+)'
                                       : 'Credit'}
                                   </option>
-                                </select>
+                                </MazeSelect>
                               </div>
                             </div>
 
@@ -11303,7 +11304,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                         {selectedSkuIds.length} SKU(s) selected for bulk KRA tax action
                       </span>
                       <div className="flex flex-wrap items-center gap-2">
-                        <select
+                        <MazeSelect
                           value={bulkTaxBand}
                           onChange={(e) => setBulkTaxBand(e.target.value as KraTaxTypeCode)}
                           aria-label="Bulk KRA Tax Band"
@@ -11314,7 +11315,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                               {t.label}
                             </option>
                           ))}
-                        </select>
+                        </MazeSelect>
                         <button
                           type="button"
                           disabled={saving}
@@ -11585,7 +11586,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                     <label className="block text-[11px] font-semibold text-[var(--maze-text-muted)] mb-0.5">
                                       Listing Mode
                                     </label>
-                                    <select
+                                    <MazeSelect
                                       value={row.item_mode || vertical.itemModes[0]}
                                       onChange={(e) =>
                                         setSkuDrafts((prev) =>
@@ -11601,7 +11602,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                           {modeOpt}
                                         </option>
                                       ))}
-                                    </select>
+                                    </MazeSelect>
                                   </div>
                                 )}
 
@@ -11611,7 +11612,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                       {field.label}
                                     </label>
                                     {field.type === 'select' && field.options ? (
-                                      <select
+                                      <MazeSelect
                                         value={row.custom_fields[field.key] || ''}
                                         onChange={(e) => {
                                           const val = e.target.value;
@@ -11634,7 +11635,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                             {opt}
                                           </option>
                                         ))}
-                                      </select>
+                                      </MazeSelect>
                                     ) : (
                                       <input
                                         type={field.type === 'number' ? 'number' : 'text'}
@@ -11706,7 +11707,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                   <label className="block text-[11px] font-semibold text-[var(--maze-text-muted)] mb-0.5">
                                     Category
                                   </label>
-                                  <select
+                                  <MazeSelect
                                     value={row.category}
                                     onChange={(e) =>
                                       setSkuDrafts((prev) =>
@@ -11722,13 +11723,13 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                         {c}
                                       </option>
                                     ))}
-                                  </select>
+                                  </MazeSelect>
                                 </div>
                                 <div>
                                   <label className="block text-[11px] font-semibold text-[var(--maze-text-muted)] mb-0.5">
                                     Unit
                                   </label>
-                                  <select
+                                  <MazeSelect
                                     value={row.unit}
                                     onChange={(e) =>
                                       setSkuDrafts((prev) =>
@@ -11744,7 +11745,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                         {u}
                                       </option>
                                     ))}
-                                  </select>
+                                  </MazeSelect>
                                 </div>
                                 <div>
                                   <label className="block text-[11px] font-semibold text-[var(--maze-text-muted)] mb-0.5">
@@ -11815,7 +11816,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                       </button>
                                     )}
                                   </div>
-                                  <select
+                                  <MazeSelect
                                     value={row.tax_ty_cd}
                                     onChange={(e) =>
                                       setSkuDrafts((prev) =>
@@ -11837,7 +11838,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                         {t.label}
                                       </option>
                                     ))}
-                                  </select>
+                                  </MazeSelect>
                                 </div>
                                 <div className="min-w-0">
                                   <div className="flex flex-wrap items-start justify-between gap-x-2 gap-y-1 mb-1">
@@ -12265,7 +12266,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                       </div>
                                     </td>
                                     <td className="py-1.5 pr-2 space-y-1">
-                                      <select
+                                      <MazeSelect
                                         value={row.category}
                                         onChange={(e) =>
                                           setSkuDrafts((prev) =>
@@ -12281,8 +12282,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                             {c}
                                           </option>
                                         ))}
-                                      </select>
-                                      <select
+                                      </MazeSelect>
+                                      <MazeSelect
                                         value={row.unit}
                                         onChange={(e) =>
                                           setSkuDrafts((prev) =>
@@ -12298,7 +12299,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                             {u}
                                           </option>
                                         ))}
-                                      </select>
+                                      </MazeSelect>
                                     </td>
                                     <td className="py-1.5 pr-2">
                                       <input
@@ -12501,7 +12502,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                               <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
                                                 Listing Mode
                                               </label>
-                                              <select
+                                              <MazeSelect
                                                 value={row.item_mode || vertical.itemModes[0]}
                                                 onChange={(e) =>
                                                   setSkuDrafts((prev) =>
@@ -12519,7 +12520,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                                     {modeOpt}
                                                   </option>
                                                 ))}
-                                              </select>
+                                              </MazeSelect>
                                             </div>
                                           )}
                                           {getVerticalCustomFieldsForItem(
@@ -12531,7 +12532,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                                 {field.label}
                                               </label>
                                               {field.type === 'select' && field.options ? (
-                                                <select
+                                                <MazeSelect
                                                   value={row.custom_fields[field.key] || ''}
                                                   onChange={(e) => {
                                                     const val = e.target.value;
@@ -12557,7 +12558,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                                       {opt}
                                                     </option>
                                                   ))}
-                                                </select>
+                                                </MazeSelect>
                                               ) : (
                                                 <input
                                                   type={field.type === 'number' ? 'number' : 'text'}
@@ -12615,7 +12616,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                                 </button>
                                               )}
                                             </div>
-                                            <select
+                                            <MazeSelect
                                               value={row.tax_ty_cd}
                                               onChange={(e) =>
                                                 setSkuDrafts((prev) =>
@@ -12637,7 +12638,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                                   {t.label}
                                                 </option>
                                               ))}
-                                            </select>
+                                            </MazeSelect>
                                           </div>
                                           <div>
                                             <div className="flex items-center justify-between gap-1 mb-0.5">
@@ -13573,7 +13574,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                       imageUrl={rowSku?.image_url}
                                       size="sm"
                                     />
-                                    <select
+                                    <MazeSelect
                                       value={row.sku_id}
                                       onChange={(e) => {
                                         const sid = e.target.value;
@@ -13615,7 +13616,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                           {formatMoney(s.sell_price)}
                                         </option>
                                       ))}
-                                    </select>
+                                    </MazeSelect>
                                   </div>
                                 </div>
 
@@ -13731,7 +13732,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                     {unitOptionsForRow.length > 1 && (
                                       <label className="inline-flex items-center gap-1 text-slate-600">
                                         <span className="font-semibold">Unit:</span>
-                                        <select
+                                        <MazeSelect
                                           value={rowResolved?.sell_unit || rowSku.unit}
                                           onChange={(e) => {
                                             const nextUnit = e.target.value;
@@ -13763,14 +13764,14 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                               {u}
                                             </option>
                                           ))}
-                                        </select>
+                                        </MazeSelect>
                                       </label>
                                     )}
 
                                     {activeRowVariants.length > 0 && (
                                       <label className="inline-flex items-center gap-1 text-slate-600">
                                         <span className="font-semibold">Variant:</span>
-                                        <select
+                                        <MazeSelect
                                           value={row.variant_id || ''}
                                           onChange={(e) => {
                                             const nextVarId = e.target.value || undefined;
@@ -13804,14 +13805,14 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                               {formatVariantLabel(v) || v.variant_code} (Stock: {v.stock_qty})
                                             </option>
                                           ))}
-                                        </select>
+                                        </MazeSelect>
                                       </label>
                                     )}
 
                                     {availableSerials.length > 0 && (
                                       <label className="inline-flex items-center gap-1 text-slate-600">
                                         <span className="font-semibold">Serial/IMEI:</span>
-                                        <select
+                                        <MazeSelect
                                           value={row.serial_no || ''}
                                           onChange={(e) =>
                                             setSaleRows((prev) =>
@@ -13831,7 +13832,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                               {s.imei_1 ? ` / ${s.imei_1}` : ''}
                                             </option>
                                           ))}
-                                        </select>
+                                        </MazeSelect>
                                       </label>
                                     )}
 
@@ -14129,7 +14130,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                 <div className="flex flex-wrap items-center justify-between gap-2">
                                   <div className="flex flex-wrap items-center gap-2">
                                     <span className="font-bold text-sky-900">PDQ / Terminal:</span>
-                                    <select
+                                    <MazeSelect
                                       aria-label="Select shop PDQ terminal"
                                       value={activeCardTerminal?.id || ''}
                                       onChange={(e) => {
@@ -14157,7 +14158,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                           )
                                         </option>
                                       ))}
-                                    </select>
+                                    </MazeSelect>
                                     <span className="text-[10px] font-mono text-sky-800 bg-white border border-sky-200 px-2 py-0.5 rounded">
                                       KRA 04 · Card
                                     </span>
@@ -14279,7 +14280,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                       <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">
                                         PDQ Bank / Terminal
                                       </label>
-                                      <select
+                                      <MazeSelect
                                         value={cardAcquirer}
                                         onChange={(e) => setCardAcquirer(e.target.value)}
                                         className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-semibold"
@@ -14289,13 +14290,13 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                             {bank}
                                           </option>
                                         ))}
-                                      </select>
+                                      </MazeSelect>
                                     </div>
                                     <div>
                                       <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">
                                         Card Scheme
                                       </label>
-                                      <select
+                                      <MazeSelect
                                         value={cardScheme}
                                         onChange={(e) => setCardScheme(e.target.value)}
                                         className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
@@ -14305,7 +14306,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                             {scheme}
                                           </option>
                                         ))}
-                                      </select>
+                                      </MazeSelect>
                                     </div>
                                     <div>
                                       <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">
@@ -14595,7 +14596,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                     )}
                                   </div>
                                   {configuredBankAccounts.length > 0 ? (
-                                    <select
+                                    <MazeSelect
                                       aria-label="Select configured receiving bank account"
                                       value={selectedBankAccount?.id || ''}
                                       onChange={(e) => {
@@ -14624,9 +14625,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                           {acc.account_number ? ` (${acc.account_number})` : ''}
                                         </option>
                                       ))}
-                                    </select>
+                                    </MazeSelect>
                                   ) : (
-                                    <select
+                                    <MazeSelect
                                       aria-label="Select Kenyan receiving bank"
                                       value={bankAccountLabel}
                                       onChange={(e) => setBankAccountLabel(e.target.value)}
@@ -14645,7 +14646,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                           {bk}
                                         </option>
                                       ))}
-                                    </select>
+                                    </MazeSelect>
                                   )}
                                 </div>
 
@@ -14653,7 +14654,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                   <label className="block font-semibold text-slate-700 mb-1">
                                     Transfer Rail
                                   </label>
-                                  <select
+                                  <MazeSelect
                                     aria-label="Select bank transfer rail"
                                     value={bankTransferRail}
                                     onChange={(e) => {
@@ -14672,7 +14673,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                         {rail.label}
                                       </option>
                                     ))}
-                                  </select>
+                                  </MazeSelect>
                                 </div>
 
                                 <div>
@@ -14821,7 +14822,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                 {sBank > 0 && (
                                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 rounded-lg border border-slate-200 bg-white p-2">
                                     {configuredBankAccounts.length > 0 ? (
-                                      <select
+                                      <MazeSelect
                                         aria-label="Split bank account"
                                         value={selectedBankAccount?.id || ''}
                                         onChange={(e) => {
@@ -14847,9 +14848,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                             {acc.label} · {acc.bank_name}
                                           </option>
                                         ))}
-                                      </select>
+                                      </MazeSelect>
                                     ) : (
-                                      <select
+                                      <MazeSelect
                                         aria-label="Split bank institution"
                                         value={bankAccountLabel}
                                         onChange={(e) => setBankAccountLabel(e.target.value)}
@@ -14860,9 +14861,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                             {bk}
                                           </option>
                                         ))}
-                                      </select>
+                                      </MazeSelect>
                                     )}
-                                    <select
+                                    <MazeSelect
                                       aria-label="Split bank rail"
                                       value={bankTransferRail}
                                       onChange={(e) => {
@@ -14881,7 +14882,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                           {rail.label}
                                         </option>
                                       ))}
-                                    </select>
+                                    </MazeSelect>
                                     <div className="inline-flex rounded-lg border border-slate-300 bg-slate-50 p-0.5">
                                       <button
                                         type="button"
@@ -15867,7 +15868,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           className="w-full"
                         />
                       </div>
-                      <select
+                      <MazeSelect
                         value={marketCounty}
                         onChange={(e) => setMarketCounty(e.target.value)}
                         className="rounded-[6px] border border-[#E5E7EB] px-3 py-2 text-sm bg-[#FFFFFF] min-h-[40px]"
@@ -15878,7 +15879,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                             {c.name}
                           </option>
                         ))}
-                      </select>
+                      </MazeSelect>
                     </div>
 
                     {filteredListings.length === 0 ? (
@@ -16159,7 +16160,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                             <label className="block text-[11px] font-bold text-[#059669]">
                               Auto-fill Price &amp; Product from Inventory SKU (Optional)
                             </label>
-                            <select
+                            <MazeSelect
                               value={adPromoSkuId}
                               onChange={(e) => handleAutofillAdFromSku(e.target.value)}
                               className="w-full rounded-lg border border-emerald-200 bg-white px-2.5 py-1.5 text-xs text-slate-800"
@@ -16173,7 +16174,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                     : ''}
                                 </option>
                               ))}
-                            </select>
+                            </MazeSelect>
                           </div>
                         )}
                         <input
@@ -17211,7 +17212,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2">
-                          <select
+                          <MazeSelect
                             aria-label="Select Shift or Live Report Scope"
                             value={selectedReportShiftId}
                             onChange={(e) => setSelectedReportShiftId(e.target.value)}
@@ -17227,7 +17228,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                 {sh.z_report_seq} · {sh.register_name} ({sh.status}) — {sh.opened_at.slice(0, 10)}
                               </option>
                             ))}
-                          </select>
+                          </MazeSelect>
 
                           <Allow need="shifts.manage"><button
                             type="button"
@@ -19128,7 +19129,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                     </button>
                                   </div>
                                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                                    <select
+                                    <MazeSelect
                                       value={etimsAddonPayMethod}
                                       onChange={(e) =>
                                         setEtimsAddonPayMethod(e.target.value as SubscriptionPaymentMethod)
@@ -19140,7 +19141,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                       <option value="mpesa_manual">Manual M-Pesa</option>
                                       <option value="bank_transfer">Bank Transfer</option>
                                       <option value="cash">Cash (Admin Approval)</option>
-                                    </select>
+                                    </MazeSelect>
                                     {etimsAddonPayMethod === 'mpesa_stk' ? (
                                       <input
                                         type="tel"
@@ -19792,7 +19793,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                 <label className="block font-semibold text-slate-700 mb-1">
                   Settlement Tender
                 </label>
-                <select
+                <MazeSelect
                   aria-label="Repayment tender method"
                   value={repayMethod}
                   onChange={(e) =>
@@ -19803,7 +19804,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   <option value="mpesa">M-Pesa (05)</option>
                   <option value="cash">Cash (01)</option>
                   <option value="bank_transfer">Bank Transfer / PesaLink (06)</option>
-                </select>
+                </MazeSelect>
               </div>
               {repayMethod !== 'cash' && (
                 <div>
@@ -19966,7 +19967,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   <label className="block text-[11px] font-semibold text-slate-700 mb-1">
                     ERP / POS Vendor Connector
                   </label>
-                  <select
+                  <MazeSelect
                     value={profile.erp_connector_type || 'custom_rest'}
                     onChange={(e) =>
                       setProfile((p) => ({
@@ -19981,13 +19982,13 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     <option value="erpnext">ERPNext / Frappe Connector</option>
                     <option value="ms_dynamics">Microsoft Dynamics 365 / NAV</option>
                     <option value="ipay_pesapal">iPay / PesaPal POS Integration</option>
-                  </select>
+                  </MazeSelect>
                 </div>
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-700 mb-1">
                     Batch Sync Interval
                   </label>
-                  <select
+                  <MazeSelect
                     value={String(profile.batch_sync_interval_min ?? 30)}
                     onChange={(e) =>
                       setProfile((p) => ({
@@ -20001,7 +20002,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     <option value="30">Every 30 Minutes (Recommended Default)</option>
                     <option value="60">Every 60 Minutes (Low Bandwidth)</option>
                     <option value="0">Manual CSV / Webhook Only</option>
-                  </select>
+                  </MazeSelect>
                 </div>
               </div>
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
@@ -20164,7 +20165,7 @@ Body:
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">Planner Category</label>
-                  <select
+                  <MazeSelect
                     value={eventPublishForm.category}
                     onChange={(e) =>
                       setEventPublishForm((f) => ({ ...f, category: e.target.value as EventCategory }))
@@ -20177,7 +20178,7 @@ Body:
                     <option value="Sports & Fitness">Sports &amp; Fitness</option>
                     <option value="Community & Charity">Community &amp; Charity</option>
                     <option value="Family & Church">Family &amp; Church</option>
-                  </select>
+                  </MazeSelect>
                 </div>
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">Event Type</label>
@@ -20262,7 +20263,7 @@ Body:
                 </div>
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">County</label>
-                  <select
+                  <MazeSelect
                     value={eventPublishForm.county}
                     onChange={(e) => setEventPublishForm((f) => ({ ...f, county: e.target.value }))}
                     className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
@@ -20272,7 +20273,7 @@ Body:
                         {c.name}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </div>
               </div>
 
@@ -20375,7 +20376,7 @@ Body:
                 <>
                   <div>
                     <label className="block font-semibold text-slate-700 mb-1">Select Event</label>
-                    <select
+                    <MazeSelect
                       value={eventTicketsForm.eventId}
                       onChange={(e) => {
                         const found = ownedEvents.find((ev) => ev.id === e.target.value);
@@ -20391,7 +20392,7 @@ Body:
                           {ev.title} ({ev.event_date})
                         </option>
                       ))}
-                    </select>
+                    </MazeSelect>
                   </div>
 
                   {(() => {
@@ -20534,7 +20535,7 @@ Body:
                 </div>
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">Payment Status</label>
-                  <select
+                  <MazeSelect
                     value={eventCostForm.payment_status}
                     onChange={(e) =>
                       setEventCostForm((f) => ({
@@ -20546,7 +20547,7 @@ Body:
                   >
                     <option value="paid">Paid (Cash / M-Pesa)</option>
                     <option value="credit">Unpaid / Balance Due</option>
-                  </select>
+                  </MazeSelect>
                 </div>
               </div>
 
@@ -20936,7 +20937,7 @@ Body:
                   <label className="block font-medium text-[#111827] mb-1">
                     Fulfillment Preference
                   </label>
-                  <select
+                  <MazeSelect
                     value={restockOrderFulfillment}
                     onChange={(e) => setRestockOrderFulfillment(e.target.value)}
                     className="w-full rounded-[6px] border border-[#E5E7EB] bg-[#FFFFFF] px-3 py-2 text-sm min-h-[40px]"
@@ -20944,7 +20945,7 @@ Body:
                     <option value="Depot Pickup">Depot Pickup</option>
                     <option value="Wholesaler Van Delivery">Wholesaler Van Delivery</option>
                     <option value="Courier / Lorry Dispatch">Courier / Lorry Dispatch</option>
-                  </select>
+                  </MazeSelect>
                 </div>
               </div>
 
@@ -20952,7 +20953,7 @@ Body:
                 <label className="block font-medium text-[#111827] mb-1">
                   Planned Direct Settlement Terms
                 </label>
-                <select
+                <MazeSelect
                   value={restockOrderPaymentStatus}
                   onChange={(e) =>
                     setRestockOrderPaymentStatus(e.target.value as 'paid' | 'credit')
@@ -20961,7 +20962,7 @@ Body:
                 >
                   <option value="credit">Pay on Delivery / Supplier Credit</option>
                   <option value="paid">M-Pesa / Bank / Cash on Order</option>
-                </select>
+                </MazeSelect>
               </div>
 
               <div>

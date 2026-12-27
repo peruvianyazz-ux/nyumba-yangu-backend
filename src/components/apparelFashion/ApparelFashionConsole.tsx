@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -480,7 +481,7 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
                 <label className="block text-[11px] font-semibold text-[#475569] mb-1">
                   Branch / Store Location
                 </label>
-                <select
+                <MazeSelect
                   value={gridBranchId}
                   onChange={(e) => setGridBranchId(e.target.value)}
                   className="w-full rounded-[8px] border border-[#CBD5E1] px-2.5 py-1.5 text-xs bg-white"
@@ -490,13 +491,13 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
                       {b.name} ({b.code})
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
               <div>
                 <label className="block text-[11px] font-semibold text-[#475569] mb-1">
                   Product SKU
                 </label>
-                <select
+                <MazeSelect
                   value={gridSkuId}
                   onChange={(e) => setGridSkuId(e.target.value)}
                   className="w-full rounded-[8px] border border-[#CBD5E1] px-2.5 py-1.5 text-xs bg-white"
@@ -510,7 +511,7 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
                       </option>
                     ))
                   )}
-                </select>
+                </MazeSelect>
               </div>
               <div>
                 <label className="block text-[11px] font-semibold text-[#475569] mb-1">
@@ -562,7 +563,7 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
                 <label className="block text-[11px] font-semibold text-[#475569] mb-1">
                   Collection Tag
                 </label>
-                <select
+                <MazeSelect
                   value={gridCollectionId}
                   onChange={(e) => setGridCollectionId(e.target.value)}
                   className="w-full rounded-[8px] border border-[#CBD5E1] px-2.5 py-1.5 text-xs bg-white"
@@ -573,7 +574,7 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
                       {c.name} ({c.season_name})
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div>
@@ -768,7 +769,7 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
                 placeholder="Style Tag (e.g. Resortwear / Bridal)"
                 className="rounded-[8px] border border-[#CBD5E1] px-2.5 py-1.5 text-xs"
               />
-              <select
+              <MazeSelect
                 value={colStatus}
                 onChange={(e) => setColStatus(e.target.value as FashionCollectionStatus)}
                 className="rounded-[8px] border border-[#CBD5E1] px-2.5 py-1.5 text-xs bg-white"
@@ -777,7 +778,7 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
                 <option value="ACTIVE">ACTIVE</option>
                 <option value="CLEARANCE">CLEARANCE</option>
                 <option value="ARCHIVED">ARCHIVED</option>
-              </select>
+              </MazeSelect>
               <input
                 type="number"
                 value={colTargetPct}
@@ -856,7 +857,7 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
                 placeholder="Rule Name (e.g. End of Season 25% Off)"
                 className="rounded-[8px] border border-[#CBD5E1] px-2.5 py-1.5 text-xs"
               />
-              <select
+              <MazeSelect
                 value={mdScope}
                 onChange={(e) => setMdScope(e.target.value as FashionMarkdownScope)}
                 className="rounded-[8px] border border-[#CBD5E1] px-2.5 py-1.5 text-xs bg-white"
@@ -864,10 +865,10 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
                 <option value="COLLECTION">By Collection</option>
                 <option value="SKU">Single SKU</option>
                 <option value="CATEGORY">By Category</option>
-              </select>
+              </MazeSelect>
 
               {mdScope === 'COLLECTION' && (
-                <select
+                <MazeSelect
                   value={mdCollectionId}
                   onChange={(e) => setMdCollectionId(e.target.value)}
                   className="rounded-[8px] border border-[#CBD5E1] px-2.5 py-1.5 text-xs bg-white sm:col-span-2"
@@ -878,10 +879,10 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
                       {c.name} ({c.season_name})
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               )}
               {mdScope === 'SKU' && (
-                <select
+                <MazeSelect
                   value={mdSkuId}
                   onChange={(e) => setMdSkuId(e.target.value)}
                   className="rounded-[8px] border border-[#CBD5E1] px-2.5 py-1.5 text-xs bg-white sm:col-span-2"
@@ -892,7 +893,7 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
                       {s.name} ({s.sku_code})
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               )}
               {mdScope === 'CATEGORY' && (
                 <input
@@ -904,14 +905,14 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
                 />
               )}
 
-              <select
+              <MazeSelect
                 value={mdType}
                 onChange={(e) => setMdType(e.target.value as FashionMarkdownType)}
                 className="rounded-[8px] border border-[#CBD5E1] px-2.5 py-1.5 text-xs bg-white"
               >
                 <option value="PERCENT_BPS">% Discount</option>
                 <option value="FIXED_PRICE_MINOR">Fixed Promo Price (KES)</option>
-              </select>
+              </MazeSelect>
               {mdType === 'PERCENT_BPS' ? (
                 <input
                   type="number"
@@ -1035,7 +1036,7 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
               <label className="block text-[11px] font-semibold text-[#475569] mb-1">
                 Product SKU
               </label>
-              <select
+              <MazeSelect
                 value={specSkuId}
                 onChange={(e) => setSpecSkuId(e.target.value)}
                 className="w-full rounded-[8px] border border-[#CBD5E1] px-2.5 py-1.5 text-xs bg-white"
@@ -1045,7 +1046,7 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
                     {s.name} ({s.sku_code})
                   </option>
                 ))}
-              </select>
+              </MazeSelect>
             </div>
             <div>
               <label className="block text-[11px] font-semibold text-[#475569] mb-1">
@@ -1383,7 +1384,7 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
                 placeholder="Deposit Paid (KES)"
                 className="rounded-[8px] border border-[#CBD5E1] px-2.5 py-1.5 text-xs font-mono"
               />
-              <select
+              <MazeSelect
                 value={coPayMethod}
                 onChange={(e) => setCoPayMethod(e.target.value as FashionPaymentMethod)}
                 className="rounded-[8px] border border-[#CBD5E1] px-2.5 py-1.5 text-xs bg-white"
@@ -1391,7 +1392,7 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
                 <option value="mpesa">M-Pesa</option>
                 <option value="cash">Cash</option>
                 <option value="bank">Bank Transfer</option>
-              </select>
+              </MazeSelect>
               <input
                 type="date"
                 value={coDueDate}
@@ -1559,7 +1560,7 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
                 placeholder="Labour Charge KES"
                 className="rounded-[8px] border border-[#CBD5E1] px-2.5 py-1.5 text-xs font-mono"
               />
-              <select
+              <MazeSelect
                 value={repPayMethod}
                 onChange={(e) => setRepPayMethod(e.target.value as FashionPaymentMethod)}
                 className="rounded-[8px] border border-[#CBD5E1] px-2.5 py-1.5 text-xs bg-white"
@@ -1567,7 +1568,7 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
                 <option value="mpesa">M-Pesa</option>
                 <option value="cash">Cash</option>
                 <option value="bank">Bank Transfer</option>
-              </select>
+              </MazeSelect>
               <input
                 type="date"
                 value={repPromisedDate}
@@ -1669,7 +1670,7 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
               Customer Reservations &amp; Branch Layaway Holds
             </h4>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <select
+              <MazeSelect
                 value={resBranchId}
                 onChange={(e) => setResBranchId(e.target.value)}
                 className="rounded-[8px] border border-[#CBD5E1] px-2.5 py-1.5 text-xs bg-white"
@@ -1679,8 +1680,8 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
                     Hold at: {b.name}
                   </option>
                 ))}
-              </select>
-              <select
+              </MazeSelect>
+              <MazeSelect
                 value={resSkuId}
                 onChange={(e) => setResSkuId(e.target.value)}
                 className="rounded-[8px] border border-[#CBD5E1] px-2.5 py-1.5 text-xs bg-white"
@@ -1690,8 +1691,8 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
                     {s.name} ({s.sku_code})
                   </option>
                 ))}
-              </select>
-              <select
+              </MazeSelect>
+              <MazeSelect
                 value={resVariantId}
                 onChange={(e) => setResVariantId(e.target.value)}
                 className="rounded-[8px] border border-[#CBD5E1] px-2.5 py-1.5 text-xs bg-white sm:col-span-2"
@@ -1705,7 +1706,7 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
                       {v.stock_qty - v.reserved_qty}
                     </option>
                   ))}
-              </select>
+              </MazeSelect>
               <input
                 type="text"
                 value={resCustomer}
@@ -1847,7 +1848,7 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
               Item-Level Insurance &amp; Valuation Records
             </h4>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <select
+              <MazeSelect
                 value={valSkuId}
                 onChange={(e) => setValSkuId(e.target.value)}
                 className="rounded-[8px] border border-[#CBD5E1] px-2.5 py-1.5 text-xs bg-white sm:col-span-2"
@@ -1857,7 +1858,7 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
                     {s.name} ({s.sku_code})
                   </option>
                 ))}
-              </select>
+              </MazeSelect>
               <input
                 type="text"
                 value={valSerialCert}
@@ -2083,7 +2084,7 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
               High-Value Stock Control (Approval-Gated Adjustments)
             </h4>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
-              <select
+              <MazeSelect
                 value={adjBranchId}
                 onChange={(e) => setAdjBranchId(e.target.value)}
                 className="rounded-[8px] border border-[#CBD5E1] px-2.5 py-1.5 text-xs bg-white"
@@ -2093,8 +2094,8 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
                     {b.name}
                   </option>
                 ))}
-              </select>
-              <select
+              </MazeSelect>
+              <MazeSelect
                 value={adjSkuId}
                 onChange={(e) => setAdjSkuId(e.target.value)}
                 className="rounded-[8px] border border-[#CBD5E1] px-2.5 py-1.5 text-xs bg-white lg:col-span-2"
@@ -2104,8 +2105,8 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
                     {s.name} ({s.sku_code})
                   </option>
                 ))}
-              </select>
-              <select
+              </MazeSelect>
+              <MazeSelect
                 value={adjVariantId}
                 onChange={(e) => setAdjVariantId(e.target.value)}
                 className="rounded-[8px] border border-[#CBD5E1] px-2.5 py-1.5 text-xs bg-white"
@@ -2118,7 +2119,7 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
                       {v.variant_code}
                     </option>
                   ))}
-              </select>
+              </MazeSelect>
               <input
                 type="number"
                 value={adjQtyDelta}

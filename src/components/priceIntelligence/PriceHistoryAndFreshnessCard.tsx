@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import React, { useEffect, useState } from 'react';
 import {
   ArrowDownRight,
@@ -192,7 +193,7 @@ export const PriceHistoryAndFreshnessCard: React.FC<PriceHistoryAndFreshnessCard
           <label htmlFor="pi-sort-mode" className="text-[11px] text-slate-500">
             Organic sort:
           </label>
-          <select
+          <MazeSelect
             id="pi-sort-mode"
             value={sortMode}
             onChange={(e) =>
@@ -203,7 +204,7 @@ export const PriceHistoryAndFreshnessCard: React.FC<PriceHistoryAndFreshnessCard
             <option value="freshness_adjusted_price">Freshness-adjusted price</option>
             <option value="raw_price">Quoted price</option>
             <option value="freshest">Most recently updated</option>
-          </select>
+          </MazeSelect>
         </div>
       </div>
 

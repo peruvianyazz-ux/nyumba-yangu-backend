@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
@@ -502,7 +503,7 @@ export const TaxComplianceConsole: React.FC<TaxComplianceConsoleProps> = ({
             </h4>
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">Tax Category</label>
-              <select
+              <MazeSelect
                 value={rateCatId}
                 onChange={(e) => setRateCatId(e.target.value)}
                 disabled={isReadOnlyRole}
@@ -513,7 +514,7 @@ export const TaxComplianceConsole: React.FC<TaxComplianceConsoleProps> = ({
                     {c.code} — {c.name}
                   </option>
                 ))}
-              </select>
+              </MazeSelect>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <div>
@@ -542,7 +543,7 @@ export const TaxComplianceConsole: React.FC<TaxComplianceConsoleProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">Method</label>
-                <select
+                <MazeSelect
                   value={rateMethod}
                   onChange={(e) => setRateMethod(e.target.value as TaxCalculationMethod)}
                   disabled={isReadOnlyRole}
@@ -551,7 +552,7 @@ export const TaxComplianceConsole: React.FC<TaxComplianceConsoleProps> = ({
                   <option value="PERCENTAGE">PERCENTAGE</option>
                   <option value="SPECIFIC_PER_UNIT">SPECIFIC_PER_UNIT</option>
                   <option value="COMPOUND">COMPOUND</option>
-                </select>
+                </MazeSelect>
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">Effective From</label>
@@ -578,7 +579,7 @@ export const TaxComplianceConsole: React.FC<TaxComplianceConsoleProps> = ({
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">Verification</label>
-                <select
+                <MazeSelect
                   value={rateStatus}
                   onChange={(e) => setRateStatus(e.target.value as TaxVerificationStatus)}
                   disabled={isReadOnlyRole}
@@ -586,7 +587,7 @@ export const TaxComplianceConsole: React.FC<TaxComplianceConsoleProps> = ({
                 >
                   <option value="NEEDS_VERIFICATION">NEEDS_VERIFICATION</option>
                   <option value="VERIFIED">VERIFIED</option>
-                </select>
+                </MazeSelect>
               </div>
             </div>
             <label className="flex items-center gap-2 text-xs text-slate-700">
@@ -640,7 +641,7 @@ export const TaxComplianceConsole: React.FC<TaxComplianceConsoleProps> = ({
             </p>
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">Product SKU</label>
-              <select
+              <MazeSelect
                 value={clsSkuId}
                 onChange={(e) => setClsSkuId(e.target.value)}
                 disabled={isReadOnlyRole}
@@ -651,12 +652,12 @@ export const TaxComplianceConsole: React.FC<TaxComplianceConsoleProps> = ({
                     {s.name} ({s.sku_code})
                   </option>
                 ))}
-              </select>
+              </MazeSelect>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">VAT Supply Category</label>
-                <select
+                <MazeSelect
                   value={clsCatId}
                   onChange={(e) => setClsCatId(e.target.value)}
                   disabled={isReadOnlyRole}
@@ -669,11 +670,11 @@ export const TaxComplianceConsole: React.FC<TaxComplianceConsoleProps> = ({
                         {c.name}
                       </option>
                     ))}
-                </select>
+                </MazeSelect>
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">Excise Category (Optional)</label>
-                <select
+                <MazeSelect
                   value={clsExciseCatId}
                   onChange={(e) => setClsExciseCatId(e.target.value)}
                   disabled={isReadOnlyRole}
@@ -687,13 +688,13 @@ export const TaxComplianceConsole: React.FC<TaxComplianceConsoleProps> = ({
                         {c.name}
                       </option>
                     ))}
-                </select>
+                </MazeSelect>
               </div>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">WHT Category</label>
-                <select
+                <MazeSelect
                   value={clsWhtCatId}
                   onChange={(e) => setClsWhtCatId(e.target.value)}
                   disabled={isReadOnlyRole}
@@ -707,7 +708,7 @@ export const TaxComplianceConsole: React.FC<TaxComplianceConsoleProps> = ({
                         {c.name}
                       </option>
                     ))}
-                </select>
+                </MazeSelect>
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">Effective From</label>
@@ -721,7 +722,7 @@ export const TaxComplianceConsole: React.FC<TaxComplianceConsoleProps> = ({
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">Verification</label>
-                <select
+                <MazeSelect
                   value={clsStatus}
                   onChange={(e) => setClsStatus(e.target.value as TaxVerificationStatus)}
                   disabled={isReadOnlyRole}
@@ -729,7 +730,7 @@ export const TaxComplianceConsole: React.FC<TaxComplianceConsoleProps> = ({
                 >
                   <option value="VERIFIED">VERIFIED</option>
                   <option value="NEEDS_VERIFICATION">NEEDS_VERIFICATION</option>
-                </select>
+                </MazeSelect>
               </div>
             </div>
             <label className="flex items-center gap-2 text-xs text-slate-700">
@@ -777,7 +778,7 @@ export const TaxComplianceConsole: React.FC<TaxComplianceConsoleProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">Exemption Type</label>
-                <select
+                <MazeSelect
                   value={exType}
                   onChange={(e) => setExType(e.target.value as TaxExemptionType)}
                   disabled={isReadOnlyRole}
@@ -787,7 +788,7 @@ export const TaxComplianceConsole: React.FC<TaxComplianceConsoleProps> = ({
                   <option value="PRODUCT">PRODUCT</option>
                   <option value="CERTIFICATE">CERTIFICATE</option>
                   <option value="TRANSACTION">TRANSACTION</option>
-                </select>
+                </MazeSelect>
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">Subject ID / SKU / Customer</label>
@@ -848,7 +849,7 @@ export const TaxComplianceConsole: React.FC<TaxComplianceConsoleProps> = ({
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">Status</label>
-                <select
+                <MazeSelect
                   value={exStatus}
                   onChange={(e) => setExStatus(e.target.value as TaxVerificationStatus)}
                   disabled={isReadOnlyRole}
@@ -856,7 +857,7 @@ export const TaxComplianceConsole: React.FC<TaxComplianceConsoleProps> = ({
                 >
                   <option value="VERIFIED">VERIFIED</option>
                   <option value="NEEDS_VERIFICATION">NEEDS_VERIFICATION</option>
-                </select>
+                </MazeSelect>
               </div>
             </div>
             <button
@@ -1191,20 +1192,20 @@ export const TaxComplianceConsole: React.FC<TaxComplianceConsoleProps> = ({
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">Direction</label>
-                <select
+                <MazeSelect
                   value={txDir}
                   onChange={(e) => setTxDir(e.target.value as TaxDirection)}
                   className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
                 >
                   <option value="OUTPUT">OUTPUT (Sales)</option>
                   <option value="INPUT">INPUT (Purchase)</option>
-                </select>
+                </MazeSelect>
               </div>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">Adjustment</label>
-                <select
+                <MazeSelect
                   value={txAdj}
                   onChange={(e) => setTxAdj(e.target.value as TaxAdjustmentKind)}
                   className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
@@ -1212,11 +1213,11 @@ export const TaxComplianceConsole: React.FC<TaxComplianceConsoleProps> = ({
                   <option value="NONE">Standard Doc</option>
                   <option value="CREDIT_NOTE">Credit Note</option>
                   <option value="DEBIT_NOTE">Debit Note</option>
-                </select>
+                </MazeSelect>
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">Product SKU</label>
-                <select
+                <MazeSelect
                   value={txSkuId}
                   onChange={(e) => setTxSkuId(e.target.value)}
                   className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
@@ -1226,7 +1227,7 @@ export const TaxComplianceConsole: React.FC<TaxComplianceConsoleProps> = ({
                       {s.name}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">

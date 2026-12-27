@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { t } from '../../lib/i18n';
@@ -739,7 +740,7 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
                 </div>
 
                 {ordChannel === 'DINE_IN' && (
-                  <select
+                  <MazeSelect
                     value={ordTableId}
                     onChange={(e) => setOrdTableId(e.target.value)}
                     className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs bg-white"
@@ -750,7 +751,7 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
                         {t.table_code} · {t.zone} ({t.status})
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 )}
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -809,7 +810,7 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
                 )}
 
                 <div className="grid grid-cols-12 gap-2">
-                  <select
+                  <MazeSelect
                     value={ordRecipeId}
                     onChange={(e) => {
                       setOrdRecipeId(e.target.value);
@@ -823,8 +824,8 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
                         {r.dish_name} ({fmtKes(r.menu_price_minor)})
                       </option>
                     ))}
-                  </select>
-                  <select
+                  </MazeSelect>
+                  <MazeSelect
                     value={ordComboId}
                     onChange={(e) => {
                       setOrdComboId(e.target.value);
@@ -838,7 +839,7 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
                         {c.name} ({fmtKes(c.combo_price_minor)})
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                   <input
                     type="number"
                     min="1"
@@ -907,7 +908,7 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
                     Settle &amp; Deduct Now
                   </label>
                   {ordSettleNow && (
-                    <select
+                    <MazeSelect
                       value={ordPayMethod}
                       onChange={(e) => setOrdPayMethod(e.target.value as FoodPaymentMethod)}
                       className="px-2.5 py-1 rounded-lg border border-slate-200 text-xs bg-white"
@@ -916,7 +917,7 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
                       <option value="cash">Cash</option>
                       <option value="bank">Bank / Card</option>
                       <option value="credit">{t('vocab.creditDebt')}</option>
-                    </select>
+                    </MazeSelect>
                   )}
                 </div>
 
@@ -1022,7 +1023,7 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
                           </button></Allow>
                         </div>
                         <div className="flex items-center gap-1.5">
-                          <select
+                          <MazeSelect
                             value={settleMethods[ord.id] || 'mpesa'}
                             onChange={(e) =>
                               setSettleMethods((p) => ({
@@ -1036,7 +1037,7 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
                             <option value="cash">Cash</option>
                             <option value="bank">Bank / Card</option>
                             <option value="credit">Credit</option>
-                          </select>
+                          </MazeSelect>
                           <Allow need="sales.create"><button
                             type="button"
                             disabled={busy}
@@ -1209,7 +1210,7 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
                 <div className="pt-2 border-t border-slate-100 space-y-2">
                   <p className="text-[11px] font-bold text-slate-700">Ingredients</p>
                   <div className="grid grid-cols-12 gap-1.5">
-                    <select
+                    <MazeSelect
                       value={rcpIngSkuId}
                       onChange={(e) => setRcpIngSkuId(e.target.value)}
                       className="col-span-6 px-2 py-1.5 rounded border border-slate-200 text-xs bg-white"
@@ -1220,7 +1221,7 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
                           {s.name}
                         </option>
                       ))}
-                    </select>
+                    </MazeSelect>
                     {!rcpIngSkuId && (
                       <input
                         value={rcpIngName}
@@ -1308,7 +1309,7 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
                     placeholder="Price +KES"
                     className="px-2.5 py-1.5 rounded border border-slate-200 text-xs"
                   />
-                  <select
+                  <MazeSelect
                     value={modSkuId}
                     onChange={(e) => setModSkuId(e.target.value)}
                     className="px-2 py-1.5 rounded border border-slate-200 text-xs bg-white"
@@ -1319,7 +1320,7 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
                         {s.name}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </div>
                 {modSkuId && (
                   <input
@@ -1461,7 +1462,7 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
                   placeholder="Party Size"
                   className="px-2.5 py-1.5 rounded border border-slate-200 text-xs"
                 />
-                <select
+                <MazeSelect
                   value={resTableId}
                   onChange={(e) => setResTableId(e.target.value)}
                   className="px-2.5 py-1.5 rounded border border-slate-200 text-xs bg-white"
@@ -1472,7 +1473,7 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
                       {t.table_code} ({t.seats} seats)
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
                 <button type="submit" disabled={busy} className="sm:col-span-2 py-1.5 rounded-lg bg-[#0F5132] text-white text-xs font-semibold">
                   Book Table
                 </button>
@@ -1524,7 +1525,7 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
                   onChange={(e) => setDmDate(e.target.value)}
                   className="px-2.5 py-1.5 rounded border border-slate-200 text-xs"
                 />
-                <select
+                <MazeSelect
                   value={dmPart}
                   onChange={(e) => setDmPart(e.target.value as FoodDayPart)}
                   className="px-2.5 py-1.5 rounded border border-slate-200 text-xs bg-white"
@@ -1533,14 +1534,14 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
                   <option value="BREAKFAST">Breakfast</option>
                   <option value="LUNCH">Lunch</option>
                   <option value="DINNER">Dinner</option>
-                </select>
+                </MazeSelect>
                 <input
                   value={dmTitle}
                   onChange={(e) => setDmTitle(e.target.value)}
                   placeholder="Menu Title"
                   className="sm:col-span-2 px-2.5 py-1.5 rounded border border-slate-200 text-xs"
                 />
-                <select
+                <MazeSelect
                   value={dmRecipeId}
                   onChange={(e) => setDmRecipeId(e.target.value)}
                   className="px-2.5 py-1.5 rounded border border-slate-200 text-xs bg-white"
@@ -1551,7 +1552,7 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
                       {r.dish_name}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
                 <input
                   type="number"
                   value={dmPlanned}
@@ -1610,7 +1611,7 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
                   placeholder="Staff Name *"
                   className="px-2.5 py-1.5 rounded border border-slate-200 text-xs"
                 />
-                <select
+                <MazeSelect
                   value={shfRole}
                   onChange={(e) => setShfRole(e.target.value as FoodStaffRoleStation)}
                   className="px-2.5 py-1.5 rounded border border-slate-200 text-xs bg-white"
@@ -1621,7 +1622,7 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
                   <option value="WAITER">Waiter</option>
                   <option value="CASHIER">Cashier</option>
                   <option value="RIDER">Delivery Rider</option>
-                </select>
+                </MazeSelect>
                 <input
                   type="date"
                   value={shfDate}
@@ -1679,7 +1680,7 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
             </h3>
             {!isReadOnlyRole && (
               <Allow need="inventory.adjust"><form onSubmit={handleRecordWastage} className="grid grid-cols-1 sm:grid-cols-2 gap-2 pb-3 border-b border-slate-100">
-                <select
+                <MazeSelect
                   value={wstSkuId}
                   onChange={(e) => setWstSkuId(e.target.value)}
                   className="px-2.5 py-1.5 rounded border border-slate-200 text-xs bg-white"
@@ -1690,8 +1691,8 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
                       {s.name}
                     </option>
                   ))}
-                </select>
-                <select
+                </MazeSelect>
+                <MazeSelect
                   value={wstReason}
                   onChange={(e) => setWstReason(e.target.value as FoodWastageReasonCode)}
                   className="px-2.5 py-1.5 rounded border border-slate-200 text-xs bg-white"
@@ -1701,7 +1702,7 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
                   <option value="CUSTOMER_RETURN">Customer Return</option>
                   <option value="DROPPED">Dropped / Spilled</option>
                   <option value="EXPIRED">Expired</option>
-                </select>
+                </MazeSelect>
                 {!wstSkuId && (
                   <input
                     value={wstName}

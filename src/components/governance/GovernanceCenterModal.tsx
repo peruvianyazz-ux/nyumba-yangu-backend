@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
@@ -744,7 +745,7 @@ export const GovernanceCenterModal: React.FC<GovernanceCenterModalProps> = ({
                     <h3 className="text-xs font-bold text-slate-900">
                       Supplier Invoices (Unpayable Until Approved)
                     </h3>
-                    <select
+                    <MazeSelect
                       aria-label="Supplier invoice payment method"
                       value={invPayMethod}
                       onChange={(e) =>
@@ -755,7 +756,7 @@ export const GovernanceCenterModal: React.FC<GovernanceCenterModalProps> = ({
                       <option value="mpesa">Pay via M-Pesa</option>
                       <option value="bank_transfer">Pay via Bank</option>
                       <option value="cash">Pay via Cash</option>
-                    </select>
+                    </MazeSelect>
                   </div>
                   <form onSubmit={handleCreateSupplierInvoice} className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                     <input
@@ -919,7 +920,7 @@ export const GovernanceCenterModal: React.FC<GovernanceCenterModalProps> = ({
 
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-700 mb-1">Flow</label>
-                  <select
+                  <MazeSelect
                     value={ruleFlow}
                     onChange={(e) => {
                       const nextFlow = e.target.value as RuleFlow;
@@ -937,7 +938,7 @@ export const GovernanceCenterModal: React.FC<GovernanceCenterModalProps> = ({
                     <option value="stock_adjustment">stock_adjustment (Stock Adjustment)</option>
                     <option value="supplier_invoice_payment">supplier_invoice_payment</option>
                     <option value="expense">expense (Expense Approval)</option>
-                  </select>
+                  </MazeSelect>
                 </div>
 
                 <div>
@@ -971,7 +972,7 @@ export const GovernanceCenterModal: React.FC<GovernanceCenterModalProps> = ({
                     <label className="block text-[11px] font-semibold text-slate-700 mb-1">
                       Op
                     </label>
-                    <select
+                    <MazeSelect
                       value={ruleOp}
                       onChange={(e) => setRuleOp(e.target.value as RuleOperator)}
                       className="w-full px-2 py-1.5 rounded-lg border border-slate-200 text-xs font-mono bg-white"
@@ -982,7 +983,7 @@ export const GovernanceCenterModal: React.FC<GovernanceCenterModalProps> = ({
                       <option value="lte">&lt;= (lte)</option>
                       <option value="eq">= (eq)</option>
                       <option value="neq">!= (neq)</option>
-                    </select>
+                    </MazeSelect>
                   </div>
                 </div>
 
@@ -1016,7 +1017,7 @@ export const GovernanceCenterModal: React.FC<GovernanceCenterModalProps> = ({
                     <label className="block text-[11px] font-semibold text-slate-700 mb-1">
                       Action
                     </label>
-                    <select
+                    <MazeSelect
                       value={ruleAction}
                       onChange={(e) => setRuleAction(e.target.value as RuleAction)}
                       className="w-full px-2 py-1.5 rounded-lg border border-slate-200 text-xs bg-white"
@@ -1024,7 +1025,7 @@ export const GovernanceCenterModal: React.FC<GovernanceCenterModalProps> = ({
                       <option value="require_approval">require_approval</option>
                       <option value="block">block</option>
                       <option value="flag">flag</option>
-                    </select>
+                    </MazeSelect>
                   </div>
                   <div>
                     <label className="block text-[11px] font-semibold text-slate-700 mb-1">

@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
@@ -373,7 +374,7 @@ export const FulfillmentConsole: React.FC<FulfillmentConsoleProps> = ({
             >
               <div>
                 <label className="block text-[11px] font-semibold text-slate-600 mb-1">SKU</label>
-                <select
+                <MazeSelect
                   value={pickSkuId}
                   onChange={(e) => setPickSkuId(e.target.value)}
                   className="w-full rounded-lg border border-slate-200 px-2.5 py-2 text-xs"
@@ -384,7 +385,7 @@ export const FulfillmentConsole: React.FC<FulfillmentConsoleProps> = ({
                       {s.name} ({s.units_remaining} {s.unit})
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
               <div>
                 <label className="block text-[11px] font-semibold text-slate-600 mb-1">Qty</label>
@@ -526,7 +527,7 @@ export const FulfillmentConsole: React.FC<FulfillmentConsoleProps> = ({
             >
               <div>
                 <label className="block text-[11px] font-semibold text-slate-600 mb-1">Pack List</label>
-                <select
+                <MazeSelect
                   value={dnPackId}
                   onChange={(e) => setDnPackId(e.target.value)}
                   className="w-full rounded-lg border border-slate-200 px-2.5 py-2 text-xs"
@@ -537,7 +538,7 @@ export const FulfillmentConsole: React.FC<FulfillmentConsoleProps> = ({
                       {pc.pack_no} ({pc.customer_name || 'Order'})
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
               <div>
                 <label className="block text-[11px] font-semibold text-slate-600 mb-1">Recipient</label>
@@ -598,7 +599,7 @@ export const FulfillmentConsole: React.FC<FulfillmentConsoleProps> = ({
             >
               <div>
                 <label className="block text-[11px] font-semibold text-slate-700 mb-1">Dispatch Event</label>
-                <select
+                <MazeSelect
                   value={trackEvent}
                   onChange={(e) => setTrackEvent(e.target.value as DispatchEventType)}
                   className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs"
@@ -609,7 +610,7 @@ export const FulfillmentConsole: React.FC<FulfillmentConsoleProps> = ({
                   <option value="DELIVERED">Delivered (POD)</option>
                   <option value="FAILED_ATTEMPT">Failed Attempt</option>
                   <option value="RETURNED">Returned to Warehouse</option>
-                </select>
+                </MazeSelect>
               </div>
               <div>
                 <label className="block text-[11px] font-semibold text-slate-700 mb-1">Location / Hub</label>

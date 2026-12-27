@@ -1,3 +1,4 @@
+import { MazeSelect } from './MazeSelect.tsx';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
@@ -326,7 +327,7 @@ export const WholesaleDeskPanel: React.FC<WholesaleDeskPanelProps> = ({
                     <label className="block text-xs font-semibold text-slate-700 mb-1">
                       Wholesale Case / Bale / Pallet Line
                     </label>
-                    <select
+                    <MazeSelect
                       aria-label="Select wholesale SKU"
                       value={selectedSku?.id || ''}
                       onChange={(e) => {
@@ -340,7 +341,7 @@ export const WholesaleDeskPanel: React.FC<WholesaleDeskPanelProps> = ({
                           {s.name} — {formatMoney(s.sell_price)}/{s.unit || 'carton'} ({formatQty(s.units_remaining)} in stock)
                         </option>
                       ))}
-                    </select>
+                    </MazeSelect>
                   </div>
 
                   <div>
@@ -651,7 +652,7 @@ export const WholesaleDeskPanel: React.FC<WholesaleDeskPanelProps> = ({
                   />
                 </div>
                 <div className="flex flex-wrap items-center gap-2.5">
-                  <select
+                  <MazeSelect
                     aria-label="Select SKU for van loadout"
                     value={vanSkuId || selectedSku?.id || ''}
                     onChange={(e) => setVanSkuId(e.target.value)}
@@ -662,7 +663,7 @@ export const WholesaleDeskPanel: React.FC<WholesaleDeskPanelProps> = ({
                         {s.name} ({formatMoney(s.sell_price)}/{s.unit || 'carton'})
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                   <button
                     type="submit"
                     className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white px-4 py-2 text-xs font-bold"

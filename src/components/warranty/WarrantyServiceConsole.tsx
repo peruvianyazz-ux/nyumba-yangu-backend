@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -666,7 +667,7 @@ export const WarrantyServiceConsole: React.FC<WarrantyServiceConsoleProps> = ({
                 <div>
                   <label className="block font-medium text-[#475569] mb-1">Catalog SKU</label>
                   {skus.length > 0 ? (
-                    <select
+                    <MazeSelect
                       value={capSkuId}
                       onChange={(e) => handleSelectCaptureSku(e.target.value)}
                       className="w-full px-3 py-2 rounded-[6px] border border-[#E2E8F0] bg-[#FFFFFF]"
@@ -677,7 +678,7 @@ export const WarrantyServiceConsole: React.FC<WarrantyServiceConsoleProps> = ({
                           {s.name} ({s.id})
                         </option>
                       ))}
-                    </select>
+                    </MazeSelect>
                   ) : (
                     <input
                       type="text"
@@ -843,7 +844,7 @@ export const WarrantyServiceConsole: React.FC<WarrantyServiceConsoleProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                 <div>
                   <label className="block font-medium text-[#475569] mb-1">Serial Unit *</label>
-                  <select
+                  <MazeSelect
                     required
                     value={refSerialId}
                     onChange={(e) => setRefSerialId(e.target.value)}
@@ -855,11 +856,11 @@ export const WarrantyServiceConsole: React.FC<WarrantyServiceConsoleProps> = ({
                         {s.serial_no} · {s.item_name || s.sku_id} ({s.status})
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </div>
                 <div>
                   <label className="block font-medium text-[#475569] mb-1">Condition Grade *</label>
-                  <select
+                  <MazeSelect
                     value={refGrade}
                     onChange={(e) => setRefGrade(e.target.value as RefurbConditionGrade)}
                     className="w-full px-3 py-2 rounded-[6px] border border-[#E2E8F0] bg-[#FFFFFF]"
@@ -868,7 +869,7 @@ export const WarrantyServiceConsole: React.FC<WarrantyServiceConsoleProps> = ({
                     <option value="GRADE_B">Grade B (Light Wear / Tested)</option>
                     <option value="GRADE_C">Grade C (Cosmetic Wear / Functional)</option>
                     <option value="SALVAGE">Salvage (Spare Parts / Write-Off)</option>
-                  </select>
+                  </MazeSelect>
                 </div>
               </div>
 
@@ -1019,7 +1020,7 @@ export const WarrantyServiceConsole: React.FC<WarrantyServiceConsoleProps> = ({
               <h3 className="text-sm font-bold text-[#0F172A]">Register Warranty</h3>
               <div>
                 <label className="block font-medium text-[#475569] mb-1">Serial Unit *</label>
-                <select
+                <MazeSelect
                   required
                   value={wRegSerialId}
                   onChange={(e) => setWRegSerialId(e.target.value)}
@@ -1031,7 +1032,7 @@ export const WarrantyServiceConsole: React.FC<WarrantyServiceConsoleProps> = ({
                       {s.serial_no} · {s.item_name || s.sku_id}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
               <div>
                 <label className="block font-medium text-[#475569] mb-1">Customer Name *</label>
@@ -1082,7 +1083,7 @@ export const WarrantyServiceConsole: React.FC<WarrantyServiceConsoleProps> = ({
               <h3 className="text-sm font-bold text-[#0F172A]">Issue Unit Replacement</h3>
               <div>
                 <label className="block font-medium text-[#475569] mb-1">Defective Serial *</label>
-                <select
+                <MazeSelect
                   required
                   value={repOrigSerialId}
                   onChange={(e) => setRepOrigSerialId(e.target.value)}
@@ -1094,11 +1095,11 @@ export const WarrantyServiceConsole: React.FC<WarrantyServiceConsoleProps> = ({
                       {s.serial_no} · {s.item_name || s.sku_id}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
               <div>
                 <label className="block font-medium text-[#475569] mb-1">Replacement In-Stock Serial *</label>
-                <select
+                <MazeSelect
                   required
                   value={repNewSerialId}
                   onChange={(e) => setRepNewSerialId(e.target.value)}
@@ -1110,12 +1111,12 @@ export const WarrantyServiceConsole: React.FC<WarrantyServiceConsoleProps> = ({
                       {s.serial_no} · {s.item_name || s.sku_id} ({fmtKes(s.unit_cost_minor)})
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div>
                   <label className="block font-medium text-[#475569] mb-1">Warranty Reg</label>
-                  <select
+                  <MazeSelect
                     value={repWarrantyId}
                     onChange={(e) => setRepWarrantyId(e.target.value)}
                     className="w-full px-3 py-2 rounded-[6px] border border-[#E2E8F0] bg-[#FFFFFF]"
@@ -1126,11 +1127,11 @@ export const WarrantyServiceConsole: React.FC<WarrantyServiceConsoleProps> = ({
                         {w.serial_no} · {w.customer_name}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </div>
                 <div>
                   <label className="block font-medium text-[#475569] mb-1">Defective Disposition</label>
-                  <select
+                  <MazeSelect
                     value={repDisposition}
                     onChange={(e) => setRepDisposition(e.target.value as 'RETURNED' | 'MAINTENANCE' | 'WRITTEN_OFF')}
                     className="w-full px-3 py-2 rounded-[6px] border border-[#E2E8F0] bg-[#FFFFFF]"
@@ -1138,7 +1139,7 @@ export const WarrantyServiceConsole: React.FC<WarrantyServiceConsoleProps> = ({
                     <option value="RETURNED">Returned / RMA</option>
                     <option value="MAINTENANCE">Send to Repair/Refurb</option>
                     <option value="WRITTEN_OFF">Write Off</option>
-                  </select>
+                  </MazeSelect>
                 </div>
               </div>
               <div>
@@ -1202,7 +1203,7 @@ export const WarrantyServiceConsole: React.FC<WarrantyServiceConsoleProps> = ({
                 </div>
                 <div>
                   <label className="block font-medium text-[#475569] mb-1">Type</label>
-                  <select
+                  <MazeSelect
                     value={accType}
                     onChange={(e) => setAccType(e.target.value as AccessoryCompatibilityType)}
                     className="w-full px-3 py-2 rounded-[6px] border border-[#E2E8F0] bg-[#FFFFFF]"
@@ -1213,7 +1214,7 @@ export const WarrantyServiceConsole: React.FC<WarrantyServiceConsoleProps> = ({
                     <option value="CABLE_ADAPTER">Cable / Adapter</option>
                     <option value="BATTERY_CHARGER">Battery / Charger</option>
                     <option value="CASE_PROTECTION">Case / Protection</option>
-                  </select>
+                  </MazeSelect>
                 </div>
               </div>
               <div>
@@ -1394,7 +1395,7 @@ export const WarrantyServiceConsole: React.FC<WarrantyServiceConsoleProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
               <div>
                 <label className="block font-medium text-[#475569] mb-1">Serial Unit</label>
-                <select
+                <MazeSelect
                   value={roSerialId}
                   onChange={(e) => {
                     const id = e.target.value;
@@ -1414,7 +1415,7 @@ export const WarrantyServiceConsole: React.FC<WarrantyServiceConsoleProps> = ({
                       {s.serial_no} · {s.item_name || s.sku_id}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
               <div>
                 <label className="block font-medium text-[#475569] mb-1">Device / Item Name *</label>
@@ -1440,7 +1441,7 @@ export const WarrantyServiceConsole: React.FC<WarrantyServiceConsoleProps> = ({
               </div>
               <div>
                 <label className="block font-medium text-[#475569] mb-1">Warranty Registration</label>
-                <select
+                <MazeSelect
                   value={roWarrantyId}
                   onChange={(e) => {
                     setRoWarrantyId(e.target.value);
@@ -1454,7 +1455,7 @@ export const WarrantyServiceConsole: React.FC<WarrantyServiceConsoleProps> = ({
                       {w.serial_no} · exp {w.warranty_expiry_date}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
             </div>
 
@@ -1483,7 +1484,7 @@ export const WarrantyServiceConsole: React.FC<WarrantyServiceConsoleProps> = ({
                 </div>
                 <div>
                   <label className="block font-medium text-[#475569] mb-1">Payment</label>
-                  <select
+                  <MazeSelect
                     value={roPaymentMethod}
                     onChange={(e) => setRoPaymentMethod(e.target.value)}
                     className="w-full px-3 py-2 rounded-[6px] border border-[#E2E8F0] bg-[#FFFFFF]"
@@ -1492,7 +1493,7 @@ export const WarrantyServiceConsole: React.FC<WarrantyServiceConsoleProps> = ({
                     <option value="mpesa">M-Pesa</option>
                     <option value="bank">Bank / Card</option>
                     <option value="credit">Customer Credit</option>
-                  </select>
+                  </MazeSelect>
                 </div>
               </div>
             </div>
@@ -1525,7 +1526,7 @@ export const WarrantyServiceConsole: React.FC<WarrantyServiceConsoleProps> = ({
               </div>
               {roDraftLines.map((ln, idx) => (
                 <div key={idx} className="grid grid-cols-12 gap-2 items-center">
-                  <select
+                  <MazeSelect
                     value={ln.line_type}
                     onChange={(e) =>
                       setRoDraftLines((prev) =>
@@ -1539,7 +1540,7 @@ export const WarrantyServiceConsole: React.FC<WarrantyServiceConsoleProps> = ({
                     <option value="PART">Part</option>
                     <option value="LABOUR">Labour</option>
                     <option value="DIAGNOSTIC">Diagnostic</option>
-                  </select>
+                  </MazeSelect>
                   <input
                     type="text"
                     value={ln.description}
@@ -1700,7 +1701,7 @@ export const WarrantyServiceConsole: React.FC<WarrantyServiceConsoleProps> = ({
               </div>
               <div>
                 <label className="block font-medium text-[#475569] mb-1">Serial Unit</label>
-                <select
+                <MazeSelect
                   value={scSerialId}
                   onChange={(e) => {
                     const id = e.target.value;
@@ -1719,7 +1720,7 @@ export const WarrantyServiceConsole: React.FC<WarrantyServiceConsoleProps> = ({
                       {s.serial_no} · {s.item_name || s.sku_id}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
               <div>
                 <label className="block font-medium text-[#475569] mb-1">Item Name *</label>
@@ -1785,7 +1786,7 @@ export const WarrantyServiceConsole: React.FC<WarrantyServiceConsoleProps> = ({
                   </div>
                   {cl.status !== 'SETTLED' && cl.status !== 'WRITTEN_OFF' && !isReadOnlyRole && (
                     <div className="flex items-center gap-2 shrink-0">
-                      <select
+                      <MazeSelect
                         value={scSettleMethods[cl.id] || 'CREDIT_NOTE'}
                         onChange={(e) =>
                           setScSettleMethods((p) => ({
@@ -1798,7 +1799,7 @@ export const WarrantyServiceConsole: React.FC<WarrantyServiceConsoleProps> = ({
                         <option value="CREDIT_NOTE">Credit Note (AP 2010)</option>
                         <option value="CASH_REFUND">Cash / Bank Refund</option>
                         <option value="REPLACEMENT_UNIT">Replacement Stock</option>
-                      </select>
+                      </MazeSelect>
                       <input
                         type="number"
                         min="1"
