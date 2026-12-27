@@ -1,5 +1,6 @@
 import React, {
   forwardRef,
+  useEffect,
   useId,
   useMemo,
   useRef,
@@ -100,9 +101,15 @@ export const MazeSelect = forwardRef<HTMLSelectElement, MazeSelectProps>(functio
     ? (multiple ? [] : '')
     : (Array.isArray(defaultValue) ? defaultValue : [defaultValue]).map(String);
   const [internalValue, setInternalValue] = useState<string | string[]>(initial);
+  const [hasChanged, setHasChanged] = useState(false);
   const selectedValues = value === undefined
     ? (Array.isArray(internalValue) ? internalValue : [internalValue])
     : (Array.isArray(value) ? value : [value]).map(String);
+  useEffect(() => {
+    if (value !== undefined || defaultValue !== undefined || hasChanged || multiple || options.length === 0) return;
+    setInternalValue(options.find((option) => !option.disabled)?.value ?? '');
+  }, [value, defaultValue, hasChanged, multiple, options]);
+
   const selected = options.filter((option) => selectedValues.includes(option.value));
   const selectedLabel = selected.map((option) => option.label).join(', ');
   const [query, setQuery] = useState('');
@@ -119,6 +126,7 @@ export const MazeSelect = forwardRef<HTMLSelectElement, MazeSelectProps>(functio
 
   const emitChange = (nextValues: string[]) => {
     if (value === undefined) setInternalValue(multiple ? nextValues : (nextValues[0] ?? ''));
+    setHasChanged(true);
     const selectedOptions = options
       .filter((option) => nextValues.includes(option.value))
       .map((option) => ({ value: option.value, label: option.label, text: option.label, disabled: option.disabled }));
