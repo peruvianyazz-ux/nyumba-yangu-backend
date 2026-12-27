@@ -54,6 +54,20 @@ test('businesses manage private shop aisles and map standard categories without 
   assert.equal(after.json.aisles[0].name, 'Aisle 2');
   assert.deepEqual(after.json.aisles[0].categories.map((c: { category_id: string }) => c.category_id), ['shp.snacks-and-confectionery']);
 
+  await call(env, 'PUT', '/api/v2/business/taxonomy/assignments', 'tok_a', {
+    sku_ids: ['sku1'],
+    category_id: 'shp.snacks-and-confectionery',
+  });
+  sqlite.prepare(
+    `INSERT INTO vendor_listings
+       (id, vendor_uid, vendor_username, business_type, shop_name, county, town, exact_location, product, category, unit, price, units_remaining, updated)
+     VALUES ('biz_a:sku1', 'biz_a', 'a', 'Shopping', 'A', 'Nairobi', 'CBD', 'Main St', 'Potato crisps 100g', 'Shopping', 'pcs', 100, 8, '2026-12-27T00:00:00Z')`
+  ).run();
+  const feed = await call(env, 'GET', '/api/marketplace/storefront');
+  const publicListing = (feed.json.listings || []).find((item: { id: string }) => item.id === 'biz_a:sku1');
+  assert.equal(publicListing?.store_aisle, 'Aisle 2');
+  assert.equal(publicListing?.store_aisle_code, null);
+
   const categoryRows = sqlite.prepare(
     'SELECT global_category_id, department_id FROM business_categories WHERE business_id = ? ORDER BY global_category_id'
   ).all('biz_a') as Array<{ global_category_id: string; department_id: string }>;
