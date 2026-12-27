@@ -37,7 +37,7 @@ export function VerificationCodeInput({ value, onChange, label, disabled = false
             else if (event.key === 'ArrowLeft' && index > 0) { event.preventDefault(); focusAt(index - 1); }
             else if (event.key === 'ArrowRight' && index < 5) { event.preventDefault(); focusAt(index + 1); }
           }}
-          className={`h-12 min-w-0 w-full rounded-xl border text-center font-mono text-xl font-semibold tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60 sm:h-14 sm:text-2xl ${inputClassName || 'border-[var(--maze-border)] bg-[var(--maze-surface)] text-[var(--maze-text)] focus-visible:ring-[var(--maze-accent)]'}`}
+          className={`h-12 min-w-0 w-full rounded-xl border text-center font-mono text-xl font-semibold tabular-nums focus:outline-none focus:ring-2 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60 sm:h-14 sm:text-2xl ${inputClassName || 'border-[var(--maze-border)] bg-[var(--maze-surface)] text-[var(--maze-text)] focus-visible:ring-[var(--maze-accent)]'}`}
         />
       ))}
     </div>
