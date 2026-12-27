@@ -124,6 +124,7 @@ export const MazeSelect = forwardRef<HTMLSelectElement, MazeSelectProps>(functio
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const rootRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     inputRef.current?.setCustomValidity(required && (!selectedValues.length || selectedValues.includes('')) ? 'Choose a valid option.' : '');
   }, [required, selectedValues.join('|')]);
@@ -169,10 +170,13 @@ export const MazeSelect = forwardRef<HTMLSelectElement, MazeSelectProps>(functio
       emitChange(next);
       setQuery('');
       setOpen(true);
+      inputRef.current?.focus();
+      setOpen(true);
       return;
     }
     emitChange([option.value]);
     setQuery('');
+    inputRef.current?.focus();
     setOpen(false);
   };
 
@@ -198,10 +202,14 @@ export const MazeSelect = forwardRef<HTMLSelectElement, MazeSelectProps>(functio
   };
 
   const handleBlur: FocusEventHandler<HTMLInputElement> = (event) => {
+    onBlur?.(event as unknown as React.FocusEvent<HTMLSelectElement>);
+  };
+
+  const handleRootBlur: FocusEventHandler<HTMLDivElement> = (event) => {
+    if (rootRef.current?.contains(event.relatedTarget as Node | null)) return;
     setOpen(false);
     setQuery('');
     inputRef.current?.setCustomValidity(required && (!selectedValues.length || selectedValues.includes('')) ? 'Choose a valid option.' : '');
-    onBlur?.(event as unknown as React.FocusEvent<HTMLSelectElement>);
   };
 
   const layoutClasses = (className ?? "").split(/\s+/).filter((token) => /^(?:sm:|md:|lg:|xl:)?(?:col-span-|row-span-|w-full$|w-\d+$|w-\[|min-w-|max-w-|flex-1$|grow$|shrink-0$|h-full$|inset-)/.test(token)).join(" ");
@@ -209,7 +217,7 @@ export const MazeSelect = forwardRef<HTMLSelectElement, MazeSelectProps>(functio
   const inputAttributes = inputProps as unknown as React.InputHTMLAttributes<HTMLInputElement>;
 
   return (
-    <div className={wrapperClassName}>
+    <div ref={rootRef} onBlur={handleRootBlur} className={wrapperClassName}>
       <select
         ref={forwardedRef}
         aria-hidden="true"
@@ -269,21 +277,22 @@ export const MazeSelect = forwardRef<HTMLSelectElement, MazeSelectProps>(functio
         >
           {filtered.length === 0 && <li role="status" className="px-3 py-2 text-slate-500">No matching options</li>}
           {filtered.map((option, index) => (
-            <li
-              key={`${option.value}-${index}`}
-              id={`${listId}-${index}`}
-              role="option"
-              aria-selected={selectedValues.includes(option.value)}
-              aria-disabled={option.disabled || undefined}
-              onPointerDown={(event) => {
-                event.preventDefault();
-                choose(option);
-              }}
-              onMouseEnter={() => setActiveIndex(index)}
-              className={`flex items-center justify-between gap-2 px-3 py-2 ${option.disabled ? 'cursor-not-allowed opacity-45' : 'cursor-pointer hover:bg-slate-100'} ${index === activeIndex ? 'bg-slate-100' : ''} ${selectedValues.includes(option.value) ? 'font-semibold' : ''}`}
-            >
-              <span className="min-w-0">{option.content}</span>
-              {selectedValues.includes(option.value) && <span aria-hidden="true">✓</span>}
+            <li key={`${option.value}-${index}`} role="none">
+              <button
+                type="button"
+                id={`${listId}-${index}`}
+                role="option"
+                tabIndex={-1}
+                disabled={option.disabled}
+                aria-selected={selectedValues.includes(option.value)}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => choose(option)}
+                onMouseEnter={() => setActiveIndex(index)}
+                className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-left ${option.disabled ? 'cursor-not-allowed opacity-45' : 'cursor-pointer hover:bg-slate-100'} ${index === activeIndex ? 'bg-slate-100' : ''} ${selectedValues.includes(option.value) ? 'font-semibold' : ''}`}
+              >
+                <span className="min-w-0">{option.content}</span>
+                {selectedValues.includes(option.value) && <span aria-hidden="true">✓</span>}
+              </button>
             </li>
           ))}
         </ul>

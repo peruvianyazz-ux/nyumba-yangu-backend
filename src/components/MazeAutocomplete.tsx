@@ -1,4 +1,4 @@
-import React, { useId, useMemo, useState, type ChangeEventHandler, type InputHTMLAttributes, type KeyboardEventHandler } from 'react';
+import React, { useId, useMemo, useRef, useState, type ChangeEventHandler, type FocusEventHandler, type InputHTMLAttributes, type KeyboardEventHandler } from 'react';
 
 export interface MazeAutocompleteOption {
   value: string;
@@ -15,6 +15,8 @@ export function MazeAutocomplete({ options, onChange, className, onFocus, onBlur
   const listId = useId();
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
   const text = String(value ?? '');
   const matches = useMemo(() => {
     const q = text.trim().toLocaleLowerCase();
@@ -36,6 +38,7 @@ export function MazeAutocomplete({ options, onChange, className, onFocus, onBlur
       persist() {},
     } as unknown as React.ChangeEvent<HTMLInputElement>;
     onChange?.(event);
+    inputRef.current?.focus();
     setOpen(false);
   };
 
@@ -59,11 +62,16 @@ export function MazeAutocomplete({ options, onChange, className, onFocus, onBlur
     onKeyDown?.(event);
   };
 
+  const handleRootBlur: FocusEventHandler<HTMLDivElement> = (event) => {
+    if (!rootRef.current?.contains(event.relatedTarget as Node | null)) setOpen(false);
+  };
+
   const layoutClasses = (className ?? "").split(/\s+/).filter((token) => /^(?:sm:|md:|lg:|xl:)?(?:col-span-|row-span-|w-full$|w-\d+$|w-\[|min-w-|max-w-|flex-1$|grow$|shrink-0$|h-full$)/.test(token)).join(" ");
 
   return (
-    <div className={"relative inline-block min-w-[8rem] max-w-full align-middle " + layoutClasses}>
+    <div ref={rootRef} onBlur={handleRootBlur} className={"relative inline-block min-w-[8rem] max-w-full align-middle " + layoutClasses}>
       <input
+        ref={inputRef}
         {...props}
         type="text"
         role="combobox"
@@ -85,7 +93,6 @@ export function MazeAutocomplete({ options, onChange, className, onFocus, onBlur
           onFocus?.(event);
         }}
         onBlur={(event) => {
-          setOpen(false);
           onBlur?.(event);
         }}
         onKeyDown={handleKeyDown}
@@ -96,16 +103,16 @@ export function MazeAutocomplete({ options, onChange, className, onFocus, onBlur
         <ul id={listId} role="listbox" aria-label="Suggestions" className="absolute z-[100] mt-1 max-h-56 w-full overflow-auto rounded-lg border border-slate-200 bg-white py-1 text-xs text-slate-800 shadow-xl">
           {matches.length === 0 && <li role="status" className="px-3 py-2 text-slate-500">No matching suggestions</li>}
           {matches.map((option, index) => (
-            <li key={option.value} id={`${listId}-${index}`} role="option"
-              aria-selected={option.value === text} aria-disabled={option.disabled || undefined}
-              onPointerDown={(event) => {
-                event.preventDefault();
-                choose(option);
-              }}
-              onMouseEnter={() => setActive(index)}
-              className={`px-3 py-2 ${option.disabled ? 'cursor-not-allowed opacity-45' : 'cursor-pointer hover:bg-slate-100'} ${index === active ? 'bg-slate-100' : ''}`}
-            >
-              {option.label ?? option.value}
+            <li key={option.value} role="none">
+              <button type="button" id={`${listId}-${index}`} role="option" tabIndex={-1}
+                disabled={option.disabled} aria-selected={option.value === text}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => choose(option)}
+                onMouseEnter={() => setActive(index)}
+                className={`w-full px-3 py-2 text-left ${option.disabled ? 'cursor-not-allowed opacity-45' : 'cursor-pointer hover:bg-slate-100'} ${index === active ? 'bg-slate-100' : ''}`}
+              >
+                {option.label ?? option.value}
+              </button>
             </li>
           ))}
         </ul>
