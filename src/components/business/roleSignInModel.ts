@@ -14,6 +14,21 @@ export type CompanyLoginValidation =
 /** Format issued by the IT administrator: three letters, a dash, three characters (no 0, O, 1 or I). */
 export const COMPANY_ID_PATTERN = /^[A-Z]{3}-[A-Z2-9]{3}$/;
 
+/** Normalizes typing and pasted IDs, inserting the separator after the three-letter role code. */
+export function formatCompanyIdInput(input: string): string {
+  const compact = input.toUpperCase().replace(/[^A-Z2-9]/g, '').slice(0, 6);
+  return compact.length > 3 ? `${compact.slice(0, 3)}-${compact.slice(3)}` : compact;
+}
+
+/** Account-level controls belong to the household account holder or the business owner. */
+export function canManageSensitiveAccountSettings(
+  sessionRole: string,
+  isPlatformAdmin: boolean,
+  staffRole: string | null | undefined
+): boolean {
+  return isPlatformAdmin || sessionRole === 'consumer' || (sessionRole === 'vendor' && staffRole === 'owner');
+}
+
 /** Checks the form before any request. Returns the exact company-login body when valid. */
 export function validateCompanyLogin(input: { companyId: string; password: string }): CompanyLoginValidation {
   const companyId = input.companyId.trim().toUpperCase();
