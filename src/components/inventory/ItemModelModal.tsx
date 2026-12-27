@@ -1,3 +1,4 @@
+import { MazeAutocomplete } from '../MazeAutocomplete.tsx';
 import { MazeSelect } from '../MazeSelect.tsx';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
@@ -916,22 +917,12 @@ export const ItemModelModal: React.FC<ItemModelModalProps> = ({
                       <label className="block text-[11px] font-semibold text-[#475569] mb-1">
                         Base Inventory Unit
                       </label>
-                      <input
-                        type="text"
+                      <MazeAutocomplete
                         value={baseUnit}
-                        list="maze-std-units"
+                        options={STANDARD_MEASUREMENT_UNITS.filter((u) => u.dimension === stockDimension).map((u) => ({ value: u.code, label: u.label }))}
                         onChange={(e) => setBaseUnit(e.target.value)}
                         className="w-full rounded-[8px] border border-[#CBD5E1] bg-white px-2.5 py-1.5 text-xs"
                       />
-                      <datalist id="maze-std-units">
-                        {STANDARD_MEASUREMENT_UNITS.filter(
-                          (u) => u.dimension === stockDimension
-                        ).map((u) => (
-                          <option key={u.code} value={u.code}>
-                            {u.label}
-                          </option>
-                        ))}
-                      </datalist>
                     </div>
                     <div>
                       <label className="block text-[11px] font-semibold text-[#475569] mb-1">

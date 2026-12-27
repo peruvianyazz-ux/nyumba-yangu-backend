@@ -1,3 +1,4 @@
+import { MazeAutocomplete } from '../MazeAutocomplete.tsx';
 import { MazeSelect } from '../MazeSelect.tsx';
 import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
@@ -971,20 +972,14 @@ export const ComplianceDashboardConsole: React.FC<ComplianceDashboardConsoleProp
 
               <div>
                 <label className="block font-semibold text-slate-600 mb-1">County</label>
-                <input
-                  type="text"
-                  list="maze-kenya-counties"
+                <MazeAutocomplete
                   value={profCounty}
+                  options={KENYA_COUNTIES.map((county) => ({ value: county }))}
                   disabled={!capabilities.can_edit_profile}
                   onChange={(e) => setProfCounty(e.target.value)}
                   placeholder="e.g. Nairobi"
                   className="w-full px-2.5 py-2 rounded-lg border border-slate-200 bg-white disabled:bg-slate-50"
                 />
-                <datalist id="maze-kenya-counties">
-                  {KENYA_COUNTIES.map((c) => (
-                    <option key={c} value={c} />
-                  ))}
-                </datalist>
               </div>
 
               <div>

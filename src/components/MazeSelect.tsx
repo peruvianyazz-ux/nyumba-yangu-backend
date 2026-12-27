@@ -196,7 +196,7 @@ export const MazeSelect = forwardRef<HTMLSelectElement, MazeSelectProps>(functio
         form={inputProps.form}
         multiple={multiple}
         disabled={disabled}
-        value={selectedValues}
+        value={multiple ? selectedValues : (selectedValues[0] ?? '')}
         onChange={() => undefined}
         className="pointer-events-none absolute h-px w-px overflow-hidden opacity-0"
         style={{ clip: 'rect(0 0 0 0)', clipPath: 'inset(50%)' }}

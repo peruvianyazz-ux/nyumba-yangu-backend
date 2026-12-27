@@ -1,3 +1,4 @@
+import { MazeAutocomplete } from '../MazeAutocomplete.tsx';
 import { MazeSelect } from '../MazeSelect.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -986,13 +987,10 @@ export const HouseholdProjectPlansWorkspace: React.FC<
                       placeholder="Est. KES/unit"
                       className="sm:col-span-2 px-2.5 py-2 rounded-lg border border-slate-300 text-xs font-mono tabular-nums"
                     />
-                    <input
-                      type="text"
-                      list="maze-planner-vendors"
+                    <MazeAutocomplete
                       value={newItemDraft.preferred_vendor}
-                      onChange={(e) =>
-                        setNewItemDraft((s) => ({ ...s, preferred_vendor: e.target.value }))
-                      }
+                      options={vendorSuggestions.map((name) => ({ value: name }))}
+                      onChange={(e) => setNewItemDraft((s) => ({ ...s, preferred_vendor: e.target.value }))}
                       placeholder="Preferred vendor"
                       className="sm:col-span-3 px-2.5 py-2 rounded-lg border border-slate-300 text-xs"
                     />
@@ -1016,11 +1014,7 @@ export const HouseholdProjectPlansWorkspace: React.FC<
                       Add Item
                     </button>
                   </div>
-                  <datalist id="maze-planner-vendors">
-                    {vendorSuggestions.map((name) => (
-                      <option key={name} value={name} />
-                    ))}
-                  </datalist>
+                  
                 </form>
               )}
 
