@@ -3,6 +3,7 @@ import { PasswordInput } from './ui/PasswordInput.tsx';
 import {
   AlertTriangle,
   BookOpen,
+  ChevronDown,
   Download,
   Eye,
   FileText,
@@ -19,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '../lib/api.ts';
+import { currentStaffToken } from '../lib/staffSession.ts';
 import { SearchWidget } from './ui/SearchWidget.tsx';
 import { UiPreferencesPanel } from './UiPreferencesPanel.tsx';
 import { HelpFaqPanel } from './HelpFaqPanel.tsx';
@@ -171,6 +173,8 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
 
   const hasLocalPassword = session.has_local_password !== false;
   const hasVault = Boolean(session.vault_envelope);
+  // Account-level security controls belong to the signed-in account holder, never a staff role.
+  const isStaffSession = Boolean(currentStaffToken());
 
   const activeVerticalDoc = useMemo(
     () => BUSINESS_VERTICAL_GUIDES[selectedVerticalDoc] || BUSINESS_VERTICAL_GUIDES.Shopping,
@@ -217,7 +221,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
   }, [open, initialTab, session.username, session.vendor_profile?.business_type]);
 
   useEffect(() => {
-    if (open && tab === 'account' && session.token) {
+    if (open && tab === 'account' && session.token && !isStaffSession) {
       setLoadingSessions(true);
       api
         .listSessions(session.token)
@@ -229,7 +233,12 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
         .then((res) => setEncryptedFiles(res.files || []))
         .catch(() => setEncryptedFiles([]));
     }
-  }, [open, tab, session.token]);
+    if (isStaffSession) {
+      setActiveSessions([]);
+      setEncryptedFiles([]);
+      setLoadingSessions(false);
+    }
+  }, [open, tab, session.token, isStaffSession]);
 
   if (!open) return null;
 
@@ -720,6 +729,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                 </div>
               )}
 
+              {!isStaffSession && (
               {/* Visibility Toggle Switch */}
               <div className="p-4 rounded-2xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#0A0A0A] flex items-center justify-between gap-4">
                 <div className="min-w-0">
@@ -753,9 +763,12 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                 </button>
               </div>
 
+              )}
+
               {/* Collapsed Section 1: Appearance & Language */}
               <UiPreferencesPanel />
 
+              {!isStaffSession && (
               {/* Collapsed Section 2: Combined Username & Password */}
               <details className="rounded-2xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#0A0A0A] group">
                 <summary className="flex cursor-pointer list-none items-center justify-between gap-3 p-4 text-sm font-bold text-[#141414] dark:text-white [&::-webkit-details-marker]:hidden">
@@ -765,8 +778,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                   </span>
                   <span className="flex items-center gap-2 text-xs font-medium text-[#7A7A7E] dark:text-[#B4B4BA]">
                     <span className="group-open:hidden">@{session.username}</span>
-                    <span className="text-sm font-semibold group-open:hidden">+</span>
-                    <span className="hidden text-sm font-semibold group-open:inline">−</span>
+                    <ChevronDown className="h-4 w-4 transition-transform group-open:rotate-180" aria-hidden="true" />
                   </span>
                 </summary>
                 <div className="border-t border-[#E5E5E7] dark:border-[#2C2C2E] p-4 space-y-4">
@@ -849,6 +861,9 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                 </div>
               </details>
 
+              )}
+
+              {!isStaffSession && (
               {/* Collapsed Section 3: Signed-in Devices */}
               <details className="rounded-2xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#0A0A0A] group">
                 <summary className="flex cursor-pointer list-none items-center justify-between gap-3 p-4 text-sm font-bold text-[#141414] dark:text-white [&::-webkit-details-marker]:hidden">
@@ -857,8 +872,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                     <span>Signed-in devices ({activeSessions.length})</span>
                   </span>
                   <span className="flex items-center gap-2 text-xs font-medium text-[#7A7A7E] dark:text-[#B4B4BA]">
-                    <span className="text-sm font-semibold group-open:hidden">+</span>
-                    <span className="hidden text-sm font-semibold group-open:inline">−</span>
+                    <ChevronDown className="h-4 w-4 transition-transform group-open:rotate-180" aria-hidden="true" />
                   </span>
                 </summary>
                 <div className="border-t border-[#E5E5E7] dark:border-[#2C2C2E] p-4 space-y-3">
@@ -908,6 +922,9 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                 </div>
               </details>
 
+              )}
+
+              {!isStaffSession && (
               {/* Collapsed Section 4: Encryption & Sync Mode */}
               <details className="rounded-2xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#0A0A0A] group">
                 <summary className="flex cursor-pointer list-none items-center justify-between gap-3 p-4 text-sm font-bold text-[#141414] dark:text-white [&::-webkit-details-marker]:hidden">
@@ -919,8 +936,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                     <span className="group-open:hidden">
                       {hasVault ? 'E2EE' : 'Standard'}
                     </span>
-                    <span className="text-sm font-semibold group-open:hidden">+</span>
-                    <span className="hidden text-sm font-semibold group-open:inline">−</span>
+                    <ChevronDown className="h-4 w-4 transition-transform group-open:rotate-180" aria-hidden="true" />
                   </span>
                 </summary>
                 <div className="border-t border-[#E5E5E7] dark:border-[#2C2C2E] p-4 space-y-3 bg-[#F8F8F8] dark:bg-[#141414] rounded-b-2xl">
@@ -1161,6 +1177,9 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                 </div>
               </details>
 
+              )}
+
+              {!isStaffSession && (
               {/* Danger Zone */}
               <div className="p-4 rounded-xl border border-red-200 dark:border-[#881337] bg-red-50/40 dark:bg-[#4C0519]/40 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1220,6 +1239,8 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                   </form>
                 )}
               </div>
+              )}
+
             </>
           )}
 
