@@ -27,6 +27,8 @@ export interface ShelfCategory {
   standard_name: string;
   department_id: string;
   department: string;
+  store_aisle?: string | null;
+  store_aisle_code?: string | null;
 }
 
 /** Category of each classified product belonging to the given businesses. */
@@ -35,9 +37,14 @@ export async function shelfCategories(env: Env, businessIds: string[]) {
     `SELECT s.business_id, s.sku_id, b.global_category_id AS category_id,
             COALESCE(b.display_name_override, t.display_name) AS name,
             t.display_name AS standard_name,
-            b.department_id, d.display_name AS department
+            b.department_id, d.display_name AS department,
+            a.name AS store_aisle, a.code AS store_aisle_code
        FROM business_sku_categories s
        JOIN business_categories b ON b.business_id = s.business_id AND b.business_category_id = s.business_category_id
+       LEFT JOIN business_category_aisles ca
+         ON ca.business_id = b.business_id AND ca.business_category_id = b.business_category_id
+       LEFT JOIN business_store_aisles a
+         ON a.business_id = ca.business_id AND a.aisle_id = ca.aisle_id AND a.active = 1
        JOIN category_translations t
          ON t.taxonomy_version_id = (${PUBLISHED}) AND t.category_id = b.global_category_id AND t.locale = 'en'
        JOIN category_translations d
@@ -64,7 +71,14 @@ export async function attachShelfCategories<T extends { id: string; vendor_uid: 
     const c = byListing.get(l.id);
     // Shoppers see the standard names only, never a business's own wording.
     return c
-      ? { ...l, shelf_category: c.standard_name, shelf_category_id: c.category_id, department: c.department, department_id: c.department_id }
+      ? {
+          ...l,
+          shelf_category: c.standard_name,
+          shelf_category_id: c.category_id,
+          department: c.department,
+          department_id: c.department_id,
+          ...(c.store_aisle ? { store_aisle: c.store_aisle, store_aisle_code: c.store_aisle_code || undefined } : {}),
+        }
       : l;
   });
 }
