@@ -278,7 +278,7 @@ export const MazeSelect = forwardRef<HTMLSelectElement, MazeSelectProps>(functio
       {open && !disabled && (
         <ul id={listId} role="listbox" aria-label={inputProps['aria-label'] ?? title ?? 'Options'}
           aria-multiselectable={multiple || undefined}
-          className="absolute z-[100] mt-1 max-h-64 w-full min-w-[12rem] overflow-auto overscroll-contain rounded-lg border border-slate-200 bg-white py-1 text-xs text-slate-800 shadow-xl"
+          className="absolute z-[100] mt-1 max-h-64 w-full min-w-[12rem] overflow-auto overscroll-contain rounded-lg border border-slate-200 bg-white py-1 text-xs text-slate-800 shadow-xl dark:border-[#2C2C2E] dark:bg-[#141414] dark:text-white dark:border-[#2C2C2E] dark:bg-[#141414] dark:text-white dark:border-[#2C2C2E] dark:bg-[#141414] dark:text-white"
         >
           {filtered.length === 0 && <li role="status" className="px-3 py-2 text-slate-500">No matching options</li>}
           {filtered.map((option, index) => (
@@ -293,7 +293,7 @@ export const MazeSelect = forwardRef<HTMLSelectElement, MazeSelectProps>(functio
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => choose(option)}
                 onMouseEnter={() => setActiveIndex(index)}
-                className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-left ${option.disabled ? 'cursor-not-allowed opacity-45' : 'cursor-pointer hover:bg-slate-100'} ${index === activeIndex ? 'bg-slate-100' : ''} ${selectedValues.includes(option.value) ? 'font-semibold' : ''}`}
+                className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-left ${option.disabled ? 'cursor-not-allowed opacity-45' : 'cursor-pointer hover:bg-slate-100 dark:hover:bg-[#262626]'} ${index === activeIndex ? 'bg-slate-100 dark:bg-[#262626]' : ''} ${selectedValues.includes(option.value) ? 'font-semibold' : ''}`}
               >
                 <span className="min-w-0">{option.content}</span>
                 {selectedValues.includes(option.value) && <span aria-hidden="true">✓</span>}

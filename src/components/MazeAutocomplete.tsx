@@ -102,7 +102,7 @@ export function MazeAutocomplete({ options, onChange, className, onFocus, onBlur
         className={className}
       />
       {open && !props.disabled && (
-        <ul id={listId} role="listbox" aria-label="Suggestions" className="absolute z-[100] mt-1 max-h-56 w-full overflow-auto rounded-lg border border-slate-200 bg-white py-1 text-xs text-slate-800 shadow-xl">
+        <ul id={listId} role="listbox" aria-label="Suggestions" className="absolute z-[100] mt-1 max-h-56 w-full overflow-auto rounded-lg border border-slate-200 bg-white py-1 text-xs text-slate-800 shadow-xl dark:border-[#2C2C2E] dark:bg-[#141414] dark:text-white dark:border-[#2C2C2E] dark:bg-[#141414] dark:text-white dark:border-[#2C2C2E] dark:bg-[#141414] dark:text-white">
           {matches.length === 0 && <li role="status" className="px-3 py-2 text-slate-500">No matching suggestions</li>}
           {matches.map((option, index) => (
             <li key={option.value} role="none">
@@ -111,7 +111,7 @@ export function MazeAutocomplete({ options, onChange, className, onFocus, onBlur
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => choose(option)}
                 onMouseEnter={() => setActive(index)}
-                className={`w-full px-3 py-2 text-left ${option.disabled ? 'cursor-not-allowed opacity-45' : 'cursor-pointer hover:bg-slate-100'} ${index === active ? 'bg-slate-100' : ''}`}
+                className={`w-full px-3 py-2 text-left ${option.disabled ? 'cursor-not-allowed opacity-45' : 'cursor-pointer hover:bg-slate-100 dark:hover:bg-[#262626]'} ${index === active ? 'bg-slate-100 dark:bg-[#262626]' : ''}`}
               >
                 {option.label ?? option.value}
               </button>
