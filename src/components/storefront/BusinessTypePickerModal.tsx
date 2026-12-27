@@ -131,7 +131,7 @@ export const BusinessTypePickerModal: React.FC<BusinessTypePickerModalProps> = (
                     onClose();
                   }}
                   title={item.id}
-                  className={`w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-[12px] text-left transition-colors motion-reduce:transition-none ${
+                  className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 min-h-[36px] rounded-md text-left text-xs transition-colors motion-reduce:transition-none ${
                     isSelected
                       ? 'bg-[#141414] text-white dark:bg-white dark:text-[#141414]'
                       : 'hover:bg-[#F0F0F2] text-[#141414] dark:text-white dark:hover:bg-[#141414]'
