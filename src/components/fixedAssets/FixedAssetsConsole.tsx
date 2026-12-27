@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
@@ -568,7 +569,7 @@ export const FixedAssetsConsole: React.FC<FixedAssetsConsoleProps> = ({
                   <div>
                     <label className="block font-medium text-slate-600 mb-1">Category</label>
                     {overview && overview.categories.length > 0 ? (
-                      <select
+                      <MazeSelect
                         value={aCatId}
                         onChange={(e) => {
                           const cat = overview.categories.find((c) => c.id === e.target.value);
@@ -590,7 +591,7 @@ export const FixedAssetsConsole: React.FC<FixedAssetsConsoleProps> = ({
                             {c.code} - {c.name}
                           </option>
                         ))}
-                      </select>
+                      </MazeSelect>
                     ) : (
                       <input
                         type="text"
@@ -602,7 +603,7 @@ export const FixedAssetsConsole: React.FC<FixedAssetsConsoleProps> = ({
                   </div>
                   <div>
                     <label className="block font-medium text-slate-600 mb-1">Location</label>
-                    <select
+                    <MazeSelect
                       value={aLocId}
                       onChange={(e) => setALocId(e.target.value)}
                       className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white"
@@ -613,7 +614,7 @@ export const FixedAssetsConsole: React.FC<FixedAssetsConsoleProps> = ({
                           {l.code} - {l.name}
                         </option>
                       ))}
-                    </select>
+                    </MazeSelect>
                   </div>
                 </div>
 
@@ -629,7 +630,7 @@ export const FixedAssetsConsole: React.FC<FixedAssetsConsoleProps> = ({
                   </div>
                   <div>
                     <label className="block font-medium text-slate-600 mb-1">Dep Method</label>
-                    <select
+                    <MazeSelect
                       value={aMethod}
                       onChange={(e) => setAMethod(e.target.value as DepreciationMethod)}
                       className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white"
@@ -638,7 +639,7 @@ export const FixedAssetsConsole: React.FC<FixedAssetsConsoleProps> = ({
                       <option value="REDUCING_BALANCE">Reducing-Balance</option>
                       <option value="UNITS_OF_PRODUCTION">Units-of-Production</option>
                       <option value="NONE">Non-Depreciable (Land)</option>
-                    </select>
+                    </MazeSelect>
                   </div>
                   <div>
                     <label className="block font-medium text-slate-600 mb-1">Cost (KES) *</label>
@@ -701,7 +702,7 @@ export const FixedAssetsConsole: React.FC<FixedAssetsConsoleProps> = ({
                   )}
                   <div>
                     <label className="block font-medium text-slate-600 mb-1">Funding Acct</label>
-                    <select
+                    <MazeSelect
                       value={aFunding}
                       onChange={(e) =>
                         setAFunding(e.target.value as '1010' | '1020' | '1030' | '2010' | '3010')
@@ -713,7 +714,7 @@ export const FixedAssetsConsole: React.FC<FixedAssetsConsoleProps> = ({
                       <option value="1010">Cash Till (1010)</option>
                       <option value="2010">AP Supplier (2010)</option>
                       <option value="3010">Owner Capital (3010)</option>
-                    </select>
+                    </MazeSelect>
                   </div>
                 </div>
 
@@ -898,7 +899,7 @@ export const FixedAssetsConsole: React.FC<FixedAssetsConsoleProps> = ({
                       placeholder="Category Name"
                       className="px-2 py-1.5 rounded border border-slate-200"
                     />
-                    <select
+                    <MazeSelect
                       value={catMethod}
                       onChange={(e) => setCatMethod(e.target.value as DepreciationMethod)}
                       className="px-2 py-1.5 rounded border border-slate-200 bg-white"
@@ -906,7 +907,7 @@ export const FixedAssetsConsole: React.FC<FixedAssetsConsoleProps> = ({
                       <option value="STRAIGHT_LINE">SL</option>
                       <option value="REDUCING_BALANCE">RB</option>
                       <option value="UNITS_OF_PRODUCTION">UOP</option>
-                    </select>
+                    </MazeSelect>
                     <div className="flex gap-1">
                       <input
                         type="number"
@@ -1175,14 +1176,14 @@ export const FixedAssetsConsole: React.FC<FixedAssetsConsoleProps> = ({
                   </div>
                   <div>
                     <label className="block font-medium text-slate-600 mb-1">Frequency</label>
-                    <select
+                    <MazeSelect
                       value={lFreq}
                       onChange={(e) => setLFreq(e.target.value as LeaseFrequency)}
                       className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white"
                     >
                       <option value="monthly">Monthly</option>
                       <option value="quarterly">Quarterly</option>
-                    </select>
+                    </MazeSelect>
                   </div>
                   <div>
                     <label className="block font-medium text-slate-600 mb-1">Payment (KES) *</label>
@@ -1482,7 +1483,7 @@ export const FixedAssetsConsole: React.FC<FixedAssetsConsoleProps> = ({
                 </div>
                 <div>
                   <label className="block font-medium text-slate-600 mb-1">Verification</label>
-                  <select
+                  <MazeSelect
                     value={ruleStatusInput}
                     onChange={(e) =>
                       setRuleStatusInput(e.target.value as 'VERIFIED' | 'NEEDS_VERIFICATION')
@@ -1491,7 +1492,7 @@ export const FixedAssetsConsole: React.FC<FixedAssetsConsoleProps> = ({
                   >
                     <option value="VERIFIED">VERIFIED</option>
                     <option value="NEEDS_VERIFICATION">NEEDS_VERIFICATION</option>
-                  </select>
+                  </MazeSelect>
                 </div>
                 <button
                   type="submit"
@@ -1592,7 +1593,7 @@ export const FixedAssetsConsole: React.FC<FixedAssetsConsoleProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2">
                 <span className="font-bold text-slate-900">Projection Horizon</span>
-                <select
+                <MazeSelect
                   value={horizonMonths}
                   onChange={(e) => setHorizonMonths(Number(e.target.value))}
                   className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white font-mono"
@@ -1601,7 +1602,7 @@ export const FixedAssetsConsole: React.FC<FixedAssetsConsoleProps> = ({
                   <option value={12}>12 Months</option>
                   <option value={24}>24 Months</option>
                   <option value={36}>36 Months</option>
-                </select>
+                </MazeSelect>
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <button
@@ -1802,7 +1803,7 @@ export const FixedAssetsConsole: React.FC<FixedAssetsConsoleProps> = ({
                     <label className="block font-medium text-slate-600 mb-1">
                       Proceeds Account
                     </label>
-                    <select
+                    <MazeSelect
                       value={actAccount}
                       onChange={(e) => setActAccount(e.target.value)}
                       className="w-full px-2.5 py-2 rounded-lg border border-slate-200 bg-white"
@@ -1811,7 +1812,7 @@ export const FixedAssetsConsole: React.FC<FixedAssetsConsoleProps> = ({
                       <option value="1020">M-Pesa (1020)</option>
                       <option value="1010">Cash (1010)</option>
                       <option value="1100">AR Receivable (1100)</option>
-                    </select>
+                    </MazeSelect>
                   </div>
                 </div>
               )}

@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import React, { useMemo, useState } from 'react';
 import {
   Activity,
@@ -177,7 +178,7 @@ export const IspZoneSubscriberBoard: React.FC<IspZoneSubscriberBoardProps> = ({
               className="w-full pl-8 pr-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
             />
           </div>
-          <select
+          <MazeSelect
             value={selectedZone}
             onChange={(e) => setSelectedZone(e.target.value)}
             aria-label="Filter by Estate or Node Zone"
@@ -189,7 +190,7 @@ export const IspZoneSubscriberBoard: React.FC<IspZoneSubscriberBoardProps> = ({
                 {z}
               </option>
             ))}
-          </select>
+          </MazeSelect>
         </div>
 
         <div className="flex flex-wrap items-center gap-1">

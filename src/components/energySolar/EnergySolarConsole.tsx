@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -1082,7 +1083,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                   onChange={(e) => setQtSite(e.target.value)}
                   className="px-2.5 py-2 rounded-[6px] border border-[#E2E8F0]"
                 />
-                <select
+                <MazeSelect
                   value={qtSysType}
                   onChange={(e) => setQtSysType(e.target.value as SolarSystemType)}
                   className="px-2.5 py-2 rounded-[6px] border border-[#E2E8F0] bg-white"
@@ -1092,7 +1093,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                   <option value="ON_GRID">On-Grid Commercial Tie</option>
                   <option value="SOLAR_PUMP">Solar Borehole Pump</option>
                   <option value="SOLAR_HEATER">Solar Water Heating</option>
-                </select>
+                </MazeSelect>
               </div>
 
               <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
@@ -1102,7 +1103,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                     className="rounded-[6px] border border-[#E2E8F0] bg-[#F8FAFC] p-2.5 space-y-2 text-xs"
                   >
                     <div className="grid grid-cols-12 gap-2">
-                      <select
+                      <MazeSelect
                         value={row.component_type}
                         onChange={(e) =>
                           setBomDraft((prev) =>
@@ -1122,7 +1123,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                         <option value="MOUNTING_BOS">Mounting &amp; BOS</option>
                         <option value="CABLE_PROTECTION">DC/AC Protection</option>
                         <option value="OTHER">Other Kit</option>
-                      </select>
+                      </MazeSelect>
                       <input
                         type="text"
                         placeholder="Component Name"
@@ -1473,7 +1474,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
               <h4 className="font-bold uppercase tracking-wide text-[#0F172A]">
                 Log Installation Technician Labour (WIP 1345)
               </h4>
-              <select
+              <MazeSelect
                 value={labProjId}
                 onChange={(e) => setLabProjId(e.target.value)}
                 className="w-full px-2.5 py-2 rounded-[6px] border border-[#E2E8F0] bg-white"
@@ -1484,7 +1485,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                     {p.project_no} · {p.customer_name}
                   </option>
                 ))}
-              </select>
+              </MazeSelect>
               <input
                 type="text"
                 placeholder="Technician Name *"
@@ -1554,7 +1555,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                   onChange={(e) => setEqSerial(e.target.value)}
                   className="px-2.5 py-2 rounded-[6px] border border-[#E2E8F0] font-mono"
                 />
-                <select
+                <MazeSelect
                   value={eqType}
                   onChange={(e) => setEqType(e.target.value as EnergyEquipmentType)}
                   className="px-2.5 py-2 rounded-[6px] border border-[#E2E8F0] bg-white"
@@ -1566,7 +1567,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                   <option value="SOLAR_PUMP">Solar Borehole Pump</option>
                   <option value="FUEL_DISPENSER">Fuel Pump Dispenser</option>
                   <option value="LPG_SCALE">LPG Digital Scale</option>
-                </select>
+                </MazeSelect>
                 <input
                   type="text"
                   required
@@ -1626,7 +1627,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                 <ShieldAlert className="w-4 h-4 text-amber-600" />
                 <span>Warranty Claims &amp; Reserve Utilization (2400)</span>
               </h4>
-              <select
+              <MazeSelect
                 value={clmEquipId}
                 onChange={(e) => setClmEquipId(e.target.value)}
                 className="w-full px-2.5 py-2 rounded-[6px] border border-[#E2E8F0] bg-white"
@@ -1637,7 +1638,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                     {eq.serial_no} · {eq.brand_model} ({eq.status})
                   </option>
                 ))}
-              </select>
+              </MazeSelect>
               <input
                 type="text"
                 placeholder="Fault / Issue Summary *"
@@ -1646,7 +1647,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                 className="w-full px-2.5 py-2 rounded-[6px] border border-[#E2E8F0]"
               />
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <select
+                <MazeSelect
                   value={clmResolution}
                   onChange={(e) => setClmResolution(e.target.value as EnergyWarrantyResolutionType)}
                   className="px-2.5 py-2 rounded-[6px] border border-[#E2E8F0] bg-white"
@@ -1655,7 +1656,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                   <option value="REPAIR">Bench Repair Payout</option>
                   <option value="CREDIT">Supplier RMA Credit</option>
                   <option value="PENDING">Open Investigation</option>
-                </select>
+                </MazeSelect>
                 <input
                   type="number"
                   min="0"
@@ -1703,7 +1704,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                   onChange={(e) => setMcCustomer(e.target.value)}
                   className="px-2.5 py-2 rounded-[6px] border border-[#E2E8F0]"
                 />
-                <select
+                <MazeSelect
                   value={mcFreq}
                   onChange={(e) => setMcFreq(e.target.value as EnergyMaintenanceFrequency)}
                   className="px-2.5 py-2 rounded-[6px] border border-[#E2E8F0] bg-white"
@@ -1712,7 +1713,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                   <option value="QUARTERLY">Quarterly O&amp;M</option>
                   <option value="BIANNUAL">Bi-Annual O&amp;M</option>
                   <option value="ANNUAL">Annual Audit</option>
-                </select>
+                </MazeSelect>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                   <input
                     type="number"
@@ -1770,7 +1771,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
               <h4 className="font-bold uppercase tracking-wide text-[#0F172A]">
                 Log O&amp;M Service Visit &amp; Bill Fee (4025)
               </h4>
-              <select
+              <MazeSelect
                 value={vsContractId}
                 onChange={(e) => setVsContractId(e.target.value)}
                 className="w-full px-2.5 py-2 rounded-[6px] border border-[#E2E8F0] bg-white"
@@ -1781,7 +1782,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                     {c.contract_no} · {c.site_name} ({c.customer_name})
                   </option>
                 ))}
-              </select>
+              </MazeSelect>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <input
                   type="text"
@@ -1791,7 +1792,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                   onChange={(e) => setVsTech(e.target.value)}
                   className="px-2.5 py-2 rounded-[6px] border border-[#E2E8F0]"
                 />
-                <select
+                <MazeSelect
                   value={vsPayMethod}
                   onChange={(e) => setVsPayMethod(e.target.value as EnergyVisitPaymentMethod)}
                   className="px-2.5 py-2 rounded-[6px] border border-[#E2E8F0] bg-white"
@@ -1800,7 +1801,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                   <option value="cash">Cash (1010)</option>
                   <option value="bank">Bank (1030)</option>
                   <option value="invoice">Invoice AR (1100)</option>
-                </select>
+                </MazeSelect>
               </div>
               <input
                 type="text"
@@ -1998,7 +1999,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                 <KeyRound className="w-4 h-4 text-[#0F5132]" />
                 <span>Collect PAYG Instalment &amp; Generate Unlock Token</span>
               </h4>
-              <select
+              <MazeSelect
                 value={pgPayPlanId}
                 onChange={(e) => setPgPayPlanId(e.target.value)}
                 className="w-full px-2.5 py-2 rounded-[6px] border border-[#E2E8F0] bg-white"
@@ -2009,7 +2010,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                     {pl.account_no} · {pl.customer_name} · Bal {fmtKes(pl.balance_minor)} ({pl.lock_status})
                   </option>
                 ))}
-              </select>
+              </MazeSelect>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <input
                   type="number"
@@ -2019,7 +2020,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                   onChange={(e) => setPgPayAmtKes(e.target.value)}
                   className="px-2.5 py-2 rounded-[6px] border border-[#E2E8F0] font-mono"
                 />
-                <select
+                <MazeSelect
                   value={pgPayMethod}
                   onChange={(e) => setPgPayMethod(e.target.value as EnergyPaymentMethod)}
                   className="px-2.5 py-2 rounded-[6px] border border-[#E2E8F0] bg-white"
@@ -2027,7 +2028,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                   <option value="mpesa">M-Pesa (1020)</option>
                   <option value="cash">Cash (1010)</option>
                   <option value="bank">Bank (1030)</option>
-                </select>
+                </MazeSelect>
                 <input
                   type="text"
                   placeholder="M-Pesa Ref"
@@ -2107,7 +2108,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                   onChange={(e) => setLpgBrand(e.target.value)}
                   className="px-2.5 py-2 rounded-[6px] border border-[#E2E8F0]"
                 />
-                <select
+                <MazeSelect
                   value={lpgSize}
                   onChange={(e) => setLpgSize(e.target.value as LpgSizeKg)}
                   className="px-2.5 py-2 rounded-[6px] border border-[#E2E8F0] bg-white"
@@ -2117,7 +2118,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                   <option value="50KG">50 KG</option>
                   <option value="22_5KG">22.5 KG</option>
                   <option value="3KG">3 KG</option>
-                </select>
+                </MazeSelect>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-1">
                   <input
                     type="number"
@@ -2201,7 +2202,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
               <h4 className="font-bold uppercase tracking-wide text-[#0F172A]">
                 Issue Deposit / Swap Refill / Refund Deposit (2310)
               </h4>
-              <select
+              <MazeSelect
                 value={lpgTxCylId}
                 onChange={(e) => setLpgTxCylId(e.target.value)}
                 className="w-full px-2.5 py-2 rounded-[6px] border border-[#E2E8F0] bg-white"
@@ -2212,9 +2213,9 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                     {c.brand_name} {c.size_kg} (Full {c.full_qty} · Dep {fmtKes(c.deposit_per_cylinder_minor)})
                   </option>
                 ))}
-              </select>
+              </MazeSelect>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                <select
+                <MazeSelect
                   value={lpgTxType}
                   onChange={(e) => setLpgTxType(e.target.value as LpgTransactionType)}
                   className="px-2.5 py-2 rounded-[6px] border border-[#E2E8F0] bg-white"
@@ -2223,7 +2224,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                   <option value="SWAP_REFILL">Swap Empty Refill (4026)</option>
                   <option value="RETURN_REFUND">Refund Deposit (-2310)</option>
                   <option value="RESTOCK_FULL">Restock Filled Cylinders</option>
-                </select>
+                </MazeSelect>
                 <input
                   type="number"
                   min="1"
@@ -2232,7 +2233,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                   onChange={(e) => setLpgTxQty(e.target.value)}
                   className="px-2.5 py-2 rounded-[6px] border border-[#E2E8F0] font-mono"
                 />
-                <select
+                <MazeSelect
                   value={lpgTxPayMethod}
                   onChange={(e) => setLpgTxPayMethod(e.target.value as EnergyPaymentMethod)}
                   className="px-2.5 py-2 rounded-[6px] border border-[#E2E8F0] bg-white"
@@ -2240,7 +2241,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                   <option value="mpesa">M-Pesa (1020)</option>
                   <option value="cash">Cash (1010)</option>
                   <option value="bank">Bank (1030)</option>
-                </select>
+                </MazeSelect>
               </div>
               <input
                 type="text"
@@ -2288,7 +2289,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                   onChange={(e) => setNozzleCode(e.target.value)}
                   className="px-2.5 py-2 rounded-[6px] border border-[#E2E8F0] font-mono"
                 />
-                <select
+                <MazeSelect
                   value={pumpGrade}
                   onChange={(e) => setPumpGrade(e.target.value as FuelGrade)}
                   className="px-2.5 py-2 rounded-[6px] border border-[#E2E8F0] bg-white"
@@ -2297,7 +2298,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                   <option value="AGO">Diesel (AGO)</option>
                   <option value="IK">Kerosene (IK)</option>
                   <option value="AUTOGAS">Autogas</option>
-                </select>
+                </MazeSelect>
                 <input
                   type="number"
                   step="0.01"
@@ -2342,7 +2343,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                 Close Pump Shift &amp; Meter Reconciliation (4026 / 5235)
               </h4>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <select
+                <MazeSelect
                   value={reconPumpId}
                   onChange={(e) => setReconPumpId(e.target.value)}
                   className="px-2.5 py-2 rounded-[6px] border border-[#E2E8F0] bg-white"
@@ -2353,7 +2354,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                       {p.pump_code}/{p.nozzle_code} ({p.fuel_grade}) · Open {(p.current_meter_ml / 1000).toFixed(2)}L
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
                 <input
                   type="text"
                   required
@@ -2725,7 +2726,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
               <span>EPRA / KEBS / NEMA Regulator Licences</span>
             </h4>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <select
+              <MazeSelect
                 value={licAuth}
                 onChange={(e) => setLicAuth(e.target.value as EnergyRegulatorAuthority)}
                 className="px-2.5 py-2 rounded-[6px] border border-[#E2E8F0] bg-white"
@@ -2735,8 +2736,8 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                 <option value="NEMA">NEMA</option>
                 <option value="KRA">KRA</option>
                 <option value="COUNTY_FIRE">County Fire &amp; Safety</option>
-              </select>
-              <select
+              </MazeSelect>
+              <MazeSelect
                 value={licCat}
                 onChange={(e) => setLicCat(e.target.value as EnergyLicenceCategory)}
                 className="px-2.5 py-2 rounded-[6px] border border-[#E2E8F0] bg-white"
@@ -2748,7 +2749,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                 <option value="PETROLEUM_RETAIL">Petroleum Retail Station</option>
                 <option value="LPG_RETAIL">LPG Cylinder Retail</option>
                 <option value="METER_CALIBRATION">Pump Meter Calibration</option>
-              </select>
+              </MazeSelect>
               <input
                 type="text"
                 placeholder="Licence Number (NEEDS_VERIFICATION if pending)"
@@ -2770,7 +2771,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                 onChange={(e) => setLicExpiry(e.target.value)}
                 className="px-2.5 py-2 rounded-[6px] border border-[#E2E8F0] font-mono"
               />
-              <select
+              <MazeSelect
                 value={licStatus}
                 onChange={(e) =>
                   setLicStatus(e.target.value as EnergyPolicyVerificationStatus)
@@ -2779,7 +2780,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
               >
                 <option value="NEEDS_VERIFICATION">NEEDS_VERIFICATION</option>
                 <option value="VERIFIED">VERIFIED</option>
-              </select>
+              </MazeSelect>
             </div>
             {!isReadOnlyRole && (
               <button
@@ -2826,7 +2827,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
               Effective-Dated Energy Policy &amp; Tax Rules
             </h4>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <select
+              <MazeSelect
                 value={polKey}
                 onChange={(e) => setPolKey(e.target.value as EnergyPolicyRuleKey)}
                 className="sm:col-span-2 px-2.5 py-2 rounded-[6px] border border-[#E2E8F0] bg-white font-mono"
@@ -2844,7 +2845,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                   FUEL_PUMP_VARIANCE_TOLERANCE_BPS
                 </option>
                 <option value="WARRANTY_PROVISION_BPS">WARRANTY_PROVISION_BPS</option>
-              </select>
+              </MazeSelect>
               <input
                 type="number"
                 placeholder="Integer Value (bps / days / minor)"
@@ -2865,7 +2866,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                 onChange={(e) => setPolEffFrom(e.target.value)}
                 className="px-2.5 py-2 rounded-[6px] border border-[#E2E8F0] font-mono"
               />
-              <select
+              <MazeSelect
                 value={polStatus}
                 onChange={(e) =>
                   setPolStatus(e.target.value as EnergyPolicyVerificationStatus)
@@ -2874,7 +2875,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
               >
                 <option value="NEEDS_VERIFICATION">NEEDS_VERIFICATION</option>
                 <option value="VERIFIED">VERIFIED</option>
-              </select>
+              </MazeSelect>
             </div>
             {!isReadOnlyRole && (
               <button

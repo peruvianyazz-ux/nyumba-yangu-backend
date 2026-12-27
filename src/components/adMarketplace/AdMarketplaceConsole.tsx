@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
@@ -629,7 +630,7 @@ export const AdMarketplaceConsole: React.FC<AdMarketplaceConsoleProps> = ({
 
                 <label className="block space-y-1 text-xs">
                   <span className="font-semibold text-[#334155]">Campaign Type</span>
-                  <select
+                  <MazeSelect
                     value={campType}
                     onChange={(e) => {
                       const nextType = e.target.value as AdCampaignType;
@@ -644,12 +645,12 @@ export const AdMarketplaceConsole: React.FC<AdMarketplaceConsoleProps> = ({
                         {o.label}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </label>
 
                 <label className="block space-y-1 text-xs">
                   <span className="font-semibold text-[#334155]">Placement Slot</span>
-                  <select
+                  <MazeSelect
                     value={campSlot}
                     onChange={(e) => setCampSlot(e.target.value as AdPlacementSlot)}
                     className="w-full rounded-lg border border-[#CBD5E1] px-3 py-2 text-xs min-h-[38px] bg-white"
@@ -659,12 +660,12 @@ export const AdMarketplaceConsole: React.FC<AdMarketplaceConsoleProps> = ({
                         {s.label}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </label>
 
                 <label className="block space-y-1 text-xs">
                   <span className="font-semibold text-[#334155]">Pricing Model</span>
-                  <select
+                  <MazeSelect
                     value={pricingModel}
                     onChange={(e) => {
                       const pm = e.target.value as AdPricingModel;
@@ -684,7 +685,7 @@ export const AdMarketplaceConsole: React.FC<AdMarketplaceConsoleProps> = ({
                     <option value="CPC">CPC (Cost per Click)</option>
                     <option value="CPM">CPM (Cost per 1,000 Impressions)</option>
                     <option value="CPA">CPA (Cost per Acquisition)</option>
-                  </select>
+                  </MazeSelect>
                 </label>
 
                 <label className="block space-y-1 text-xs">
@@ -762,7 +763,7 @@ export const AdMarketplaceConsole: React.FC<AdMarketplaceConsoleProps> = ({
 
                 <label className="block space-y-1 text-xs">
                   <span className="font-semibold text-[#334155]">Target County</span>
-                  <select
+                  <MazeSelect
                     value={targetCounty}
                     onChange={(e) => setTargetCounty(e.target.value)}
                     className="w-full rounded-lg border border-[#CBD5E1] px-3 py-2 text-xs min-h-[38px] bg-white"
@@ -773,7 +774,7 @@ export const AdMarketplaceConsole: React.FC<AdMarketplaceConsoleProps> = ({
                         {c.name}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </label>
 
                 <label className="block space-y-1 text-xs">
@@ -823,7 +824,7 @@ export const AdMarketplaceConsole: React.FC<AdMarketplaceConsoleProps> = ({
                 {skus.length > 0 && (
                   <label className="block space-y-1 text-xs">
                     <span className="font-semibold text-[#334155]">Linked Product SKU (Optional)</span>
-                    <select
+                    <MazeSelect
                       value={targetSkuId}
                       onChange={(e) => setTargetSkuId(e.target.value)}
                       className="w-full rounded-lg border border-[#CBD5E1] px-3 py-2 text-xs min-h-[38px] bg-white"
@@ -834,7 +835,7 @@ export const AdMarketplaceConsole: React.FC<AdMarketplaceConsoleProps> = ({
                           {s.name} ({s.sell_price} KES)
                         </option>
                       ))}
-                    </select>
+                    </MazeSelect>
                   </label>
                 )}
 
@@ -1038,14 +1039,14 @@ export const AdMarketplaceConsole: React.FC<AdMarketplaceConsoleProps> = ({
               </label>
               <label className="block space-y-1">
                 <span className="font-semibold text-[#334155]">Channel</span>
-                <select
+                <MazeSelect
                   value={topupChannel}
                   onChange={(e) => setTopupChannel(e.target.value as 'mpesa' | 'bank')}
                   className="w-full rounded-lg border border-[#CBD5E1] px-3 py-2 min-h-[38px] bg-white"
                 >
                   <option value="mpesa">M-Pesa STK Push</option>
                   <option value="bank">Bank / Direct Receipt Reference</option>
-                </select>
+                </MazeSelect>
               </label>
               <label className="block space-y-1">
                 <span className="font-semibold text-[#334155]">Verified Receipt (Optional)</span>
@@ -1204,7 +1205,7 @@ export const AdMarketplaceConsole: React.FC<AdMarketplaceConsoleProps> = ({
               </label>
               <label className="block space-y-1">
                 <span className="font-semibold text-[#334155]">County</span>
-                <select
+                <MazeSelect
                   value={evCounty}
                   onChange={(e) => setEvCounty(e.target.value)}
                   className="w-full rounded-lg border border-[#CBD5E1] px-3 py-2 min-h-[38px] bg-white"
@@ -1214,7 +1215,7 @@ export const AdMarketplaceConsole: React.FC<AdMarketplaceConsoleProps> = ({
                       {c.name}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </label>
               <label className="block space-y-1">
                 <span className="font-semibold text-[#334155]">Event Date</span>
@@ -1238,14 +1239,14 @@ export const AdMarketplaceConsole: React.FC<AdMarketplaceConsoleProps> = ({
               </label>
               <label className="block space-y-1">
                 <span className="font-semibold text-[#334155]">Payment Method</span>
-                <select
+                <MazeSelect
                   value={evPayMethod}
                   onChange={(e) => setEvPayMethod(e.target.value as 'WALLET' | 'MPESA_STK')}
                   className="w-full rounded-lg border border-[#CBD5E1] px-3 py-2 min-h-[38px] bg-white"
                 >
                   <option value="WALLET">Ad Wallet ({fmtKes(wallet?.balance_minor)})</option>
                   <option value="MPESA_STK">Direct M-Pesa STK Push</option>
-                </select>
+                </MazeSelect>
               </label>
               {evPayMethod === 'MPESA_STK' && (
                 <label className="block space-y-1 sm:col-span-2">
@@ -1417,7 +1418,7 @@ export const AdMarketplaceConsole: React.FC<AdMarketplaceConsoleProps> = ({
                   placeholder="Order KES"
                   className="rounded-lg border border-[#CBD5E1] px-3 py-2 min-h-[38px] tabular-nums"
                 />
-                <select
+                <MazeSelect
                   value={convSource}
                   onChange={(e) => setConvSource(e.target.value as AdConversionSource)}
                   className="rounded-lg border border-[#CBD5E1] px-3 py-2 min-h-[38px] bg-white"
@@ -1427,8 +1428,8 @@ export const AdMarketplaceConsole: React.FC<AdMarketplaceConsoleProps> = ({
                   <option value="EVENT_BOOKING">Event Ticket</option>
                   <option value="SERVICE_BOOKING">Service Booking</option>
                   <option value="PROMO_REDEEM">Promo Redemption</option>
-                </select>
-                <select
+                </MazeSelect>
+                <MazeSelect
                   value={convCampaignId}
                   onChange={(e) => setConvCampaignId(e.target.value)}
                   className="rounded-lg border border-[#CBD5E1] px-3 py-2 min-h-[38px] bg-white"
@@ -1439,7 +1440,7 @@ export const AdMarketplaceConsole: React.FC<AdMarketplaceConsoleProps> = ({
                       {c.name}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
                 <input
                   type="text"
                   value={convPromoCode}
@@ -1481,7 +1482,7 @@ export const AdMarketplaceConsole: React.FC<AdMarketplaceConsoleProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
                 <label className="block space-y-1">
                   <span className="font-semibold text-[#334155]">Rule Key</span>
-                  <select
+                  <MazeSelect
                     value={editRuleKey}
                     onChange={(e) => setEditRuleKey(e.target.value as AdPricingRuleKey)}
                     className="w-full rounded-lg border border-[#CBD5E1] px-3 py-2 min-h-[38px] bg-white"
@@ -1491,7 +1492,7 @@ export const AdMarketplaceConsole: React.FC<AdMarketplaceConsoleProps> = ({
                         {RULE_LABELS[k]}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </label>
                 <label className="block space-y-1">
                   <span className="font-semibold text-[#334155]">Integer Value</span>
@@ -1506,7 +1507,7 @@ export const AdMarketplaceConsole: React.FC<AdMarketplaceConsoleProps> = ({
                 </label>
                 <label className="block space-y-1">
                   <span className="font-semibold text-[#334155]">Verification</span>
-                  <select
+                  <MazeSelect
                     value={editRuleVerified}
                     onChange={(e) =>
                       setEditRuleVerified(
@@ -1517,7 +1518,7 @@ export const AdMarketplaceConsole: React.FC<AdMarketplaceConsoleProps> = ({
                   >
                     <option value="VERIFIED">VERIFIED</option>
                     <option value="NEEDS_VERIFICATION">NEEDS_VERIFICATION</option>
-                  </select>
+                  </MazeSelect>
                 </label>
                 <label className="block space-y-1">
                   <span className="font-semibold text-[#334155]">Notes</span>

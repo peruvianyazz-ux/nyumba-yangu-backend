@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -668,7 +669,7 @@ export const BudgetsAndCapitalConsole: React.FC<BudgetsAndCapitalConsoleProps> =
                 onChange={(e) => setFilterYear(Number(e.target.value) || 2026)}
                 className="w-24 px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-mono"
               />
-              <select
+              <MazeSelect
                 value={filterType}
                 onChange={(e) => setFilterType(e.target.value as BudgetType | '')}
                 className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs bg-white"
@@ -679,8 +680,8 @@ export const BudgetsAndCapitalConsole: React.FC<BudgetsAndCapitalConsoleProps> =
                     {BUDGET_TYPE_LABELS[t]}
                   </option>
                 ))}
-              </select>
-              <select
+              </MazeSelect>
+              <MazeSelect
                 value={selectedBudgetId}
                 onChange={(e) => setSelectedBudgetId(e.target.value)}
                 className="min-w-[220px] px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs bg-white font-semibold"
@@ -691,7 +692,7 @@ export const BudgetsAndCapitalConsole: React.FC<BudgetsAndCapitalConsoleProps> =
                     {b.name} ({BUDGET_TYPE_LABELS[b.budget_type]} · {b.budget_mode})
                   </option>
                 ))}
-              </select>
+              </MazeSelect>
             </div>
 
             {!isReadOnlyRole && (
@@ -744,7 +745,7 @@ export const BudgetsAndCapitalConsole: React.FC<BudgetsAndCapitalConsoleProps> =
                 </div>
                 <div>
                   <label className="block text-slate-600 mb-1">Budget Type</label>
-                  <select
+                  <MazeSelect
                     value={bType}
                     onChange={(e) => setBType(e.target.value as BudgetType)}
                     className="w-full px-2.5 py-2 rounded-lg border border-slate-200 bg-white"
@@ -754,22 +755,22 @@ export const BudgetsAndCapitalConsole: React.FC<BudgetsAndCapitalConsoleProps> =
                         {BUDGET_TYPE_LABELS[t]}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </div>
                 <div>
                   <label className="block text-slate-600 mb-1">Mode</label>
-                  <select
+                  <MazeSelect
                     value={bMode}
                     onChange={(e) => setBMode(e.target.value as BudgetMode)}
                     className="w-full px-2.5 py-2 rounded-lg border border-slate-200 bg-white"
                   >
                     <option value="FIXED">Fixed Budget</option>
                     <option value="FLEXIBLE">Flexible Budget</option>
-                  </select>
+                  </MazeSelect>
                 </div>
                 <div>
                   <label className="block text-slate-600 mb-1">Branch</label>
-                  <select
+                  <MazeSelect
                     value={bBranch}
                     onChange={(e) => setBBranch(e.target.value)}
                     className="w-full px-2.5 py-2 rounded-lg border border-slate-200 bg-white"
@@ -780,11 +781,11 @@ export const BudgetsAndCapitalConsole: React.FC<BudgetsAndCapitalConsoleProps> =
                         {br.name} ({br.code})
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </div>
                 <div>
                   <label className="block text-slate-600 mb-1">Forecast Method</label>
-                  <select
+                  <MazeSelect
                     value={bForecastMethod}
                     onChange={(e) => setBForecastMethod(e.target.value as ForecastMethod)}
                     className="w-full px-2.5 py-2 rounded-lg border border-slate-200 bg-white"
@@ -792,7 +793,7 @@ export const BudgetsAndCapitalConsole: React.FC<BudgetsAndCapitalConsoleProps> =
                     <option value="REMAINING_BUDGET">YTD + Remaining Budget</option>
                     <option value="RUN_RATE">YTD Run-Rate (x12)</option>
                     <option value="MANUAL_OVERRIDE">Manual Override</option>
-                  </select>
+                  </MazeSelect>
                 </div>
               </div>
 
@@ -907,7 +908,7 @@ export const BudgetsAndCapitalConsole: React.FC<BudgetsAndCapitalConsoleProps> =
                             />
                           </td>
                           <td className="py-1 pr-1">
-                            <select
+                            <MazeSelect
                               value={ln.direction}
                               onChange={(e) =>
                                 setBLines((prev) =>
@@ -920,10 +921,10 @@ export const BudgetsAndCapitalConsole: React.FC<BudgetsAndCapitalConsoleProps> =
                             >
                               <option value="INFLOW">INFLOW</option>
                               <option value="OUTFLOW">OUTFLOW</option>
-                            </select>
+                            </MazeSelect>
                           </td>
                           <td className="py-1 pr-1">
-                            <select
+                            <MazeSelect
                               value={ln.budget_mode}
                               onChange={(e) =>
                                 setBLines((prev) =>
@@ -936,7 +937,7 @@ export const BudgetsAndCapitalConsole: React.FC<BudgetsAndCapitalConsoleProps> =
                             >
                               <option value="FIXED">FIXED</option>
                               <option value="FLEXIBLE">FLEXIBLE</option>
-                            </select>
+                            </MazeSelect>
                           </td>
                           <td className="py-1 pr-1">
                             <input
@@ -1305,7 +1306,7 @@ export const BudgetsAndCapitalConsole: React.FC<BudgetsAndCapitalConsoleProps> =
                   </div>
                   <div>
                     <label className="block text-slate-600 mb-1">Event Type</label>
-                    <select
+                    <MazeSelect
                       value={postSource}
                       onChange={(e) =>
                         setPostSource(
@@ -1318,7 +1319,7 @@ export const BudgetsAndCapitalConsole: React.FC<BudgetsAndCapitalConsoleProps> =
                       <option value="FIXED_ASSET_ACQ">Capex Acquisition</option>
                       <option value="ACCRUAL">Accrual</option>
                       <option value="MANUAL">Manual</option>
-                    </select>
+                    </MazeSelect>
                   </div>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1881,7 +1882,7 @@ export const BudgetsAndCapitalConsole: React.FC<BudgetsAndCapitalConsoleProps> =
             >
               <h4 className="font-bold text-slate-900">Update / Verify Effective-Dated Rule</h4>
               <div className="grid grid-cols-1 sm:grid-cols-5 gap-3">
-                <select
+                <MazeSelect
                   value={ruleCodeEdit}
                   onChange={(e) => setRuleCodeEdit(e.target.value)}
                   className="sm:col-span-2 px-2.5 py-2 rounded-lg border border-slate-200 bg-white font-mono"
@@ -1894,7 +1895,7 @@ export const BudgetsAndCapitalConsole: React.FC<BudgetsAndCapitalConsoleProps> =
                     BUDGET_VARIANCE_ALERT_THRESHOLD_BPS
                   </option>
                   <option value="CAPEX_APPROVAL_THRESHOLD_MINOR">CAPEX_APPROVAL_THRESHOLD_MINOR</option>
-                </select>
+                </MazeSelect>
                 <input
                   type="date"
                   value={ruleEffectiveFrom}
@@ -1908,14 +1909,14 @@ export const BudgetsAndCapitalConsole: React.FC<BudgetsAndCapitalConsoleProps> =
                   placeholder="Value BPS"
                   className="px-2.5 py-2 rounded-lg border border-slate-200 font-mono"
                 />
-                <select
+                <MazeSelect
                   value={ruleStatusEdit}
                   onChange={(e) => setRuleStatusEdit(e.target.value as VerificationStatus)}
                   className="px-2.5 py-2 rounded-lg border border-slate-200 bg-white"
                 >
                   <option value="VERIFIED">VERIFIED</option>
                   <option value="NEEDS_VERIFICATION">NEEDS_VERIFICATION</option>
-                </select>
+                </MazeSelect>
               </div>
               <div className="flex items-center justify-between">
                 <input
