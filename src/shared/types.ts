@@ -707,6 +707,13 @@ export interface MerchantDarajaConfig {
   consumer_key_masked?: string;
   passkey_masked?: string;
   webhook_token?: string;
+  /** F-07: 'token' = provider-compatible token-in-URL (legacy); 'hmac' = handle-in-URL + mandatory HMAC signature headers. */
+  auth_mode?: 'token' | 'hmac';
+  /** F-07: non-secret URL handle used in the callback path when auth_mode === 'hmac'. */
+  webhook_handle?: string;
+  /** F-07 server-side bookkeeping (never returned by sanitize): previous token kept valid for the grace window. */
+  webhook_token_prev?: string;
+  webhook_token_rotated_at?: string;
   callback_url?: string;
   c2b_confirmation_url?: string;
   static_qr_image_url?: string;
@@ -782,6 +789,12 @@ export interface MerchantCardEcrConfig {
   has_api_secret: boolean;
   api_key_masked?: string;
   webhook_token?: string;
+  /** F-07: 'token' = provider-compatible token-in-URL (legacy); 'hmac' = handle-in-URL + mandatory HMAC signature headers. */
+  auth_mode?: 'token' | 'hmac';
+  /** F-07: non-secret URL handle used in the callback path when auth_mode === 'hmac'. */
+  webhook_handle?: string;
+  webhook_token_prev?: string;
+  webhook_token_rotated_at?: string;
   callback_url?: string;
   updated?: string;
 }
