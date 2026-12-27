@@ -86,3 +86,10 @@ Next step: get explicit approval to build, then release 1 of the batch 3 plan (c
 - Limits: the app marks regulated categories but enforces no age, prescription or licence rule. Field names are English only.
 - Recovery: redeploy the previous Worker. Saved values stay in the database.
 - Waiting for owner review and merge approval.
+
+## Release 9: product intelligence, store aisles and Mall category navigation (27 Dec 2026)
+- PR 330 adds category suggestions using product name, brand, description and structured product details; suggestions remain advisory and require confirmation.
+- Adds English and Kiswahili aliases for common Kenyan retail terms, published as taxonomy v2. A platform admin must publish v2 after deployment; v1 remains immutable.
+- Adds business-owned physical aisle records and one default aisle per standard category. Product details show the assigned aisle to shoppers; this is separate from taxonomy, warehouse and stock locations.
+- Mall Explore gains category tiles based on categories with live public listings. Selecting a department or subcategory opens the filtered Mall catalogue.
+- Legacy product category fields, POS, tax calculations and historical sale snapshots remain unchanged. Tax-band mapping is a separate compliance workflow and is not inferred from product category.
