@@ -4,6 +4,8 @@
 // carries that staff member's own permissions.
 
 const KEY_PREFIX = 'maze_staff_token_';
+const ROLE_KEY_PREFIX = 'maze_staff_role_';
+let roleMemory: { uid: string; role: string } | null = null;
 let memory: { uid: string; token: string } | null = null;
 
 export const STAFF_TOKEN_INVALID_EVENT = 'maze:staff-token-invalid';
@@ -31,16 +33,18 @@ export function setStaffToken(uid: string, token: string | null): void {
 
 export function clearStaffToken(uid?: string): void {
   if (!uid || memory?.uid === uid) memory = null;
+  if (!uid || roleMemory?.uid === uid) roleMemory = null;
   const st = storage();
   if (!st) return;
   try {
     if (uid) {
       st.removeItem(`${KEY_PREFIX}${uid}`);
+      st.removeItem(`${ROLE_KEY_PREFIX}${uid}`);
       return;
     }
     for (let i = st.length - 1; i >= 0; i -= 1) {
       const k = st.key(i);
-      if (k && k.startsWith(KEY_PREFIX)) st.removeItem(k);
+      if (k && (k.startsWith(KEY_PREFIX) || k.startsWith(ROLE_KEY_PREFIX))) st.removeItem(k);
     }
   } catch {
     // ignore
@@ -75,6 +79,31 @@ export function currentStaffToken(): string | null {
     // ignore
   }
   return null;
+}
+
+
+/** Store the server-authenticated role alongside the staff token for UI visibility only. */
+export function setStaffRole(uid: string, role: string): void {
+  const normalized = role.trim().toLowerCase();
+  if (!normalized) return;
+  roleMemory = { uid, role: normalized };
+  try {
+    storage()?.setItem(ROLE_KEY_PREFIX + uid, normalized);
+  } catch {
+    // storage blocked: the in-memory copy still works for this page load
+  }
+}
+
+/** Returns the role last returned by the authenticated company-login endpoint. */
+export function loadStaffRole(uid: string): string | null {
+  if (roleMemory?.uid === uid) return roleMemory.role;
+  try {
+    const role = storage()?.getItem(ROLE_KEY_PREFIX + uid) || null;
+    if (role) roleMemory = { uid, role };
+    return role;
+  } catch {
+    return null;
+  }
 }
 
 export function isStaffTokenErrorCode(code: unknown): boolean {
