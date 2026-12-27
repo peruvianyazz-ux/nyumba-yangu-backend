@@ -3,7 +3,7 @@ import { PasswordInput } from '../ui/PasswordInput.tsx';
 import { api, ApiHttpError } from '../../lib/api.ts';
 import { t } from '../../lib/i18n.ts';
 import { setStaffToken } from '../../lib/staffSession.ts';
-import { companyLoginMessageKey, shouldLockToCounter, validateCompanyLogin } from './roleSignInModel.ts';
+import { companyLoginMessageKey, formatCompanyIdInput, shouldLockToCounter, validateCompanyLogin } from './roleSignInModel.ts';
 
 export interface RoleSignInResult {
   staffId: string;
@@ -41,7 +41,7 @@ export const RoleSignInForm: React.FC<RoleSignInFormProps> = ({
         autoCapitalize="characters"
         autoComplete="off"
         spellCheck={false}
-        onChange={(e) => onCompanyIdChange(e.target.value.toUpperCase())}
+        onChange={(e) => onCompanyIdChange(formatCompanyIdInput(e.target.value))}
         className="w-full min-h-[44px] rounded-[12px] border border-[var(--maze-border)] bg-[var(--maze-surface)] px-3 tracking-[0.2em]"
       />
     </label>
