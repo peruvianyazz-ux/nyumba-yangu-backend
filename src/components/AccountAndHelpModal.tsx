@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { PasswordInput } from './ui/PasswordInput.tsx';
 import {
   AlertTriangle,
   BookOpen,
@@ -815,23 +816,20 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                     </div>
                     <div className={`grid grid-cols-1 ${hasLocalPassword ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-2.5`}>
                       {hasLocalPassword && (
-                        <input
-                          type="password"
+                        <PasswordInput
                           value={currPass}
                           onChange={(e) => setCurrPass(e.target.value)}
                           placeholder="Current password"
                           className="min-h-[42px] rounded-xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#0A0A0A] px-3 py-2 text-sm text-[#141414] dark:text-white"
                         />
                       )}
-                      <input
-                        type="password"
+                      <PasswordInput
                         value={newPass}
                         onChange={(e) => setNewPass(e.target.value)}
                         placeholder="New password (min 8)"
                         className="min-h-[42px] rounded-xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#0A0A0A] px-3 py-2 text-sm text-[#141414] dark:text-white"
                       />
-                      <input
-                        type="password"
+                      <PasswordInput
                         value={newPass2}
                         onChange={(e) => setNewPass2(e.target.value)}
                         placeholder="Repeat new password"
@@ -996,8 +994,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                           : 'Set a local login & vault password (minimum 8 characters) to generate your Recovery Key.'}
                       </p>
                       <div className="flex flex-col sm:flex-row gap-2">
-                        <input
-                          type="password"
+                        <PasswordInput
                           value={e2eePassphrase}
                           onChange={(e) => setE2eePassphrase(e.target.value)}
                           placeholder={

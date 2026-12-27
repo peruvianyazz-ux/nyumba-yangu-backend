@@ -981,7 +981,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
     [selectedCounty]
   );
 
-  // Dynamic category collections merged with curated Scandinavian tiles
+  // Dynamic category collections merged with curated category tiles
   const handleSelectCollection = (aisle: MallCollectionCategory) => {
     if (aisle.id === 'all') {
       setActiveAisleId('all');
@@ -1163,7 +1163,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
 
   return (
     <div data-header-collapsed={headerCollapsed ? 'true' : 'false'} className="min-h-[100dvh] [overflow-anchor:none] bg-[#F8F8F8] dark:bg-black text-[#141414] dark:text-neutral-100 font-sans antialiased">
-      {/* ---------------- GLOBAL ADAPTIVE SCANDINAVIAN HEADER ---------------- */}
+      {/* ---------------- GLOBAL ADAPTIVE HEADER ---------------- */}
       <header
         aria-label="Storefront navigation"
         className="sticky top-0 z-30 border-b border-[var(--maze-border)] bg-[#F8F8F8]/95 pt-[env(safe-area-inset-top)] backdrop-blur dark:bg-black/95"

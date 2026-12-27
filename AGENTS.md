@@ -11,6 +11,8 @@ This file is the repository-wide entry point for coding and design agents. Read 
 
 The original Taste Skill, UI/UX Pro Max, Awesome Claude Design and Design Motion Principles repositories are preserved in full under `vendor/design-skill-sources/`, alongside their original licenses, documentation, examples, assets and tools. The corresponding skill materials are also available under `.agents/skills/` for agent discovery. Upstream content is not rewritten, narrowed or adapted for Maze. Agents may explore and use any of these resources creatively, combine approaches, and draw on their full breadth as the task warrants.
 
+Maze-specific design direction: no prescribed aesthetic, regional theme, palette, layout, framework or skill workflow. The only visual constraint is to avoid generic AI-default or template-looking designs; otherwise choose and combine approaches freely for the task.
+
 ## Before editing
 - Read `docs/maze/RULES.md` and relevant domain documentation.
 - Inspect only the files needed for the authorized task; do not perform broad rediscovery.

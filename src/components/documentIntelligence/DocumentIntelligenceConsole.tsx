@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { PasswordInput } from '../ui/PasswordInput.tsx';
 import {
   AlertTriangle,
   BarChart3,
@@ -766,8 +767,7 @@ export const DocumentIntelligenceConsole: React.FC<DocumentIntelligenceConsolePr
                 <label className="block text-[11px] font-semibold text-slate-700 mb-1">
                   Optional Session Vision Key (BYOK)
                 </label>
-                <input
-                  type="password"
+                <PasswordInput
                   value={userApiKey}
                   onChange={(e) => setUserApiKey(e.target.value)}
                   placeholder={
