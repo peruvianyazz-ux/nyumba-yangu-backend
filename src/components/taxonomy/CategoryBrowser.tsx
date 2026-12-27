@@ -26,7 +26,7 @@ interface Props {
 }
 
 /** Keeps the last published list on the device so it can be read without a connection. */
-function useCategories(token: string | null, businessKey: string) {
+export function useCategories(token: string | null, businessKey: string) {
   const storageKey = `maze.categories.${businessKey}`;
   const [data, setData] = useState<TaxonomyCategoriesResponse | null>(() => {
     try {

@@ -1,8 +1,8 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Search, X } from 'lucide-react';
-import { matchesDepartment } from '../../shared/taxonomy/browse.ts';
-import { CategoryBrowser } from './CategoryBrowser.tsx';
+import { categorySuggester, matchesDepartment, suggestionLabel } from '../../shared/taxonomy/browse.ts';
+import { CategoryBrowser, useCategories } from './CategoryBrowser.tsx';
 import { CategoryChips } from './CategoryChips.tsx';
 import { useProductCategories } from './useProductCategories.ts';
 
@@ -23,6 +23,15 @@ export const ProductCategoriser: React.FC<Props> = ({ token, businessKey, busine
   const [choosing, setChoosing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+
+  const { data } = useCategories(token, businessKey);
+  const suggest = useMemo(() => categorySuggester(data?.categories || []), [data]);
+  const suggestions = new Map(
+    products.filter((p) => !bySku.has(p.id)).flatMap((p) => {
+      const found = suggest(p.name);
+      return found ? [[p.id, found] as const] : [];
+    })
+  );
 
   const q = query.trim().toLowerCase();
   const shown = products.filter(
@@ -54,6 +63,30 @@ export const ProductCategoriser: React.FC<Props> = ({ token, businessKey, busine
     }
   };
 
+  // Files each listed product under its suggestion, after the person agrees.
+  const accept = async (ids: string[]) => {
+    if (ids.length > 1) {
+      const lines = ids.slice(0, 8).map((id) => `${products.find((p) => p.id === id)?.name}: ${suggestionLabel(suggestions.get(id)!, data!.categories)}`);
+      const more = ids.length > 8 ? `\nand ${ids.length - 8} more` : '';
+      if (!window.confirm(`Use these categories?\n\n${lines.join('\n')}${more}`)) return;
+    }
+    setBusy(true);
+    setMessage('');
+    try {
+      const byCategory = new Map<string, string[]>();
+      for (const id of ids) {
+        const category = suggestions.get(id)!.id;
+        byCategory.set(category, [...(byCategory.get(category) || []), id]);
+      }
+      for (const [category, skuIds] of byCategory) await assign(skuIds, category);
+      setMessage(`Saved ${ids.length} ${ids.length === 1 ? 'product' : 'products'}.`);
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : 'Could not save. Check your connection and try again.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return createPortal(
     <div className="tx" role="dialog" aria-modal="true" aria-label="Product categories">
       <header className="tx-head">
@@ -71,6 +104,13 @@ export const ProductCategoriser: React.FC<Props> = ({ token, businessKey, busine
         </button>
       </header>
       <CategoryChips departments={products.map((p) => bySku.get(p.id)?.department)} value={department} onChange={setDepartment} />
+      {suggestions.size > 1 && (
+        <div className="tx-picks px-4 py-2 border-b border-[#E2E2E2]">
+          <button type="button" className="tx-button" disabled={busy} onClick={() => void accept([...suggestions.keys()])}>
+            Use all {suggestions.size} suggestions
+          </button>
+        </div>
+      )}
       <div className="tx-main">
         {shown.length ? (
           <ul className="tx-grid">
@@ -83,6 +123,11 @@ export const ProductCategoriser: React.FC<Props> = ({ token, businessKey, busine
                     <span className="tx-muted">{bySku.get(p.id)?.name || 'No category'}</span>
                   </span>
                 </label>
+                {suggestions.has(p.id) && (
+                  <button type="button" className="tx-button mx-4 mb-3" disabled={busy} onClick={() => void accept([p.id])}>
+                    Use {suggestionLabel(suggestions.get(p.id)!, data!.categories)}
+                  </button>
+                )}
               </li>
             ))}
           </ul>

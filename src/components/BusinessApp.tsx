@@ -363,11 +363,12 @@ import {
 import { CompanyBrandBanner, CompanyDashboardWidget, useCompanyBranding } from './business/CompanyBrand.tsx';
 import { ProductDetails } from './taxonomy/ProductDetails.tsx';
 import { BrandManager } from './taxonomy/BrandManager.tsx';
-import { CategoryBrowser } from './taxonomy/CategoryBrowser.tsx';
+import { CategoryBrowser, useCategories } from './taxonomy/CategoryBrowser.tsx';
+import { RowCategory } from './taxonomy/RowCategory.tsx';
 import { CategoryChips } from './taxonomy/CategoryChips.tsx';
 import { ProductCategoriser } from './taxonomy/ProductCategoriser.tsx';
 import { useProductCategories } from './taxonomy/useProductCategories.ts';
-import { matchesDepartment } from '../shared/taxonomy/browse.ts';
+import { categorySuggester, matchesDepartment, suggestionLabel } from '../shared/taxonomy/browse.ts';
 import { StaffRolesCard } from './business/StaffRolesCard.tsx';
 import { brandCssVars } from '../shared/orgRegistry/branding.ts';
 import { OwnerCompanySetup } from './business/OwnerCompanySetup.tsx';
@@ -1070,7 +1071,13 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [stockDepartment, setStockDepartment] = useState('');
   const [tillDepartment, setTillDepartment] = useState('');
-  const { bySku: categoryBySku } = useProductCategories(session.token, session.username);
+  const { bySku: categoryBySku, assign: assignCategory } = useProductCategories(session.token, session.username);
+  const { data: categoryList } = useCategories(session.token, session.username);
+  const suggestCategory = useMemo(() => categorySuggester(categoryList?.categories || []), [categoryList]);
+  // Choices for products not saved yet; filed once the server gives them an id.
+  const [pendingCategories, setPendingCategories] = useState<Record<string, { id: string; name: string }>>({});
+  const [categoryRowId, setCategoryRowId] = useState<string | null>(null);
+  const [tillCategory, setTillCategory] = useState('');
   const { branding, role: signedInRole, reload: reloadBranding } = useCompanyBranding(session.token, activeCashier?.id ?? '');
   const actorRole = activeCashier?.role ?? signedInRole ?? 'owner';
   const isReadOnlyFinanceRole = Boolean(
@@ -2449,6 +2456,48 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     [vertical.allowPhotoUpload]
   );
 
+  const chooseRowCategory = (rowId: string, isNew: boolean | undefined, categoryId: string) => {
+    const name = categoryList?.categories.find((c) => c.id === categoryId)?.name || '';
+    if (isNew) {
+      setPendingCategories((prev) => ({ ...prev, [rowId]: { id: categoryId, name } }));
+      return;
+    }
+    void assignCategory([rowId], categoryId).catch((err) =>
+      onNotify(err instanceof Error ? err.message : 'Could not save the category.', 'err')
+    );
+  };
+
+  const renderRowCategory = (row: SkuDraftRow) => {
+    if (!categoryList?.published) return null;
+    const current = categoryBySku.get(row.id)?.name || pendingCategories[row.id]?.name;
+    const suggestion = current || !row.name.trim() ? null : suggestCategory(row.name);
+    return (
+      <RowCategory
+        current={current}
+        suggestion={suggestion ? suggestionLabel(suggestion, categoryList.categories) : undefined}
+        onChoose={() => setCategoryRowId(row.id)}
+        onUseSuggestion={() => suggestion && chooseRowCategory(row.id, row.isNew, suggestion.id)}
+      />
+    );
+  };
+
+  /** File newly saved products under the categories chosen while adding them. */
+  const fileNewProducts = async (drafts: SkuDraftRow[], saved: VendorSku[]) => {
+    for (const draft of drafts) {
+      const choice = draft.isNew ? pendingCategories[draft.id] : undefined;
+      if (!choice) continue;
+      const payload = buildSkuUpsertPayload(draft);
+      const match = saved.find((s) => s.sku_code === payload.sku_code && s.name.trim().toLowerCase() === (payload.name || '').toLowerCase());
+      if (!match) continue;
+      try {
+        await assignCategory([match.id], choice.id);
+        setPendingCategories(({ [draft.id]: _filed, ...rest }) => rest);
+      } catch {
+        onNotify(`Saved ${match.name}, but not its category. Set it under Set categories.`, 'err');
+      }
+    }
+  };
+
   const handleSaveSingleSku = async (rowId: string) => {
     if (!can('inventory.adjust')) {
       onNotify('You do not have permission to adjust inventory.', 'err');
@@ -2487,6 +2536,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
             s.name.trim().toLowerCase() === (payload.name || '').trim().toLowerCase()
         ) ||
         savedSkus[0];
+      await fileNewProducts([targetDraft], savedSkus);
       if (savedMatch) {
         setSkuDrafts((prev) =>
           prev.map((d) => (d.id === rowId ? toSkuDraft(savedMatch) : d))
@@ -2538,6 +2588,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       setSkuDrafts(savedSkus.map(toSkuDraft));
       setDeletedSkuIds([]);
       setSkuQuotaWarning(null);
+      await fileNewProducts(validDrafts, savedSkus);
       if (saleRows.length === 0) {
         setSaleRows([emptySaleRow()]);
       }
@@ -11294,7 +11345,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     >
                       Product details
                     </button>
-                    <div className="min-w-0 flex-1">
+                    <div className="min-w-0 basis-full">
                       <CategoryChips
                         departments={skuDrafts.map((s) => categoryBySku.get(s.id)?.department)}
                         value={stockDepartment}
@@ -11422,9 +11473,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                     <span className="rounded-lg bg-[var(--maze-surface-muted)] px-2.5 py-1 font-mono text-[11px] font-semibold text-[var(--maze-text)] tabular-nums">
                                       {row.sku_code || vertical.fields.codePlaceholder}
                                     </span>
-                                    <span className="text-[11px] font-semibold text-[var(--maze-text-muted)]">
-                                      {categoryBySku.get(row.id)?.name || 'No category'}
-                                    </span>
+                                    {renderRowCategory(row)}
                                     <button
                                       type="button"
                                       onClick={() => {
@@ -12151,9 +12200,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                         }
                                         className="w-full min-w-[160px] rounded border border-slate-200 px-2 py-0.5 bg-white text-[10px] text-slate-600"
                                       />
-                                      <p className="text-[11px] font-semibold text-slate-600">
-                                        {categoryBySku.get(row.id)?.name || 'No category'}
-                                      </p>
+                                      <div>{renderRowCategory(row)}</div>
                                       <div className="flex flex-wrap items-center gap-1.5">
                                         <button
                                           type="button"
@@ -13323,11 +13370,25 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                         <CategoryChips
                           departments={skus.map((s) => categoryBySku.get(s.id)?.department)}
                           value={tillDepartment}
-                          onChange={setTillDepartment}
+                          onChange={(value) => {
+                            setTillDepartment(value);
+                            setTillCategory('');
+                          }}
                         />
+                        {tillDepartment && (
+                          <CategoryChips
+                            departments={skus
+                              .map((s) => categoryBySku.get(s.id))
+                              .filter((c) => c?.department === tillDepartment)
+                              .map((c) => c!.name)}
+                            value={tillCategory}
+                            onChange={setTillCategory}
+                          />
+                        )}
                         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                           {skus
                             .filter((s) => matchesDepartment(categoryBySku.get(s.id)?.department, tillDepartment))
+                            .filter((s) => !tillCategory || categoryBySku.get(s.id)?.name === tillCategory)
                             .slice(0, tillDepartment ? 90 : 18)
                             .map((sku) => {
                             const outOfStock = Number(sku.units_remaining || 0) <= 0;
@@ -18154,6 +18215,19 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                 businessTypeName={vertical.gridLabel}
                 products={skus}
                 onClose={() => setCategoriserOpen(false)}
+              />
+            )}
+
+            {categoryRowId && !isCashierLocked && (
+              <CategoryBrowser
+                token={session.token}
+                businessKey={session.username}
+                businessTypeName={vertical.gridLabel}
+                onClose={() => setCategoryRowId(null)}
+                onPick={(id) => {
+                  chooseRowCategory(categoryRowId, skuDrafts.find((d) => d.id === categoryRowId)?.isNew, id);
+                  setCategoryRowId(null);
+                }}
               />
             )}
 
