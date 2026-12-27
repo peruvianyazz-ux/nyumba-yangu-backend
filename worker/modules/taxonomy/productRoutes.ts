@@ -1,6 +1,7 @@
 import type { Env } from '../../index.ts';
 import type { ModuleRouter } from '../registry.ts';
 import { GuardError, jsonResponse, requireBusiness, requirePermission } from '../_shared/guards.ts';
+import type { MallFacet, ShelfFilter } from '../../../src/shared/taxonomy/mallFacets.ts';
 import { normalizeBusinessVerticalId } from '../../../src/shared/businessVerticals.ts';
 
 const MAX_PRODUCTS = 500;
@@ -23,6 +24,7 @@ export async function businessVertical(env: Env, businessId: string): Promise<st
 export interface ShelfCategory {
   category_id: string;
   name: string;
+  standard_name: string;
   department_id: string;
   department: string;
 }
@@ -32,6 +34,7 @@ export async function shelfCategories(env: Env, businessIds: string[]) {
   const res = await env.DB.prepare(
     `SELECT s.business_id, s.sku_id, b.global_category_id AS category_id,
             COALESCE(b.display_name_override, t.display_name) AS name,
+            t.display_name AS standard_name,
             b.department_id, d.display_name AS department
        FROM business_sku_categories s
        JOIN business_categories b ON b.business_id = s.business_id AND b.business_category_id = s.business_category_id
@@ -59,8 +62,71 @@ export async function attachShelfCategories<T extends { id: string; vendor_uid: 
   const byListing = new Map(rows.map((r) => [`${r.business_id}:${r.sku_id}`, r]));
   return listings.map((l) => {
     const c = byListing.get(l.id);
-    return c ? { ...l, shelf_category: c.name, department: c.department } : l;
+    // Shoppers see the standard names only, never a business's own wording.
+    return c
+      ? { ...l, shelf_category: c.standard_name, shelf_category_id: c.category_id, department: c.department, department_id: c.department_id }
+      : l;
   });
+}
+
+/** Every department, category and brand that has a public listing, however old the listing is. */
+export async function mallFacets(env: Env): Promise<MallFacet[]> {
+  try {
+    const res = await env.DB.prepare(
+      `SELECT DISTINCT b.department_id, d.display_name AS department, b.global_category_id AS category_id,
+              t.display_name AS category, TRIM(COALESCE(l.brand, '')) AS brand
+         FROM business_sku_categories s
+         JOIN business_categories b ON b.business_id = s.business_id AND b.business_category_id = s.business_category_id
+         JOIN vendor_listings l ON l.id = s.business_id || ':' || s.sku_id AND l.vendor_uid = s.business_id
+         JOIN category_translations t
+           ON t.taxonomy_version_id = (${PUBLISHED}) AND t.category_id = b.global_category_id AND t.locale = 'en'
+         JOIN category_translations d
+           ON d.taxonomy_version_id = t.taxonomy_version_id AND d.category_id = b.department_id AND d.locale = 'en'
+        WHERE s.is_primary = 1
+        LIMIT 2000`
+    ).all<MallFacet>();
+    return res.results || [];
+  } catch (err) {
+    console.error('[taxonomy] Mall filters unavailable', err instanceof Error ? err.message : err);
+    return [];
+  }
+}
+
+/**
+ * Newest public listings, narrowed by shelf before the limit so older products are still found.
+ * It reads the category links directly, so moving a product needs no copy or rebuild.
+ */
+export async function shelfListingRows<T>(env: Env, filter: ShelfFilter, limit: number): Promise<T[]> {
+  const where: string[] = [];
+  const binds: string[] = [];
+  if (filter.department || filter.category) {
+    const terms = ['s.is_primary = 1'];
+    if (filter.department) {
+      terms.push('b.department_id = ?');
+      binds.push(filter.department);
+    }
+    if (filter.category) {
+      terms.push('b.global_category_id = ?');
+      binds.push(filter.category);
+    }
+    where.push(
+      `id IN (SELECT s.business_id || ':' || s.sku_id
+                FROM business_categories b
+                JOIN business_sku_categories s
+                  ON s.business_id = b.business_id AND s.business_category_id = b.business_category_id
+               WHERE ${terms.join(' AND ')})`
+    );
+  }
+  if (filter.brand) {
+    where.push("LOWER(TRIM(COALESCE(brand, ''))) = LOWER(?)");
+    binds.push(filter.brand.trim());
+  }
+  const res = await env.DB.prepare(
+    `SELECT * FROM vendor_listings ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY updated DESC LIMIT ?`
+  )
+    .bind(...binds, limit)
+    .all<T>();
+  return res.results || [];
 }
 
 export function registerProductCategoryRoutes(router: ModuleRouter): void {
@@ -68,7 +134,7 @@ export function registerProductCategoryRoutes(router: ModuleRouter): void {
   router.get('/api/v2/business/taxonomy/assignments', async ({ request, env }) => {
     const ctx = await requireBusiness(request, env);
     const rows = await shelfCategories(env, [ctx.business_id]);
-    return jsonResponse({ assignments: rows.map(({ business_id: _owner, ...row }) => row) });
+    return jsonResponse({ assignments: rows.map(({ business_id: _owner, standard_name: _standard, ...row }) => row) });
   });
 
   // Sets or clears (category_id: null) the category of one or many products.

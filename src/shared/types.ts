@@ -828,6 +828,8 @@ export interface VendorListing {
   /** Standard category the seller put this product in, when there is one. */
   shelf_category?: string;
   department?: string;
+  shelf_category_id?: string;
+  department_id?: string;
   id: string;
   vendor_uid: string;
   vendor_username: string;

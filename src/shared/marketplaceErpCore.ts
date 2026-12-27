@@ -175,7 +175,7 @@ export function buildStorefrontDirectoryAndDeals(opts: {
   const scoreListingRelevance = (l: VendorListing): number => {
     if (!qTokens.length) return 0;
     const title = String(l.product || '').toLowerCase();
-    const brandCat = `${l.brand || ''} ${l.category || ''} ${l.business_type || ''} ${l.item_mode || ''}`.toLowerCase();
+    const brandCat = `${l.brand || ''} ${l.shelf_category || ''} ${l.department || ''} ${l.category || ''} ${l.business_type || ''} ${l.item_mode || ''}`.toLowerCase();
     let score = 0;
     if (title.startsWith(qLower)) score += 100;
     else if (title.includes(qLower)) score += 70;
@@ -203,7 +203,7 @@ export function buildStorefrontDirectoryAndDeals(opts: {
       }
       if (qTokens.length > 0) {
         const customText = l.custom_fields ? Object.values(l.custom_fields).join(' ') : '';
-        const hay = `${l.product} ${l.brand || ''} ${l.category} ${l.business_type || ''} ${l.item_mode || ''} ${l.shop_name} ${l.county} ${l.town} ${l.specs || ''} ${customText}`.toLowerCase();
+        const hay = `${l.product} ${l.brand || ''} ${l.shelf_category || ''} ${l.department || ''} ${l.category} ${l.business_type || ''} ${l.item_mode || ''} ${l.shop_name} ${l.county} ${l.town} ${l.specs || ''} ${customText}`.toLowerCase();
         if (!qTokens.every((tok) => hay.includes(tok))) return false;
       }
       return true;

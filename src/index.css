@@ -942,3 +942,9 @@ html[data-maze-theme="dark"] .tx-search input::-webkit-search-cancel-button { fi
 .tx > .cat-chips { padding: 8px 16px; border-bottom: 1px solid var(--tx-line); }
 .cat-chips button { flex: 1 0 auto; min-height: 44px; padding: 0 14px; white-space: nowrap; font-size: 0.8125rem; font-weight: 600; border: 1px solid var(--maze-border, #E2E2E2); border-radius: 8px; background: var(--maze-surface, #FFFFFF); color: var(--maze-text, #141414); }
 .cat-chips button[aria-pressed="true"] { background: var(--maze-text, #141414); border-color: var(--maze-text, #141414); color: var(--maze-surface, #FFFFFF); }
+
+/* Mall filter chips: DESIGN.md CategoryStrip (one scrolling row of pills). */
+.mall-chips { display: flex; gap: 8px; overflow-x: auto; padding: 4px 0; scrollbar-width: none; }
+.mall-chips::-webkit-scrollbar { display: none; }
+.mall-chips button { flex: none; min-height: 44px; padding: 0 16px; white-space: nowrap; font-size: 0.8125rem; font-weight: 600; border-radius: 9999px; background: var(--maze-surface-muted, #F0F0F2); color: var(--maze-text, #141414); }
+.mall-chips button[aria-pressed="true"] { background: var(--maze-text, #141414); color: var(--maze-surface, #FFFFFF); }

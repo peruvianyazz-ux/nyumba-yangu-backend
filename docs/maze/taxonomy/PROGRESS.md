@@ -69,3 +69,12 @@ Next step: get explicit approval to build, then release 1 of the batch 3 plan (c
 - Limits: the report covers the records the Summary already holds. An offline sale gets the category the product has when it syncs.
 - Recovery: redeploy the previous Worker.
 - Waiting for owner merge approval.
+
+## Release 7: Mall filters and search (27 Dec 2026)
+- Release 6 above is merged (PR 321).
+- Branch feat/taxonomy-mall. No migration, no new routes. Mall and shop pages have department, category and brand chips. The Mall narrows on the server before its 400-listing limit, and search matches category names.
+- Shoppers see standard category names only. Stock changes do not rewrite the search index (tested).
+- Difference from the plan: no category or brand columns on listings. The server reads the category links directly, so a moved product needs no copy or rebuild.
+- Limits: brands are the text the seller typed, matched ignoring case. The filter list reads up to 2000 distinct combinations per request. Text search without a filter still covers the newest 400 listings, as before.
+- Recovery: redeploy the previous Worker.
+- Waiting for owner merge approval.

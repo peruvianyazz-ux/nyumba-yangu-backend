@@ -3,7 +3,7 @@ import { isLogoDataUrl, parseColors, parseDetails } from '../src/shared/orgRegis
 import { firstWithSessionScope, staffTokenState } from './modules/_shared/sessionScope.ts';
 import { validateShopperIdentity } from '../src/shared/shopperIdentity.ts';
 import { attachListingRatings } from './modules/marketplaceReviews/routes.ts';
-import { attachShelfCategories, shelfCategories } from './modules/taxonomy/productRoutes.ts';
+import { attachShelfCategories, mallFacets, shelfCategories, shelfListingRows } from './modules/taxonomy/productRoutes.ts';
 import { deflate, inflate } from 'pako';
 import {
   Argon2BusyError,
@@ -17638,14 +17638,18 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       // ---------- Multi-Vendor E-Commerce Mall, Store Mini-Pages & Affiliate Claims ----------
       if (pathname === '/api/marketplace/storefront' && request.method === 'GET') {
         await ensureExtendedTables(env.DB);
-        const [vendorRowsRes, listingsRes, ads] = await Promise.all([
+        const param = (name: string) => (url.searchParams.get(name) || '').trim().slice(0, 80);
+        const [vendorRowsRes, listingRows, ads, facets] = await Promise.all([
           env.DB
             .prepare("SELECT uid, username, vendor_profile FROM users WHERE pending = 0 AND approved != 0 AND role = 'vendor'")
             .all<{ uid: string; username: string; vendor_profile: string | null }>(),
-          env.DB
-            .prepare('SELECT * FROM vendor_listings ORDER BY updated DESC LIMIT 400')
-            .all<VendorListingRow>(),
+          shelfListingRows<VendorListingRow>(
+            env,
+            { department: param('department'), category: param('shelf'), brand: param('brand') },
+            400
+          ),
           listAllAdsEdge(env.DB),
+          mallFacets(env),
         ]);
         const vendors = (vendorRowsRes.results || []).map((v) => ({
           uid: v.uid,
@@ -17653,7 +17657,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           profile: parseVendorProfile(v.vendor_profile),
           hasDarajaStk: false,
         }));
-        const listings: VendorListing[] = (listingsRes.results || []).map((r) => {
+        const listings: VendorListing[] = listingRows.map((r) => {
           let customFields: Record<string, string> | undefined;
           try {
             customFields = r.custom_fields ? (JSON.parse(r.custom_fields) as Record<string, string>) : undefined;
@@ -17711,7 +17715,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           town: url.searchParams.get('town') || undefined,
           dealsOnly: url.searchParams.get('deals_only') === '1',
         });
-        return json({ ok: true, ...directory });
+        return json({ ok: true, ...directory, facets });
       }
 
       if (pathname.startsWith('/api/marketplace/store/') && request.method === 'GET') {

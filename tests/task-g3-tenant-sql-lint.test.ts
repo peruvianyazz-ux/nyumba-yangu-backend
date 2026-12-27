@@ -27,6 +27,11 @@ const ALLOWED: Allowed[] = [
     contains: "brand_verification_requests WHERE status = 'PENDING' ORDER BY created_at",
     reason: 'Platform-admin review queue spans businesses and returns only the proposed name.',
   },
+  {
+    file: 'worker/modules/taxonomy/productRoutes.ts',
+    contains: 'SELECT DISTINCT b.department_id, d.display_name AS department',
+    reason: 'Public Mall filters span every seller and return only standard category names and listed brands.',
+  },
 ];
 
 function walk(dir: string, out: string[] = []): string[] {
