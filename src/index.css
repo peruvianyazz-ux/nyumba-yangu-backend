@@ -315,6 +315,11 @@
 }
 
 /* Company workspace uses the available viewport instead of a narrow marketing-site container. */
+.company-dashboard-shell .maze-header-inner {
+  max-width: none;
+  padding-inline: clamp(10px, 2vw, 36px);
+}
+
 .company-dashboard-main.maze-container {
   width: 100%;
   max-width: none;
