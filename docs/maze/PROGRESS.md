@@ -1009,4 +1009,4 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Done: replaced email verification and password-reset code fields, plus owner email proof, with six responsive digit cells supporting keyboard navigation, paste and one-time-code autofill.
 - Done: removed Maze-owned Scandinavian-specific UI comments and the obsolete test assertion. Upstream design libraries and their original content remain unchanged; AGENTS.md already permits unrestricted creative use and combination of the imported libraries.
 - Protected: no authentication logic, permissions, routes, API contracts, database schema, migrations, dependencies or deployment configuration changed.
-- Validation: automated tests, lint/typecheck, production build and Worker dry run are awaiting CI on the final branch head; responsive browser review NOT RUN in this environment.
+- CI caught an incorrect relative import in AdminFullConsole; corrected it. Final automated tests, lint/typecheck, production build and Worker dry run are awaiting CI on the updated branch head; responsive browser review NOT RUN in this environment.
