@@ -29,7 +29,7 @@ test('uses Kenyan and common retail aliases for dairy, snacks and cereals', () =
   assert.equal(suggest('UHT milk 1 litre')?.id, 'shp.dairy-and-eggs.long-life-milk');
   assert.equal(suggest('Maziwa mala 500ml')?.id, 'shp.dairy-and-eggs.fermented-milk-and-yoghurt');
   assert.equal(suggest('Potato crisps 100g')?.id, 'shp.snacks-and-confectionery.crisps');
-  assert.equal(suggest('Breakfast cereal corn flakes')?.id, 'shp.flour-cereals-and-grains.breakfast-cereals');
+  assert.equal(suggest('Breakfast cereal corn flakes')?.id, 'shp.flour-cereals-and-grains.breakfast-cereals.cornflakes');
 });
 
 test('uses product description and structured details as supporting signals, not silent assignments', () => {
