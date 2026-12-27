@@ -1001,3 +1001,12 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 
 ## Taxonomy release 7 (27 Dec 2026)
 - Built on feat/taxonomy-mall; details in docs/maze/taxonomy/PROGRESS.md. Waiting for owner merge approval.
+
+
+## Company dashboard and authentication inputs (27 Dec 2026)
+- Done: expanded the company workspace to use the available viewport width with responsive gutters and clearer vertical spacing.
+- Done: added reusable show/hide controls to password fields across business sign-in, owner setup, business modals, account settings, admin credentials, ISP, affiliate and document-intelligence screens. AuthScreen retains its existing login/signup visibility controls and now gives confirmation/reset password fields independent visibility.
+- Done: replaced email verification and password-reset code fields, plus owner email proof, with six responsive digit cells supporting keyboard navigation, paste and one-time-code autofill.
+- Done: removed Maze-owned Scandinavian-specific UI comments and the obsolete test assertion. Upstream design libraries and their original content remain unchanged; AGENTS.md already permits unrestricted creative use and combination of the imported libraries.
+- Protected: no authentication logic, permissions, routes, API contracts, database schema, migrations, dependencies or deployment configuration changed.
+- Validation: automated tests, lint/typecheck, production build, Worker dry run and responsive browser review NOT RUN yet; CI pending.
