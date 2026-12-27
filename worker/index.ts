@@ -1249,7 +1249,55 @@ function mailerConfigured(env: Env): boolean {
   return Boolean(env.BREVO_API_KEY || env.RESEND_API_KEY);
 }
 
-async function sendEmailEdge(env: Env, toEmail: string, subject: string, textBody: string): Promise<void> {
+function escapeEmailHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (character) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  })[character] || character);
+}
+
+export function buildOtpEmailHtml(
+  username: string,
+  code: string,
+  purpose: 'verify' | 'reset' | 'owner'
+): string {
+  const safeName = escapeEmailHtml(username);
+  const safeCode = escapeEmailHtml(code);
+  const heading = purpose === 'reset' ? 'Reset your password'
+    : purpose === 'owner' ? 'Confirm your owner sign-in' : 'Verify your email address';
+  const explanation = purpose === 'reset'
+    ? 'Use this code to securely reset your Maze password.'
+    : purpose === 'owner'
+      ? 'Use this code to finish setting up your Maze owner sign-in.'
+      : 'Use this code to finish verifying your email address and secure your Maze account.';
+
+  return `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+<body style="margin:0;padding:28px 12px;background:#10120f;color:#f5f5ed;font-family:Arial,Helvetica,sans-serif;">
+  <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="max-width:560px;margin:0 auto;background:#171a15;border:1px solid #30352b;border-radius:16px;">
+    <tr><td style="height:5px;background:#d97732;font-size:0;line-height:0;">&nbsp;</td></tr>
+    <tr><td style="padding:30px 28px 12px;">
+      <p style="margin:0 0 26px;font-size:15px;font-weight:800;letter-spacing:2px;color:#f2a45f;">MAZE</p>
+      <h1 style="margin:0 0 14px;font-size:26px;line-height:1.3;color:#f7f7f0;">${heading}</h1>
+      <p style="margin:0;font-size:15px;line-height:1.65;color:#d1d4ca;">Hello ${safeName}, ${explanation}</p>
+    </td></tr>
+    <tr><td style="padding:22px 28px 12px;">
+      <p style="margin:0 0 12px;font-size:12px;font-weight:700;letter-spacing:1.2px;color:#aeb5a5;text-transform:uppercase;">Your verification code</p>
+      <div style="padding:20px 12px;border:1px solid #42483a;border-radius:12px;background:#22271e;text-align:center;font-family:Consolas,'Courier New',monospace;font-size:38px;font-weight:700;letter-spacing:10px;line-height:1.25;color:#ffffff;">${safeCode}</div>
+      <p style="margin:12px 0 0;font-size:12px;line-height:1.55;color:#aeb5a5;">Use Gmail's Copy code panel if it appears, or tap and hold the code to copy it.</p>
+    </td></tr>
+    <tr><td style="padding:18px 28px 30px;">
+      <p style="margin:0 0 10px;font-size:14px;line-height:1.6;color:#d1d4ca;">This code expires in <strong style="color:#ffffff;">15 minutes</strong>. Never share it with anyone, including Maze support.</p>
+      <p style="margin:0;font-size:13px;line-height:1.6;color:#aeb5a5;">If you did not request this, you can safely ignore this email.</p>
+    </td></tr>
+  </table>
+</body>
+</html>`;
+}
+
+async function sendEmailEdge(
+  env: Env, toEmail: string, subject: string, textBody: string, htmlBody?: string
+): Promise<void> {
   if (env.BREVO_API_KEY) {
     const fromEmail = env.SMTP_FROM || 'mazeverif@gmail.com';
     const resp = await fetch('https://api.brevo.com/v3/smtp/email', {
@@ -1257,9 +1305,8 @@ async function sendEmailEdge(env: Env, toEmail: string, subject: string, textBod
       headers: { 'api-key': env.BREVO_API_KEY, 'Content-Type': 'application/json' },
       body: JSON.stringify({
         sender: { name: 'Maze', email: fromEmail },
-        to: [{ email: toEmail }],
-        subject,
-        textContent: textBody,
+        to: [{ email: toEmail }], subject, textContent: textBody,
+        ...(htmlBody ? { htmlContent: htmlBody } : {}),
       }),
     });
     if (!resp.ok) throw new EdgeApiError(503, 'Could not deliver email via Brevo. Check BREVO_API_KEY & sender.', 'mail_failed');
@@ -1270,15 +1317,16 @@ async function sendEmailEdge(env: Env, toEmail: string, subject: string, textBod
     const resp = await fetch('https://api.resend.com/emails', {
       method: 'POST',
       headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ from: fromEmail, to: [toEmail], subject, text: textBody }),
+      body: JSON.stringify({
+        from: `Maze <${fromEmail}>`, to: [toEmail], subject, text: textBody,
+        ...(htmlBody ? { html: htmlBody } : {}),
+      }),
     });
     if (!resp.ok) throw new EdgeApiError(503, 'Could not deliver email via Resend.', 'mail_failed');
     return;
   }
   throw new EdgeApiError(
-    503,
-    'Email sending is not set up on this server yet. Set BREVO_API_KEY in Cloudflare secrets.',
-    'mail_off'
+    503, 'Email sending is not set up on this server yet. Set BREVO_API_KEY in Cloudflare secrets.', 'mail_off'
   );
 }
 
@@ -1700,16 +1748,16 @@ async function issueOtpCode(
   await env.DB.prepare('DELETE FROM kv_store WHERE k = ?').bind(triesKey).run();
 
   const subject =
-    purpose === 'verify' ? 'Maze Verification Code' : purpose === 'owner' ? 'Maze Owner Sign-in Code' : 'Maze Password Reset Code';
+    purpose === 'verify' ? 'Your Maze login verification code'
+      : purpose === 'owner' ? 'Your Maze owner sign-in code'
+        : 'Your Maze password reset code';
+  const purposeLabel = purpose === 'reset' ? 'password reset'
+    : purpose === 'owner' ? 'owner sign-in' : 'login verification';
   const body =
-    purpose === 'verify'
-      ? `Hello ${username},\n\nYour Maze 6-digit verification code is: ${code}\nIt expires in 15 minutes.`
-      : purpose === 'owner'
-        ? `Hello ${username},\n\nYour code to set up the owner company sign-in is: ${code}\nIt expires in 15 minutes. If you did not ask for it, change your account password.`
-        : `Hello ${username},\n\nYour Maze 6-digit password reset code is: ${code}\nIt expires in 15 minutes.`;
+    `Hello ${username},\\n\\nYour Maze ${purposeLabel} code is:\\n\\n${code}\\n\\nThis code expires in 15 minutes. Never share it with anyone. If you did not request it, you can safely ignore this email.\\n`;
 
   try {
-    await sendEmailEdge(env, email, subject, body);
+    await sendEmailEdge(env, email, subject, body, buildOtpEmailHtml(username, code, purpose));
   } catch (err) {
     await env.DB.prepare('DELETE FROM kv_store WHERE k IN (?, ?)').bind(codeKey, coolKey).run();
     throw err;
