@@ -26,6 +26,7 @@ import {
   X,
 } from 'lucide-react';
 import { AccountAndHelpModal } from './components/AccountAndHelpModal.tsx';
+import { loadStaffRole } from './lib/staffSession.ts';
 import { AuthScreen } from './components/AuthScreen.tsx';
 import { CalendarView } from './components/CalendarView.tsx';
 import { GlobalSearchPalette } from './components/GlobalSearchPalette.tsx';
@@ -2486,6 +2487,7 @@ export default function App() {
         initialTab={accountModal.tab}
         onClose={() => setAccountModal((s) => ({ ...s, open: false }))}
         session={session}
+        staffRole={loadStaffRole(session.uid)}
         lastSynced={cache.lastSynced}
         pendingCount={pendingCount}
         syncing={syncing}
