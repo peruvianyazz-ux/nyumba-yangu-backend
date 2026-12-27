@@ -1,0 +1,270 @@
+import React, {
+  forwardRef,
+  useId,
+  useMemo,
+  useState,
+  type ChangeEventHandler,
+  type FocusEventHandler,
+  type KeyboardEvent,
+  type KeyboardEventHandler,
+  type ReactNode,
+  type SelectHTMLAttributes,
+} from 'react';
+
+type MazeOption = {
+  value: string;
+  label: string;
+  content: ReactNode;
+  disabled: boolean;
+  group?: string;
+};
+
+export function mazeSelectText(node: ReactNode): string {
+  if (node === null || node === undefined || typeof node === 'boolean') return '';
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(mazeSelectText).join(' ');
+  if (React.isValidElement<{ children?: ReactNode }>(node)) return mazeSelectText(node.props.children);
+  return '';
+}
+
+export function flattenMazeSelectOptions(children: ReactNode): MazeOption[] {
+  const result: MazeOption[] = [];
+  const visit = (nodes: ReactNode, group?: string) => {
+    React.Children.forEach(nodes, (child) => {
+      if (!React.isValidElement<{ value?: string | number; label?: string; disabled?: boolean; children?: ReactNode }>(child)) return;
+      if (child.type === React.Fragment) {
+        visit(child.props.children, group);
+        return;
+      }
+      if (child.type === 'optgroup') {
+        const props = child.props as { label?: string; children?: ReactNode };
+        visit(props.children, props.label || group);
+        return;
+      }
+      if (child.type !== 'option') return;
+      const props = child.props;
+      const label = props.label ?? mazeSelectText(props.children).trim();
+      result.push({
+        value: String(props.value ?? label),
+        label,
+        content: props.children ?? label,
+        disabled: Boolean(props.disabled),
+        group,
+      });
+    });
+  };
+  visit(children);
+  return result;
+}
+
+type NativeSelectProps = SelectHTMLAttributes<HTMLSelectElement>;
+
+export type MazeSelectProps = Omit<NativeSelectProps, 'onChange' | 'value' | 'defaultValue'> & {
+  value?: string | number | readonly (string | number)[];
+  defaultValue?: string | number | readonly (string | number)[];
+  onChange?: ChangeEventHandler<HTMLSelectElement>;
+};
+
+/**
+ * Maze's searchable replacement for native select controls. The visually-hidden
+ * select retains browser form serialization; the visible combobox owns interaction.
+ */
+export const MazeSelect = forwardRef<HTMLSelectElement, MazeSelectProps>(function MazeSelect(
+  {
+    children,
+    value,
+    defaultValue,
+    onChange,
+    className,
+    disabled = false,
+    multiple = false,
+    required = false,
+    name,
+    id,
+    placeholder,
+    onFocus,
+    onBlur,
+    onKeyDown,
+    onInvalid,
+    style,
+    tabIndex,
+    title,
+    ...inputProps
+  },
+  forwardedRef
+) {
+  const listId = useId();
+  const options = useMemo(() => flattenMazeSelectOptions(children), [children]);
+  const initial = defaultValue === undefined
+    ? (multiple ? [] : '')
+    : (Array.isArray(defaultValue) ? defaultValue : [defaultValue]).map(String);
+  const [internalValue, setInternalValue] = useState<string | string[]>(initial);
+  const selectedValues = value === undefined
+    ? (Array.isArray(internalValue) ? internalValue : [internalValue])
+    : (Array.isArray(value) ? value : [value]).map(String);
+  const selected = options.filter((option) => selectedValues.includes(option.value));
+  const selectedLabel = selected.map((option) => option.label).join(', ');
+  const [query, setQuery] = useState('');
+  const [open, setOpen] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(0);
+
+  const filtered = useMemo(() => {
+    const normalized = query.trim().toLocaleLowerCase();
+    return options.filter((option) =>
+      (!normalized || `${option.label} ${option.value} ${option.group ?? ''}`.toLocaleLowerCase().includes(normalized))
+    );
+  }, [options, query]);
+
+  const emitChange = (nextValues: string[]) => {
+    if (value === undefined) setInternalValue(multiple ? nextValues : (nextValues[0] ?? ''));
+    const selectedOptions = options
+      .filter((option) => nextValues.includes(option.value))
+      .map((option) => ({ value: option.value, label: option.label, text: option.label, disabled: option.disabled }));
+    const target = {
+      value: nextValues[0] ?? '',
+      name: name ?? '',
+      id: id ?? '',
+      multiple,
+      disabled,
+      selectedOptions,
+      options: options.map((option) => ({ value: option.value, label: option.label, text: option.label, disabled: option.disabled })),
+    };
+    const event = {
+      target,
+      currentTarget: target,
+      nativeEvent: new Event('change', { bubbles: true }),
+      bubbles: true,
+      cancelable: false,
+      defaultPrevented: false,
+      preventDefault() {},
+      stopPropagation() {},
+      persist() {},
+    } as unknown as React.ChangeEvent<HTMLSelectElement>;
+    onChange?.(event);
+  };
+
+  const choose = (option: MazeOption) => {
+    if (option.disabled || disabled) return;
+    if (multiple) {
+      const next = selectedValues.includes(option.value)
+        ? selectedValues.filter((item) => item !== option.value)
+        : [...selectedValues, option.value];
+      emitChange(next);
+      setQuery('');
+      setOpen(true);
+      return;
+    }
+    emitChange([option.value]);
+    setQuery('');
+    setOpen(false);
+  };
+
+  const handleKeyDown: KeyboardEventHandler<HTMLInputElement> = (event) => {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      setOpen(true);
+      const enabled = filtered.map((option, index) => option.disabled ? -1 : index).filter((index) => index >= 0);
+      if (enabled.length) {
+        const current = enabled.indexOf(activeIndex);
+        setActiveIndex(event.key === 'ArrowDown'
+          ? enabled[Math.min(current < 0 ? 0 : current + 1, enabled.length - 1)]
+          : enabled[Math.max(current < 0 ? enabled.length - 1 : current - 1, 0)]);
+      }
+    } else if (event.key === 'Enter' && open && filtered[activeIndex]) {
+      event.preventDefault();
+      choose(filtered[activeIndex]);
+    } else if (event.key === 'Escape') {
+      setOpen(false);
+      setQuery('');
+    }
+    onKeyDown?.(event as unknown as KeyboardEvent<HTMLSelectElement>);
+  };
+
+  const handleBlur: FocusEventHandler<HTMLInputElement> = (event) => {
+    setOpen(false);
+    setQuery('');
+    onBlur?.(event as unknown as React.FocusEvent<HTMLSelectElement>);
+  };
+
+  return (
+    <div className="relative min-w-0 w-full">
+      <select
+        ref={forwardedRef}
+        aria-hidden="true"
+        tabIndex={-1}
+        name={name}
+        form={inputProps.form}
+        multiple={multiple}
+        disabled={disabled}
+        value={selectedValues}
+        onChange={() => undefined}
+        className="pointer-events-none absolute h-px w-px overflow-hidden opacity-0"
+        style={{ clip: 'rect(0 0 0 0)', clipPath: 'inset(50%)' }}
+      >
+        {children}
+      </select>
+      <input
+        {...inputProps}
+        id={id}
+        type="text"
+        role="combobox"
+        aria-expanded={open}
+        aria-controls={listId}
+        aria-autocomplete="list"
+        aria-haspopup="listbox"
+        aria-activedescendant={open && filtered[activeIndex] ? `${listId}-${activeIndex}` : undefined}
+        aria-disabled={disabled || undefined}
+        disabled={disabled}
+        required={required}
+        title={title}
+        placeholder={placeholder ?? 'Select or search…'}
+        autoComplete="off"
+        value={open ? query : selectedLabel}
+        onFocus={(event) => {
+          setOpen(!disabled);
+          setActiveIndex(Math.max(0, filtered.findIndex((option) => !option.disabled)));
+          onFocus?.(event as unknown as React.FocusEvent<HTMLSelectElement>);
+        }}
+        onChange={(event) => {
+          setQuery(event.target.value);
+          setOpen(true);
+          setActiveIndex(0);
+        }}
+        onBlur={handleBlur}
+        onKeyDown={handleKeyDown}
+        onInvalid={(event) => onInvalid?.(event as unknown as React.FormEvent<HTMLSelectElement>)}
+        className={`w-full min-w-0 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-slate-400/30 disabled:cursor-not-allowed disabled:opacity-60 ${className ?? ''}`}
+        style={style}
+        tabIndex={tabIndex}
+      />
+      {open && !disabled && (
+        <ul id={listId} role="listbox" aria-label={inputProps['aria-label'] ?? title ?? 'Options'}
+          aria-multiselectable={multiple || undefined}
+          className="absolute z-[100] mt-1 max-h-64 w-full min-w-[12rem] overflow-auto overscroll-contain rounded-lg border border-slate-200 bg-white py-1 text-xs text-slate-800 shadow-xl"
+        >
+          {filtered.length === 0 && <li role="status" className="px-3 py-2 text-slate-500">No matching options</li>}
+          {filtered.map((option, index) => (
+            <li
+              key={`${option.value}-${index}`}
+              id={`${listId}-${index}`}
+              role="option"
+              aria-selected={selectedValues.includes(option.value)}
+              aria-disabled={option.disabled || undefined}
+              onPointerDown={(event) => {
+                if (event.pointerType === 'mouse') event.preventDefault();
+                choose(option);
+              }}
+              onMouseEnter={() => setActiveIndex(index)}
+              className={`flex items-center justify-between gap-2 px-3 py-2 ${option.disabled ? 'cursor-not-allowed opacity-45' : 'cursor-pointer hover:bg-slate-100'} ${index === activeIndex ? 'bg-slate-100' : ''} ${selectedValues.includes(option.value) ? 'font-semibold' : ''}`}
+            >
+              <span className="min-w-0">{option.content}</span>
+              {selectedValues.includes(option.value) && <span aria-hidden="true">✓</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+});
+
+MazeSelect.displayName = 'MazeSelect';
