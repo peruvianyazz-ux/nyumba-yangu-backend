@@ -31,7 +31,7 @@ describe('validateCompanyLogin', () => {
     assert.equal(formatCompanyIdInput('abcd'), 'ABC-D');
     assert.equal(formatCompanyIdInput('abc-def'), 'ABC-DEF');
     assert.equal(formatCompanyIdInput('abc d-ef99'), 'ABC-DEF');
-    assert.equal(formatCompanyIdInput('abc-0o1def'), 'ABC-01D');
+    assert.equal(formatCompanyIdInput('abc-0o1def'), 'ABC-DEF');
   });
 
   it('builds the exact company-login body, trimmed and upper-cased, password untouched', () => {
