@@ -33,6 +33,7 @@ test('businesses manage private shop aisles and map standard categories without 
     category_ids: ['shp.dairy-and-eggs', 'shp.dairy-and-eggs.fresh-milk'],
   });
   assert.equal(saved.status, 200, JSON.stringify(saved.json));
+  assert.equal((await call(env, 'PUT', PATH, 'tok_a', { name: 'aisle 2 — dairy & chilled', category_ids: [] })).status, 409);
 
   const mine = await call(env, 'GET', PATH, 'tok_a');
   assert.equal(mine.json.aisles.length, 1, JSON.stringify(mine.json));
