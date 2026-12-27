@@ -212,8 +212,10 @@ export const MazeSelect = forwardRef<HTMLSelectElement, MazeSelectProps>(functio
     inputRef.current?.setCustomValidity(required && (!selectedValues.length || selectedValues.includes('')) ? 'Choose a valid option.' : '');
   };
 
-  const layoutClasses = (className ?? "").split(/\s+/).filter((token) => /^(?:sm:|md:|lg:|xl:)?(?:col-span-|row-span-|w-full$|w-\d+$|w-\[|min-w-|max-w-|flex-1$|grow$|shrink-0$|h-full$|inset-)/.test(token)).join(" ");
-  const wrapperClassName = (className ?? "").includes("absolute") ? "contents" : "relative inline-block min-w-[8rem] max-w-full align-middle " + layoutClasses;
+  const classTokens = (className ?? "").split(/\s+/);
+  const layoutClasses = classTokens.filter((token) => /^(?:sm:|md:|lg:|xl:)?(?:col-span-|row-span-|w-full$|w-\d+$|w-\[|min-w-|max-w-|flex-1$|grow$|shrink-0$|h-full$|inset-)/.test(token)).join(" ");
+  const hasExplicitWidth = classTokens.some((token) => /^(?:sm:|md:|lg:|xl:)?(?:w-full$|w-\d+$|w-\[|min-w-)/.test(token));
+  const wrapperClassName = (className ?? "").includes("absolute") ? "contents" : "relative inline-block " + (hasExplicitWidth ? "min-w-0" : "min-w-[8rem]") + " max-w-full align-middle " + layoutClasses;
   const inputAttributes = inputProps as unknown as React.InputHTMLAttributes<HTMLInputElement>;
   const effectiveClassName = open && (className ?? "").split(/\s+/).includes("opacity-0")
     ? (className ?? "").replace(/\bopacity-0\b/, "opacity-100").replace(/\bcursor-pointer\b/, "cursor-text") + " bg-white text-slate-900 border border-slate-300 rounded-lg px-2"

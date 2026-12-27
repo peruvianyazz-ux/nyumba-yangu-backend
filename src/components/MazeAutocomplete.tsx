@@ -66,10 +66,12 @@ export function MazeAutocomplete({ options, onChange, className, onFocus, onBlur
     if (!rootRef.current?.contains(event.relatedTarget as Node | null)) setOpen(false);
   };
 
-  const layoutClasses = (className ?? "").split(/\s+/).filter((token) => /^(?:sm:|md:|lg:|xl:)?(?:col-span-|row-span-|w-full$|w-\d+$|w-\[|min-w-|max-w-|flex-1$|grow$|shrink-0$|h-full$)/.test(token)).join(" ");
+  const classTokens = (className ?? "").split(/\s+/);
+  const layoutClasses = classTokens.filter((token) => /^(?:sm:|md:|lg:|xl:)?(?:col-span-|row-span-|w-full$|w-\d+$|w-\[|min-w-|max-w-|flex-1$|grow$|shrink-0$|h-full$)/.test(token)).join(" ");
+  const hasExplicitWidth = classTokens.some((token) => /^(?:sm:|md:|lg:|xl:)?(?:w-full$|w-\d+$|w-\[|min-w-)/.test(token));
 
   return (
-    <div ref={rootRef} onBlur={handleRootBlur} className={"relative inline-block min-w-[8rem] max-w-full align-middle " + layoutClasses}>
+    <div ref={rootRef} onBlur={handleRootBlur} className={"relative inline-block " + (hasExplicitWidth ? "min-w-0" : "min-w-[8rem]") + " max-w-full align-middle " + layoutClasses}>
       <input
         ref={inputRef}
         {...props}
