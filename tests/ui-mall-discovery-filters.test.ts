@@ -78,7 +78,7 @@ test('admin campaign placements are reused in the feed without duplicate fetches
 });
 
 test('Mall no longer renders the oversized welcome hero introduction', () => {
-  assert.ok(!mall.includes('Collapsible Scandinavian Welcome Experience'));
+  assert.ok(!mall.includes('Oversized welcome hero introduction'));
   assert.ok(!mall.includes('CONSUMER_GALLERY_BANNERS'));
 });
 
