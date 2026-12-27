@@ -71,6 +71,7 @@ type NativeSelectProps = SelectHTMLAttributes<HTMLSelectElement>;
 export type MazeSelectProps = Omit<NativeSelectProps, 'onChange' | 'value' | 'defaultValue'> & {
   value?: string | number | readonly (string | number)[];
   defaultValue?: string | number | readonly (string | number)[];
+  placeholder?: string;
   onChange?: ChangeEventHandler<HTMLSelectElement>;
 };
 
@@ -205,6 +206,7 @@ export const MazeSelect = forwardRef<HTMLSelectElement, MazeSelectProps>(functio
 
   const layoutClasses = (className ?? "").split(/\s+/).filter((token) => /^(?:sm:|md:|lg:|xl:)?(?:col-span-|row-span-|w-full$|w-\d+$|w-\[|min-w-|max-w-|flex-1$|grow$|shrink-0$|h-full$|inset-)/.test(token)).join(" ");
   const wrapperClassName = (className ?? "").includes("absolute") ? "contents" : "relative inline-block min-w-[8rem] max-w-full align-middle " + layoutClasses;
+  const inputAttributes = inputProps as unknown as React.InputHTMLAttributes<HTMLInputElement>;
 
   return (
     <div className={wrapperClassName}>
@@ -225,7 +227,7 @@ export const MazeSelect = forwardRef<HTMLSelectElement, MazeSelectProps>(functio
       </select>
       <input
         ref={inputRef}
-        {...inputProps}
+        {...inputAttributes}
         id={id}
         type="text"
         role="combobox"
