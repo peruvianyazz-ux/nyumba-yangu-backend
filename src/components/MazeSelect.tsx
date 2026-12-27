@@ -215,6 +215,9 @@ export const MazeSelect = forwardRef<HTMLSelectElement, MazeSelectProps>(functio
   const layoutClasses = (className ?? "").split(/\s+/).filter((token) => /^(?:sm:|md:|lg:|xl:)?(?:col-span-|row-span-|w-full$|w-\d+$|w-\[|min-w-|max-w-|flex-1$|grow$|shrink-0$|h-full$|inset-)/.test(token)).join(" ");
   const wrapperClassName = (className ?? "").includes("absolute") ? "contents" : "relative inline-block min-w-[8rem] max-w-full align-middle " + layoutClasses;
   const inputAttributes = inputProps as unknown as React.InputHTMLAttributes<HTMLInputElement>;
+  const effectiveClassName = open && (className ?? "").split(/\s+/).includes("opacity-0")
+    ? (className ?? "").replace(/\bopacity-0\b/, "opacity-100").replace(/\bcursor-pointer\b/, "cursor-text") + " bg-white text-slate-900 border border-slate-300 rounded-lg px-2"
+    : className;
 
   return (
     <div ref={rootRef} onBlur={handleRootBlur} className={wrapperClassName}>
@@ -266,7 +269,7 @@ export const MazeSelect = forwardRef<HTMLSelectElement, MazeSelectProps>(functio
         onBlur={handleBlur}
         onKeyDown={handleKeyDown}
         onInvalid={(event) => onInvalid?.(event as unknown as React.FormEvent<HTMLSelectElement>)}
-        className={`w-full min-w-0 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-slate-400/30 disabled:cursor-not-allowed disabled:opacity-60 ${className ?? ''}`}
+        className={`w-full min-w-0 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-slate-400/30 disabled:cursor-not-allowed disabled:opacity-60 ${effectiveClassName ?? ''}`}
         style={style}
         tabIndex={tabIndex}
       />
