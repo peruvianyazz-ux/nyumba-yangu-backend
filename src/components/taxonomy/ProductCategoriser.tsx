@@ -10,7 +10,7 @@ interface Props {
   token: string | null;
   businessKey: string;
   businessTypeName: string;
-  products: Array<{ id: string; name: string; sku_code?: string }>;
+  products: Array<{ id: string; name: string; sku_code?: string; brand?: string; description?: string; specs?: string; custom_fields?: Record<string, string> }>;
   onClose: () => void;
 }
 
@@ -28,7 +28,7 @@ export const ProductCategoriser: React.FC<Props> = ({ token, businessKey, busine
   const suggest = useMemo(() => categorySuggester(data?.categories || []), [data]);
   const suggestions = new Map(
     products.filter((p) => !bySku.has(p.id)).flatMap((p) => {
-      const found = suggest(p.name);
+      const found = suggest({ name: p.name, brand: p.brand, description: p.description || p.specs, attributes: p.custom_fields });
       return found ? [[p.id, found] as const] : [];
     })
   );
