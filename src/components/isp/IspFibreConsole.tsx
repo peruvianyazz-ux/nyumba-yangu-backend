@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { PasswordInput } from '../ui/PasswordInput.tsx';
 import {
   Activity,
   AlertTriangle,
@@ -1600,8 +1601,7 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
                 <option value="MIKROTIK_BRIDGE">MikroTik RouterOS Bridge</option>
                 <option value="RADIUS_BRIDGE">FreeRADIUS / CoA Bridge</option>
               </select>
-              <input
-                type="password"
+              <PasswordInput
                 value={whSecret}
                 onChange={(e) => setWhSecret(e.target.value)}
                 placeholder="Signing Secret (auto-generated if blank)"
