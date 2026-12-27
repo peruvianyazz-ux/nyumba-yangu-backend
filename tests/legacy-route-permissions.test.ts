@@ -292,3 +292,23 @@ test('branch-scoped role permissions are returned for accessible UI workspaces',
   assert.ok(keys.includes('purchases.create'), 'branch-scoped manager should see purchasing workspace');
   assert.ok(keys.includes('staff.manage'), 'branch-scoped manager should see staff workspace');
 });
+
+test('ERP journal, asset and depreciation writes need ledger.post', async () => {
+  const { env, sqlite } = setup();
+  seedScopedStaff(sqlite, { businessId: LP_UID, staffId: 'stf_lp_auditor', name: 'Auditor', role: 'auditor', scopeType: 'business', scopeId: LP_UID });
+  seedScopedStaff(sqlite, { businessId: LP_UID, staffId: 'stf_lp_accountant', name: 'Accountant', role: 'accountant', scopeType: 'business', scopeId: LP_UID });
+  const writes = ['/api/business/erp/manual-journal', '/api/business/erp/assets', '/api/business/erp/depreciate'];
+  const refused = (res: { status: number; json: Record<string, unknown> }) =>
+    res.status === 403 && JSON.stringify(res.json).includes('PERMISSION');
+
+  for (const path of writes) {
+    for (const staffId of ['stf_lp_cashier', 'stf_lp_auditor']) {
+      const res = await reqJson(env, { method: 'POST', path, token: LP_TOKEN, staffId, body: {} });
+      assert.equal(res.status, 403, `${staffId} ${path}: ${JSON.stringify(res.json)}`);
+    }
+    for (const staffId of ['stf_lp_accountant', undefined]) {
+      const res = await reqJson(env, { method: 'POST', path, token: LP_TOKEN, staffId, body: {} });
+      assert.equal(refused(res), false, `${staffId ?? 'owner'} ${path}: ${JSON.stringify(res.json)}`);
+    }
+  }
+});
