@@ -1363,7 +1363,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 <label className="block text-xs font-semibold text-white/90 mb-1.5">
                   6-digit verification code
                 </label>
-                <VerificationCodeInput value={code} onChange={setCode} label="6-digit code" inputClassName="border-white/35 bg-white/10 text-white focus-visible:ring-white focus-visible:ring-offset-slate-900" />
+                <VerificationCodeInput value={code} onChange={setCode} label="6-digit code" inputClassName="border-white/35 bg-white/10 text-white focus:ring-white focus:ring-offset-slate-900" />
               </div>
               <button
                 type="submit"
@@ -1443,7 +1443,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   <label className="block text-xs font-semibold text-white/90 mb-1.5">
                     6-digit reset code
                   </label>
-                  <VerificationCodeInput value={code} onChange={setCode} label="6-digit code" inputClassName="border-white/35 bg-white/10 text-white focus-visible:ring-white focus-visible:ring-offset-slate-900" />
+                  <VerificationCodeInput value={code} onChange={setCode} label="6-digit code" inputClassName="border-white/35 bg-white/10 text-white focus:ring-white focus:ring-offset-slate-900" />
                 </div>
               ) : (
                 <div
