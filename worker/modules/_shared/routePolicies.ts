@@ -50,6 +50,8 @@ export const ROUTE_POLICIES: Record<string, RoutePolicy> = {
   "GET /api/v2/business/taxonomy/categories": {"kind":"session"},
   "GET /api/v2/business/taxonomy/assignments": {"kind":"session"},
   "PUT /api/v2/business/taxonomy/assignments": {"kind":"business","permission":"inventory.adjust","branchScope":"none"},
+  "GET /api/v2/business/taxonomy/aisles": {"kind":"session"},
+  "PUT /api/v2/business/taxonomy/aisles": {"kind":"business","permission":"inventory.adjust","branchScope":"none"},
   "GET /api/v2/admin/taxonomy": {"kind":"platform_admin"},
   "GET /api/v2/business/brands": {"kind":"session"},
   "GET /api/v2/business/fields": {"kind":"session"},
