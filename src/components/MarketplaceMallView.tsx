@@ -1,4 +1,5 @@
 import { MallShelfFilters } from './taxonomy/MallShelfFilters.tsx';
+import { MallExploreCategories } from './taxonomy/MallExploreCategories.tsx';
 import { NO_SHELF_FILTER, facetsFromListings, matchesShelf, type MallFacet, type ShelfFilter } from '../shared/taxonomy/mallFacets.ts';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { validateShopperIdentity } from '../shared/shopperIdentity';
@@ -1425,7 +1426,22 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
       {/* ---------------- MAIN CONTAINER ---------------- */}
       <main style={overscroll.style} className="w-full max-w-[1920px] mx-auto px-3.5 sm:px-6 2xl:px-10 py-3 sm:py-5 pb-24 space-y-5">
         {activeMallTab === 'explore' ? (
-          <section className="min-w-0">
+          <section className="min-w-0 space-y-5">
+            <MallExploreCategories
+              facets={facets}
+              onSelect={(department, category = '') => {
+                setShelf({ department, category, brand: '' });
+                setSelectedCategory('All');
+                setActiveAisleId('all');
+                setQuery('');
+                setDealsOnly(false);
+                setWishlistOnly(false);
+                setActiveStoreSlug(null);
+                setActiveMallTab('home');
+                mallNavRef.current?.push({ kind: 'home' }, '/marketplace');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+            />
             {exploreContent || (
               <div className="rounded-[20px] border border-[#E5E5E7] bg-white p-6 text-sm text-[#7A7A7E] dark:border-[#2C2C2E] dark:bg-[#0A0A0A]">
                 Market Prices will appear here.

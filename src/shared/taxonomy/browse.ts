@@ -42,30 +42,48 @@ export function matchesDepartment(department: string | undefined, filter: string
 const words = (text: string) =>
   (text.toLowerCase().match(/\p{L}+/gu) || []).map((w) => (w.length > 3 && w.endsWith('s') ? w.slice(0, -1) : w));
 
+export interface ProductCategorySignals {
+  name: string;
+  brand?: string;
+  description?: string;
+  /** Structured product details such as type, material, flavour or intended use. */
+  attributes?: Record<string, string | number | boolean | null | undefined>;
+}
+
 /**
- * The category a product name points to, or null when the name fits none or fits
- * two equally well. Only ever a suggestion: a person confirms it.
+ * Ranks category candidates using product name first, then brand, description and
+ * structured attributes. It never assigns a category; ties and weak matches stay
+ * unclassified for a person to review. Barcodes require a verified catalogue match.
  */
-export function categorySuggester(list: TaxonomyCategory[]): (productName: string) => TaxonomyCategory | null {
+export function categorySuggester(
+  list: TaxonomyCategory[]
+): (product: string | ProductCategorySignals) => TaxonomyCategory | null {
   const byId = new Map(list.map((c) => [c.id, c]));
   const named = list.map((c) => ({
     category: c,
     phrases: [c.name, ...c.aliases].map(words).filter((p) => p.length),
   }));
   const phrasesById = new Map(named.map((n) => [n.category.id, n.phrases]));
-  return (productName) => {
-    const have = new Set(words(productName));
-    const hit = (phrases: string[][]) => Math.max(0, ...phrases.filter((p) => p.every((w) => have.has(w))).map((p) => p.length));
+  return (input) => {
+    const product = typeof input === 'string' ? { name: input } : input;
+    const fields = [
+      { text: product.name, weight: 5 },
+      { text: product.brand || '', weight: 1 },
+      { text: product.description || '', weight: 2 },
+      ...Object.values(product.attributes || {}).map((value) => ({ text: String(value ?? ''), weight: 2 })),
+    ].map((field) => ({ ...field, tokens: new Set(words(field.text)) }));
+    const hit = (phrases: string[][], tokens: Set<string>) =>
+      Math.max(0, ...phrases.filter((p) => p.every((w) => tokens.has(w))).map((p) => p.length));
     let best: TaxonomyCategory | null = null;
     let bestScore = 0;
     let tied = false;
     for (const { category, phrases } of named) {
-      const own = hit(phrases);
+      const own = fields.reduce((sum, field) => sum + hit(phrases, field.tokens) * field.weight, 0);
       if (!own) continue;
-      // "Maize flour" is Flour > Maize: the parents named in the product count too.
-      let score = own * 2;
+      // Parent terms add context: "maize flour" resolves to Flour > Maize.
+      let score = own;
       for (let p = category.parent_id ? byId.get(category.parent_id) : undefined; p; p = p.parent_id ? byId.get(p.parent_id) : undefined) {
-        score += hit(phrasesById.get(p.id) || []) * 2;
+        score += fields.reduce((sum, field) => sum + hit(phrasesById.get(p.id) || [], field.tokens) * Math.max(1, field.weight - 1), 0);
       }
       if (score > bestScore) [best, bestScore, tied] = [category, score, false];
       else if (score === bestScore) tied = true;

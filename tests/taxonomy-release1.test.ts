@@ -38,6 +38,7 @@ test('a platform admin publishes once; businesses read only their own type; publ
   const first = await call(env, 'POST', '/api/v2/admin/taxonomy/publish', 'tok_adm', {});
   assert.equal(first.status, 200, JSON.stringify(first.json));
   assert.equal(first.json.published, true);
+  assert.equal(first.json.version, 'v2');
   assert.equal((await call(env, 'POST', '/api/v2/admin/taxonomy/publish', 'tok_adm', {})).status, 200);
 
   const shop = await call(env, 'GET', '/api/v2/business/taxonomy/categories', 'tok_a');
@@ -47,6 +48,9 @@ test('a platform admin publishes once; businesses read only their own type; publ
   assert.equal(chemist.json.categories.length, expected('Pharmacy & Chemists'));
   assert.ok(chemist.json.categories.every((c: { id: string }) => c.id.startsWith('phm.')));
   assert.ok(shop.json.categories.some((c: { aliases: string[] }) => c.aliases.includes('ndengu')));
+  const freshMilk = shop.json.categories.find((c: { id: string }) => c.id === 'shp.dairy-and-eggs.fresh-milk');
+  assert.ok(freshMilk?.aliases.includes('maziwa fresh'));
+  assert.ok(freshMilk?.aliases.includes('pasteurised milk'));
   assert.equal((await call(env, 'GET', '/api/v2/business/taxonomy/categories')).status, 401);
 
   assert.throws(() => sqlite.prepare("UPDATE category_translations SET display_name = 'x'").run(), /immutable/);

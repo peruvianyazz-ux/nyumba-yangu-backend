@@ -830,6 +830,9 @@ export interface VendorListing {
   department?: string;
   shelf_category_id?: string;
   department_id?: string;
+  /** Business-defined physical location for shoppers visiting this store. */
+  store_aisle?: string;
+  store_aisle_code?: string;
   id: string;
   vendor_uid: string;
   vendor_username: string;

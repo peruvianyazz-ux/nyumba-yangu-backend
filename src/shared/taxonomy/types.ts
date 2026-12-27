@@ -52,3 +52,16 @@ export interface ProductFieldData {
   fields: import('./productFields.ts').ProductField[];
   values: Array<{ sku_id: string; field_id: string; value: string }>;
 }
+export interface StoreAisleCategory {
+  category_id: string;
+  name: string;
+}
+
+export interface StoreAisle {
+  aisle_id: string;
+  name: string;
+  code: string | null;
+  description: string | null;
+  sort_order: number;
+  categories: StoreAisleCategory[];
+}

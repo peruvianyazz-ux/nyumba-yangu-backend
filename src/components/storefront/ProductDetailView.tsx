@@ -393,6 +393,11 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
                       {areaLine}
                     </p>
                   )}
+                  {listing.store_aisle && (
+                    <p className="text-xs font-semibold text-[#141414] dark:text-white">
+                      Find it in {listing.store_aisle}{listing.store_aisle_code ? ` · ${listing.store_aisle_code}` : ''}
+                    </p>
+                  )}
                 </div>
               </div>
 

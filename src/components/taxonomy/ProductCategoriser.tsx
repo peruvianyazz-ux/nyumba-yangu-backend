@@ -4,23 +4,26 @@ import { Search, X } from 'lucide-react';
 import { categorySuggester, matchesDepartment, suggestionLabel } from '../../shared/taxonomy/browse.ts';
 import { CategoryBrowser, useCategories } from './CategoryBrowser.tsx';
 import { CategoryChips } from './CategoryChips.tsx';
+import { StoreAisleManager } from './StoreAisleManager.tsx';
 import { useProductCategories } from './useProductCategories.ts';
 
 interface Props {
   token: string | null;
   businessKey: string;
   businessTypeName: string;
-  products: Array<{ id: string; name: string; sku_code?: string }>;
+  canManageAisles: boolean;
+  products: Array<{ id: string; name: string; sku_code?: string; brand?: string; description?: string; specs?: string; custom_fields?: Record<string, string> }>;
   onClose: () => void;
 }
 
 /** File many products at once: tick them, then choose one category. */
-export const ProductCategoriser: React.FC<Props> = ({ token, businessKey, businessTypeName, products, onClose }) => {
+export const ProductCategoriser: React.FC<Props> = ({ token, businessKey, businessTypeName, canManageAisles, products, onClose }) => {
   const { bySku, assign } = useProductCategories(token, businessKey);
   const [query, setQuery] = useState('');
   const [department, setDepartment] = useState('');
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [choosing, setChoosing] = useState(false);
+  const [aislesOpen, setAislesOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
 
@@ -28,7 +31,7 @@ export const ProductCategoriser: React.FC<Props> = ({ token, businessKey, busine
   const suggest = useMemo(() => categorySuggester(data?.categories || []), [data]);
   const suggestions = new Map(
     products.filter((p) => !bySku.has(p.id)).flatMap((p) => {
-      const found = suggest(p.name);
+      const found = suggest({ name: p.name, brand: p.brand, description: p.description || p.specs, attributes: p.custom_fields });
       return found ? [[p.id, found] as const] : [];
     })
   );
@@ -99,6 +102,11 @@ export const ProductCategoriser: React.FC<Props> = ({ token, businessKey, busine
           <span className="sr-only">Search products</span>
           <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search products" />
         </label>
+        {canManageAisles && (
+          <button type="button" className="tx-button min-h-11 shrink-0" onClick={() => setAislesOpen(true)}>
+            Store aisles
+          </button>
+        )}
         <button type="button" className="tx-icon" onClick={onClose} aria-label="Close">
           <X className="w-5 h-5" strokeWidth={1.5} />
         </button>
@@ -149,6 +157,14 @@ export const ProductCategoriser: React.FC<Props> = ({ token, businessKey, busine
           {busy ? 'Saving' : 'Choose category'}
         </button>
       </footer>
+      {aislesOpen && canManageAisles && (
+        <StoreAisleManager
+          token={token}
+          businessKey={businessKey}
+          businessTypeName={businessTypeName}
+          onClose={() => setAislesOpen(false)}
+        />
+      )}
       {choosing && (
         <CategoryBrowser
           token={token}

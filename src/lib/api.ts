@@ -1,4 +1,4 @@
-import type { AdminTaxonomyState, BrandList, BrandRequest, BusinessBrand, ProductCategory, ProductFieldData, TaxonomyCategoriesResponse } from '../shared/taxonomy/types.ts';
+import type { AdminTaxonomyState, BrandList, BrandRequest, BusinessBrand, ProductCategory, ProductFieldData, StoreAisle, TaxonomyCategoriesResponse } from '../shared/taxonomy/types.ts';
 import type { MallFacet } from '../shared/taxonomy/mallFacets';
 import type {
   ActiveSessionInfo,
@@ -2200,6 +2200,10 @@ export const api = {
     requestJson<AdminTaxonomyState>('GET', '/api/v2/admin/taxonomy', undefined, token),
   productCategories: (token: string | null) =>
     requestJson<{ assignments: ProductCategory[] }>('GET', '/api/v2/business/taxonomy/assignments', undefined, token),
+  storeAisles: (token: string | null) =>
+    requestJson<{ aisles: StoreAisle[] }>('GET', '/api/v2/business/taxonomy/aisles', undefined, token),
+  saveStoreAisle: (token: string | null, payload: { aisle_id?: string; name: string; code?: string; description?: string; category_ids: string[] }) =>
+    requestJson<{ aisle_id: string; saved: boolean; categories: number }>('PUT', '/api/v2/business/taxonomy/aisles', payload, token),
   setProductCategory: (token: string | null, skuIds: string[], categoryId: string | null) =>
     requestJson<{ updated: number }>('PUT', '/api/v2/business/taxonomy/assignments', { sku_ids: skuIds, category_id: categoryId }, token),
   brands: (token: string | null) => requestJson<BrandList>('GET', '/api/v2/business/brands', undefined, token),

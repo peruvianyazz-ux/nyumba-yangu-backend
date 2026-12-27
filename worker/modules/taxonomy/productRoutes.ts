@@ -27,6 +27,8 @@ export interface ShelfCategory {
   standard_name: string;
   department_id: string;
   department: string;
+  store_aisle?: string | null;
+  store_aisle_code?: string | null;
 }
 
 /** Category of each classified product belonging to the given businesses. */
@@ -35,9 +37,14 @@ export async function shelfCategories(env: Env, businessIds: string[]) {
     `SELECT s.business_id, s.sku_id, b.global_category_id AS category_id,
             COALESCE(b.display_name_override, t.display_name) AS name,
             t.display_name AS standard_name,
-            b.department_id, d.display_name AS department
+            b.department_id, d.display_name AS department,
+            a.name AS store_aisle, a.code AS store_aisle_code
        FROM business_sku_categories s
        JOIN business_categories b ON b.business_id = s.business_id AND b.business_category_id = s.business_category_id
+       LEFT JOIN business_category_aisles ca
+         ON ca.business_id = b.business_id AND ca.business_category_id = b.business_category_id
+       LEFT JOIN business_store_aisles a
+         ON a.business_id = ca.business_id AND a.aisle_id = ca.aisle_id AND a.active = 1
        JOIN category_translations t
          ON t.taxonomy_version_id = (${PUBLISHED}) AND t.category_id = b.global_category_id AND t.locale = 'en'
        JOIN category_translations d
@@ -64,7 +71,14 @@ export async function attachShelfCategories<T extends { id: string; vendor_uid: 
     const c = byListing.get(l.id);
     // Shoppers see the standard names only, never a business's own wording.
     return c
-      ? { ...l, shelf_category: c.standard_name, shelf_category_id: c.category_id, department: c.department, department_id: c.department_id }
+      ? {
+          ...l,
+          shelf_category: c.standard_name,
+          shelf_category_id: c.category_id,
+          department: c.department,
+          department_id: c.department_id,
+          ...(c.store_aisle ? { store_aisle: c.store_aisle, store_aisle_code: c.store_aisle_code || undefined } : {}),
+        }
       : l;
   });
 }
@@ -192,4 +206,112 @@ export function registerProductCategoryRoutes(router: ModuleRouter): void {
     ).run();
     return jsonResponse({ updated: skuIds.length });
   });
+  // Physical aisle locations are business-owned and never change the product's category.
+  router.get('/api/v2/business/taxonomy/aisles', async ({ request, env }) => {
+    const ctx = await requireBusiness(request, env);
+    const [aisles, links] = await Promise.all([
+      env.DB.prepare(
+        `SELECT aisle_id, name, code, description, sort_order
+           FROM business_store_aisles
+          WHERE business_id = ? AND active = 1
+          ORDER BY sort_order, name`
+      ).bind(ctx.business_id).all<{ aisle_id: string; name: string; code: string | null; description: string | null; sort_order: number }>(),
+      env.DB.prepare(
+        `SELECT a.aisle_id, b.global_category_id AS category_id,
+                COALESCE(b.display_name_override, t.display_name) AS name
+           FROM business_category_aisles a
+           JOIN business_categories b
+             ON b.business_id = a.business_id AND b.business_category_id = a.business_category_id
+           JOIN category_translations t
+             ON t.taxonomy_version_id = (${PUBLISHED}) AND t.category_id = b.global_category_id AND t.locale = 'en'
+          WHERE a.business_id = ?
+          ORDER BY t.display_name`
+      ).bind(ctx.business_id).all<{ aisle_id: string; category_id: string; name: string }>(),
+    ]);
+    const byAisle = new Map<string, Array<{ category_id: string; name: string }>>();
+    for (const link of links.results || []) {
+      byAisle.set(link.aisle_id, [...(byAisle.get(link.aisle_id) || []), { category_id: link.category_id, name: link.name }]);
+    }
+    return jsonResponse({
+      aisles: (aisles.results || []).map((aisle) => ({ ...aisle, categories: byAisle.get(aisle.aisle_id) || [] })),
+    });
+  });
+
+  // Create or edit an aisle and replace its category mapping in one atomic batch.
+  router.put('/api/v2/business/taxonomy/aisles', async ({ request, env }) => {
+    const ctx = await requireBusiness(request, env);
+    requirePermission(ctx, 'inventory.adjust');
+    const body = (await request.json().catch(() => ({}))) as {
+      aisle_id?: unknown; name?: unknown; code?: unknown; description?: unknown; category_ids?: unknown;
+    };
+    const name = String(body.name ?? '').trim();
+    const code = String(body.code ?? '').trim();
+    const description = String(body.description ?? '').trim();
+    const aisleId = String(body.aisle_id ?? crypto.randomUUID()).trim();
+    const categoryIds = Array.isArray(body.category_ids)
+      ? [...new Set(body.category_ids.map((v) => String(v ?? '').trim()).filter((v) => v && v.length <= 160))]
+      : [];
+    if (!name || name.length > 80 || aisleId.length > 80 || code.length > 24 || description.length > 160 || categoryIds.length > 100) {
+      throw new GuardError(400, 'INVALID_AISLE', 'Enter an aisle name (up to 80 characters) and choose no more than 100 categories.');
+    }
+    const duplicateAisle = await env.DB.prepare(
+      `SELECT aisle_id FROM business_store_aisles
+        WHERE business_id = ? AND LOWER(name) = LOWER(?) AND aisle_id <> ? AND active = 1 LIMIT 1`
+    ).bind(ctx.business_id, name, aisleId).first<{ aisle_id: string }>();
+    if (duplicateAisle) {
+      throw new GuardError(409, 'AISLE_NAME_EXISTS', 'An aisle with this name already exists in your shop.');
+    }
+    const vertical = await businessVertical(env, ctx.business_id);
+    const found = categoryIds.length
+      ? await env.DB.prepare(
+          `SELECT r.category_id, COALESCE(g.category_id, p.category_id, r.category_id) AS department_id
+             FROM taxonomy_category_revisions r
+             LEFT JOIN taxonomy_category_revisions p
+               ON p.taxonomy_version_id = r.taxonomy_version_id AND p.category_id = r.parent_category_id
+             LEFT JOIN taxonomy_category_revisions g
+               ON g.taxonomy_version_id = r.taxonomy_version_id AND g.category_id = p.parent_category_id
+            WHERE r.taxonomy_version_id = (${PUBLISHED}) AND r.vertical_id = ? AND r.is_selectable = 1
+              AND r.category_id IN (SELECT value FROM json_each(?))`
+        ).bind(vertical, JSON.stringify(categoryIds)).all<{ category_id: string; department_id: string }>()
+      : { results: [] as Array<{ category_id: string; department_id: string }> };
+    if ((found.results || []).length !== categoryIds.length) {
+      throw new GuardError(400, 'UNKNOWN_CATEGORY', 'One or more categories are unavailable for this business type.');
+    }
+    const now = new Date().toISOString();
+    const categoryJson = JSON.stringify(categoryIds);
+    const statements = [
+      env.DB.prepare(
+        `INSERT INTO business_store_aisles
+           (business_id, aisle_id, name, code, description, sort_order, active, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, 0, 1, ?, ?)
+         ON CONFLICT(business_id, aisle_id) DO UPDATE SET
+           name = excluded.name, code = excluded.code, description = excluded.description,
+           active = 1, updated_at = excluded.updated_at`
+      ).bind(ctx.business_id, aisleId, name, code || null, description || null, now, now),
+      env.DB.prepare('DELETE FROM business_category_aisles WHERE business_id = ? AND aisle_id = ?').bind(ctx.business_id, aisleId),
+      env.DB.prepare(
+        `INSERT OR IGNORE INTO business_categories
+           (business_id, business_category_id, global_category_id, department_id, created_at)
+         SELECT ?, 'std:' || r.category_id, r.category_id, COALESCE(g.category_id, p.category_id, r.category_id), ?
+           FROM taxonomy_category_revisions r
+           LEFT JOIN taxonomy_category_revisions p
+             ON p.taxonomy_version_id = r.taxonomy_version_id AND p.category_id = r.parent_category_id
+           LEFT JOIN taxonomy_category_revisions g
+             ON g.taxonomy_version_id = r.taxonomy_version_id AND g.category_id = p.parent_category_id
+          WHERE r.taxonomy_version_id = (${PUBLISHED}) AND r.vertical_id = ? AND r.is_selectable = 1
+            AND r.category_id IN (SELECT value FROM json_each(?))`
+      ).bind(ctx.business_id, now, vertical, categoryJson),
+      env.DB.prepare(
+        `INSERT OR REPLACE INTO business_category_aisles
+           (business_id, business_category_id, aisle_id, created_at)
+         SELECT ?, 'std:' || r.category_id, ?, ?
+           FROM taxonomy_category_revisions r
+          WHERE r.taxonomy_version_id = (${PUBLISHED}) AND r.vertical_id = ? AND r.is_selectable = 1
+            AND r.category_id IN (SELECT value FROM json_each(?))`
+      ).bind(ctx.business_id, aisleId, now, vertical, categoryJson),
+    ];
+    await env.DB.batch!(statements);
+    return jsonResponse({ aisle_id: aisleId, saved: true, categories: categoryIds.length });
+  });
+
 }

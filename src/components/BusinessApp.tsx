@@ -1072,6 +1072,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const [brandsOpen, setBrandsOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [stockDepartment, setStockDepartment] = useState('');
+  const [stockCategory, setStockCategory] = useState('');
   const [tillDepartment, setTillDepartment] = useState('');
   const { bySku: categoryBySku, assign: assignCategory } = useProductCategories(session.token, session.username);
   const { data: categoryList } = useCategories(session.token, session.username);
@@ -2479,7 +2480,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const renderRowCategory = (row: SkuDraftRow) => {
     if (!categoryList?.published) return null;
     const current = categoryBySku.get(row.id)?.name || pendingCategories[row.id]?.name;
-    const suggestion = current || !row.name.trim() ? null : suggestCategory(row.name);
+    const suggestion = current || !row.name.trim() ? null : suggestCategory({ name: row.name, brand: row.brand, description: row.specs, attributes: row.custom_fields });
     return (
       <RowCategory
         current={current}
@@ -7411,6 +7412,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       }
       const filed = categoryBySku.get(s.id);
       if (!matchesDepartment(filed?.department, stockDepartment)) return false;
+      if (stockCategory && filed?.name !== stockCategory) return false;
       if (!q) return true;
       return (
         Boolean(filed && `${filed.department} ${filed.name}`.toLowerCase().includes(q)) ||
@@ -7421,7 +7423,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         s.barcode.toLowerCase().includes(q)
       );
     });
-  }, [lowStockOnly, skuDrafts, skuFilter, categoryBySku, stockDepartment]);
+  }, [lowStockOnly, skuDrafts, skuFilter, categoryBySku, stockDepartment, stockCategory]);
 
   const filteredListings = useMemo(() => {
     const q = marketSearch.trim().toLowerCase();
@@ -11365,8 +11367,18 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       <CategoryChips
                         departments={skuDrafts.map((s) => categoryBySku.get(s.id)?.department)}
                         value={stockDepartment}
-                        onChange={setStockDepartment}
+                        onChange={(value) => { setStockDepartment(value); setStockCategory(''); }}
                       />
+                      {stockDepartment && (
+                        <CategoryChips
+                          departments={skuDrafts
+                            .map((s) => categoryBySku.get(s.id))
+                            .filter((category) => category?.department === stockDepartment)
+                            .map((category) => category!.name)}
+                          value={stockCategory}
+                          onChange={setStockCategory}
+                        />
+                      )}
                     </div>
                   </div>
 
@@ -18245,6 +18257,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                 token={session.token}
                 businessKey={session.username}
                 businessTypeName={vertical.gridLabel}
+                canManageAisles={can('inventory.adjust')}
                 products={skus}
                 onClose={() => setCategoriserOpen(false)}
               />
