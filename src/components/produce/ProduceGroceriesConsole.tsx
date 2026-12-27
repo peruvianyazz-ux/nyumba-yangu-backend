@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -651,7 +652,7 @@ export const ProduceGroceriesConsole: React.FC<ProduceGroceriesConsoleProps> = (
             {/* Variable-weight price calculator */}
             <div className="pt-2 border-t border-[#E2E8F0] space-y-2 text-xs">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                <select
+                <MazeSelect
                   value={calcSkuId}
                   onChange={(e) => {
                     const sid = e.target.value;
@@ -670,7 +671,7 @@ export const ProduceGroceriesConsole: React.FC<ProduceGroceriesConsoleProps> = (
                       {it.sku_name} ({fmtKes(it.price_per_kg_minor)}/kg)
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
                 <input
                   type="number"
                   min="0"
@@ -680,7 +681,7 @@ export const ProduceGroceriesConsole: React.FC<ProduceGroceriesConsoleProps> = (
                   className="px-2 py-1.5 rounded-[6px] border border-[#E2E8F0] font-mono"
                 />
               </div>
-              <select
+              <MazeSelect
                 value={calcGradeCode}
                 onChange={(e) => setCalcGradeCode(e.target.value)}
                 className="w-full px-2 py-1.5 rounded-[6px] border border-[#E2E8F0] bg-white"
@@ -690,7 +691,7 @@ export const ProduceGroceriesConsole: React.FC<ProduceGroceriesConsoleProps> = (
                     {g.label} ({(g.price_multiplier_bps / 100).toFixed(0)}%)
                   </option>
                 ))}
-              </select>
+              </MazeSelect>
               {scalePricePreview && (
                 <div className="rounded-[6px] bg-[#ECFDF5] border border-[#A7F3D0] p-2.5 flex items-center justify-between">
                   <span className="text-[#065F46] font-medium">
@@ -718,7 +719,7 @@ export const ProduceGroceriesConsole: React.FC<ProduceGroceriesConsoleProps> = (
             <Allow need="inventory.adjust"><form onSubmit={handleSaveVariableItem} className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
               <div className="col-span-2">
                 <label className="block font-medium text-[#475569] mb-1">Catalog SKU (optional)</label>
-                <select
+                <MazeSelect
                   value={varSkuId}
                   onChange={(e) => {
                     const sid = e.target.value;
@@ -738,7 +739,7 @@ export const ProduceGroceriesConsole: React.FC<ProduceGroceriesConsoleProps> = (
                       {s.name} ({s.sku_code})
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
               <div className="col-span-2">
                 <label className="block font-medium text-[#475569] mb-1">Produce Name *</label>
@@ -796,7 +797,7 @@ export const ProduceGroceriesConsole: React.FC<ProduceGroceriesConsoleProps> = (
               </div>
               <div>
                 <label className="block font-medium text-[#475569] mb-1">Default Grade</label>
-                <select
+                <MazeSelect
                   value={varGradeCode}
                   onChange={(e) => setVarGradeCode(e.target.value)}
                   className="w-full px-2.5 py-1.5 rounded-[6px] border border-[#E2E8F0] bg-white"
@@ -806,7 +807,7 @@ export const ProduceGroceriesConsole: React.FC<ProduceGroceriesConsoleProps> = (
                       {g.grade_code}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
               <div>
                 <label className="block font-medium text-[#475569] mb-1">Origin Region</label>
@@ -917,7 +918,7 @@ export const ProduceGroceriesConsole: React.FC<ProduceGroceriesConsoleProps> = (
             <Allow need="purchases.create"><form onSubmit={handleCreateBatch} className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
               <div>
                 <label className="block font-medium text-[#475569] mb-1">Produce SKU</label>
-                <select
+                <MazeSelect
                   value={batSkuId}
                   onChange={(e) => {
                     const sid = e.target.value;
@@ -939,7 +940,7 @@ export const ProduceGroceriesConsole: React.FC<ProduceGroceriesConsoleProps> = (
                       {it.sku_name}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
               <div>
                 <label className="block font-medium text-[#475569] mb-1">Item Name *</label>
@@ -975,7 +976,7 @@ export const ProduceGroceriesConsole: React.FC<ProduceGroceriesConsoleProps> = (
               </div>
               <div>
                 <label className="block font-medium text-[#475569] mb-1">Grade</label>
-                <select
+                <MazeSelect
                   value={batGradeCode}
                   onChange={(e) => setBatGradeCode(e.target.value)}
                   className="w-full px-2.5 py-1.5 rounded-[6px] border border-[#E2E8F0] bg-white"
@@ -985,7 +986,7 @@ export const ProduceGroceriesConsole: React.FC<ProduceGroceriesConsoleProps> = (
                       {g.label}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
               <div>
                 <label className="block font-medium text-[#475569] mb-1">Harvest Date *</label>
@@ -1062,7 +1063,7 @@ export const ProduceGroceriesConsole: React.FC<ProduceGroceriesConsoleProps> = (
                     placeholder="Trans KES"
                     className="w-20 px-2 py-1.5 rounded-[6px] border border-[#E2E8F0] font-mono"
                   />
-                  <select
+                  <MazeSelect
                     value={batPaymentMode}
                     onChange={(e) => setBatPaymentMode(e.target.value as ProducePaymentMode)}
                     className="flex-1 px-2 py-1.5 rounded-[6px] border border-[#E2E8F0] bg-white"
@@ -1071,7 +1072,7 @@ export const ProduceGroceriesConsole: React.FC<ProduceGroceriesConsoleProps> = (
                     <option value="MPESA">M-Pesa</option>
                     <option value="CASH">Cash</option>
                     <option value="BANK">Bank</option>
-                  </select>
+                  </MazeSelect>
                 </div>
               </div>
               <div className="col-span-2 sm:col-span-4 flex justify-end">
@@ -1295,7 +1296,7 @@ export const ProduceGroceriesConsole: React.FC<ProduceGroceriesConsoleProps> = (
             <Allow need="inventory.adjust"><form onSubmit={handleRecordWastage} className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
               <div className="col-span-2">
                 <label className="block font-medium text-[#475569] mb-1">Sourcing Batch (FEFO)</label>
-                <select
+                <MazeSelect
                   value={wstBatchId}
                   onChange={(e) => {
                     const bid = e.target.value;
@@ -1317,11 +1318,11 @@ export const ProduceGroceriesConsole: React.FC<ProduceGroceriesConsoleProps> = (
                         {b.batch_no} · {b.item_name} ({(b.remaining_grams / 1000).toFixed(2)} kg left)
                       </option>
                     ))}
-                </select>
+                </MazeSelect>
               </div>
               <div>
                 <label className="block font-medium text-[#475569] mb-1">Reason Code *</label>
-                <select
+                <MazeSelect
                   value={wstReasonCode}
                   onChange={(e) => setWstReasonCode(e.target.value)}
                   className="w-full px-2.5 py-1.5 rounded-[6px] border border-[#E2E8F0] bg-white"
@@ -1331,7 +1332,7 @@ export const ProduceGroceriesConsole: React.FC<ProduceGroceriesConsoleProps> = (
                       {r.label} ({r.shrinkage_account_code})
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
               <div>
                 <label className="block font-medium text-[#475569] mb-1">Wastage Date</label>
@@ -1524,7 +1525,7 @@ export const ProduceGroceriesConsole: React.FC<ProduceGroceriesConsoleProps> = (
                 </div>
                 <div>
                   <label className="block font-medium text-[#475569] mb-1">Method</label>
-                  <select
+                  <MazeSelect
                     value={setMethod}
                     onChange={(e) => setSetMethod(e.target.value as 'cash' | 'mpesa' | 'bank')}
                     className="w-full px-2.5 py-1.5 rounded-[6px] border border-[#E2E8F0] bg-white"
@@ -1532,7 +1533,7 @@ export const ProduceGroceriesConsole: React.FC<ProduceGroceriesConsoleProps> = (
                     <option value="mpesa">M-Pesa (1020)</option>
                     <option value="cash">Cash (1010)</option>
                     <option value="bank">Bank (1030)</option>
-                  </select>
+                  </MazeSelect>
                 </div>
                 <div>
                   <label className="block font-medium text-[#475569] mb-1">M-Pesa / Bank Ref</label>
@@ -1610,7 +1611,7 @@ export const ProduceGroceriesConsole: React.FC<ProduceGroceriesConsoleProps> = (
             <Allow need="reports.view"><form onSubmit={handleRecordMarketPrice} className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
               <div>
                 <label className="block font-medium text-[#475569] mb-1">Compare Shop SKU</label>
-                <select
+                <MazeSelect
                   value={mktSkuId}
                   onChange={(e) => {
                     const sid = e.target.value;
@@ -1629,7 +1630,7 @@ export const ProduceGroceriesConsole: React.FC<ProduceGroceriesConsoleProps> = (
                       {it.sku_name} ({fmtKes(it.price_per_kg_minor)}/kg)
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
               <div>
                 <label className="block font-medium text-[#475569] mb-1">Product Name *</label>

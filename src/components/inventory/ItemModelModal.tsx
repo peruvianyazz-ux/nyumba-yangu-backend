@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
@@ -809,7 +810,7 @@ export const ItemModelModal: React.FC<ItemModelModalProps> = ({
             <label className="text-xs font-semibold text-[#334155] whitespace-nowrap">
               Target SKU:
             </label>
-            <select
+            <MazeSelect
               value={selectedSkuId}
               onChange={(e) => setSelectedSkuId(e.target.value)}
               className="flex-1 min-w-0 rounded-[8px] border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs font-medium text-[#0F172A]"
@@ -823,7 +824,7 @@ export const ItemModelModal: React.FC<ItemModelModalProps> = ({
                   </option>
                 ))
               )}
-            </select>
+            </MazeSelect>
           </div>
           <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
             {allowedDims.map((d) => (
@@ -893,7 +894,7 @@ export const ItemModelModal: React.FC<ItemModelModalProps> = ({
                       <label className="block text-[11px] font-semibold text-[#475569] mb-1">
                         Stock Dimension
                       </label>
-                      <select
+                      <MazeSelect
                         value={stockDimension}
                         onChange={(e) => {
                           const dim = e.target.value as StockDimension;
@@ -909,7 +910,7 @@ export const ItemModelModal: React.FC<ItemModelModalProps> = ({
                             {dim}
                           </option>
                         ))}
-                      </select>
+                      </MazeSelect>
                     </div>
                     <div>
                       <label className="block text-[11px] font-semibold text-[#475569] mb-1">
@@ -936,7 +937,7 @@ export const ItemModelModal: React.FC<ItemModelModalProps> = ({
                       <label className="block text-[11px] font-semibold text-[#475569] mb-1">
                         Picking / Issue Policy
                       </label>
-                      <select
+                      <MazeSelect
                         value={pickingPolicy}
                         onChange={(e) => setPickingPolicy(e.target.value as PickingPolicy)}
                         className="w-full rounded-[8px] border border-[#CBD5E1] bg-white px-2.5 py-1.5 text-xs"
@@ -946,7 +947,7 @@ export const ItemModelModal: React.FC<ItemModelModalProps> = ({
                         {capabilities.fefo_picking && (
                           <option value="FEFO">FEFO (Earliest Expiry First)</option>
                         )}
-                      </select>
+                      </MazeSelect>
                     </div>
                     <div className="flex items-end pb-1">
                       <label className="inline-flex items-center gap-2 text-xs font-medium text-[#334155] cursor-pointer">
@@ -1924,7 +1925,7 @@ export const ItemModelModal: React.FC<ItemModelModalProps> = ({
                           />
                           Enable Rental Hire
                         </label>
-                        <select
+                        <MazeSelect
                           value={rentalRateUnit}
                           onChange={(e) => setRentalRateUnit(e.target.value as RentalRateUnit)}
                           className="rounded border border-[#CBD5E1] bg-white px-2.5 py-1.5 text-xs"
@@ -1933,7 +1934,7 @@ export const ItemModelModal: React.FC<ItemModelModalProps> = ({
                           <option value="day">Per Day</option>
                           <option value="week">Per Week</option>
                           <option value="month">Per Month</option>
-                        </select>
+                        </MazeSelect>
                         <input
                           type="number"
                           min="0"
@@ -1966,7 +1967,7 @@ export const ItemModelModal: React.FC<ItemModelModalProps> = ({
                           onChange={(e) => setRentalCustomerPhone(e.target.value)}
                           className="rounded border border-[#CBD5E1] bg-white px-2.5 py-1.5 text-xs"
                         />
-                        <select
+                        <MazeSelect
                           value={rentalSerialId}
                           onChange={(e) => setRentalSerialId(e.target.value)}
                           className="rounded border border-[#CBD5E1] bg-white px-2.5 py-1.5 text-xs"
@@ -1979,7 +1980,7 @@ export const ItemModelModal: React.FC<ItemModelModalProps> = ({
                                 {s.serial_no} {s.asset_tag ? `(${s.asset_tag})` : ''}
                               </option>
                             ))}
-                        </select>
+                        </MazeSelect>
                         <div className="flex gap-1">
                           <input
                             type="number"

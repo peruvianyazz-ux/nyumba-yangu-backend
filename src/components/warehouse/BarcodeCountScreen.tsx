@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import { useProductCategories } from '../taxonomy/useProductCategories.ts';
 import { CategoryChips } from '../taxonomy/CategoryChips.tsx';
 import { matchesDepartment } from '../../shared/taxonomy/browse.ts';
@@ -276,7 +277,7 @@ export const BarcodeCountScreen: React.FC<BarcodeCountScreenProps> = ({
         </div>
         <div className="md:col-span-2">
           <label className="block text-[11px] font-semibold text-slate-600 mb-1">Scan Mode</label>
-          <select
+          <MazeSelect
             value={scanMode}
             onChange={(e) => setScanMode(e.target.value as 'INCREMENT' | 'SET')}
             disabled={!isCountingEditable}
@@ -284,7 +285,7 @@ export const BarcodeCountScreen: React.FC<BarcodeCountScreenProps> = ({
           >
             <option value="INCREMENT">+ Add Qty per Scan</option>
             <option value="SET">= Set Exact Qty</option>
-          </select>
+          </MazeSelect>
         </div>
         <div className="md:col-span-2">
           <label className="block text-[11px] font-semibold text-slate-600 mb-1">Qty</label>
@@ -300,7 +301,7 @@ export const BarcodeCountScreen: React.FC<BarcodeCountScreenProps> = ({
         </div>
         <div className="md:col-span-2">
           <label className="block text-[11px] font-semibold text-slate-600 mb-1">Variance Reason</label>
-          <select
+          <MazeSelect
             value={selectedReason}
             onChange={(e) => setSelectedReason(e.target.value)}
             disabled={!isCountingEditable}
@@ -310,7 +311,7 @@ export const BarcodeCountScreen: React.FC<BarcodeCountScreenProps> = ({
             <option value="DAMAGE">Damage / Impairment</option>
             <option value="SPOILAGE_EXPIRY">Spoilage / Expiry</option>
             <option value="THEFT_SHRINKAGE">Shrinkage / Theft</option>
-          </select>
+          </MazeSelect>
         </div>
         <div className="md:col-span-1">
           <button

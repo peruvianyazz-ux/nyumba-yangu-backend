@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
@@ -757,7 +758,7 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
                 <label className="block text-[11px] font-medium text-slate-600 mb-1">
                   Published Price Level
                 </label>
-                <select
+                <MazeSelect
                   value={pubLevelId}
                   onChange={(e) => setPubLevelId(e.target.value)}
                   className="w-full border border-slate-300 rounded px-2.5 py-1.5 text-xs"
@@ -769,7 +770,7 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
                       {(lvl.adjustment_bps / 100).toFixed(1)}%)
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
 
               <label className="flex items-center gap-2 text-xs text-slate-800 border border-slate-200 rounded px-2.5 py-2">
@@ -879,7 +880,7 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
                   className="border border-slate-300 rounded px-2.5 py-1.5 text-xs"
                   required
                 />
-                <select
+                <MazeSelect
                   value={lvlChannel}
                   onChange={(e) => setLvlChannel(e.target.value as PriceLevelChannel)}
                   className="border border-slate-300 rounded px-2.5 py-1.5 text-xs"
@@ -889,7 +890,7 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
                   <option value="VIP">VIP</option>
                   <option value="DISTRIBUTOR">DISTRIBUTOR</option>
                   <option value="CONSUMER">CONSUMER</option>
-                </select>
+                </MazeSelect>
                 <input
                   type="number"
                   value={lvlAdjBps}
@@ -939,7 +940,7 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
                 SKU Volume / Tier Prices ({skuTiers.length})
               </h3>
               <Allow need="sales.discount"><form onSubmit={handleCreateSkuTier} className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                <select
+                <MazeSelect
                   value={tierLevelId}
                   onChange={(e) => setTierLevelId(e.target.value)}
                   className="border border-slate-300 rounded px-2 py-1.5 text-xs"
@@ -951,8 +952,8 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
                       {l.level_code}
                     </option>
                   ))}
-                </select>
-                <select
+                </MazeSelect>
+                <MazeSelect
                   value={tierSkuId}
                   onChange={(e) => setTierSkuId(e.target.value)}
                   className="border border-slate-300 rounded px-2 py-1.5 text-xs"
@@ -964,7 +965,7 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
                       {s.name}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
                 <input
                   type="number"
                   min="1"
@@ -1022,7 +1023,7 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
                 Customer Credit Limits, Terms &amp; Commercial Profile
               </h3>
               <Allow need="sales.create"><form onSubmit={handleSaveCommercialProfile} className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                <select
+                <MazeSelect
                   value={cpCustId}
                   onChange={(e) => setCpCustId(e.target.value)}
                   className="col-span-2 sm:col-span-3 border border-slate-300 rounded px-2.5 py-1.5 text-xs"
@@ -1034,7 +1035,7 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
                       {c.name} (Limit {fmtKes(c.credit_limit_minor)} &middot; {c.status})
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
                 <div>
                   <label className="block text-[11px] text-slate-500 mb-0.5">Credit Limit (KES)</label>
                   <input
@@ -1055,7 +1056,7 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
                 </div>
                 <div>
                   <label className="block text-[11px] text-slate-500 mb-0.5">Price Level</label>
-                  <select
+                  <MazeSelect
                     value={profPriceLevelId}
                     onChange={(e) => setProfPriceLevelId(e.target.value)}
                     className="w-full border border-slate-300 rounded px-2 py-1.5 text-xs"
@@ -1066,9 +1067,9 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
                         {l.level_code}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </div>
-                <select
+                <MazeSelect
                   value={profTerritoryId}
                   onChange={(e) => setProfTerritoryId(e.target.value)}
                   className="border border-slate-300 rounded px-2 py-1.5 text-xs"
@@ -1079,8 +1080,8 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
                       {t.name}
                     </option>
                   ))}
-                </select>
-                <select
+                </MazeSelect>
+                <MazeSelect
                   value={profRepId}
                   onChange={(e) => setProfRepId(e.target.value)}
                   className="border border-slate-300 rounded px-2 py-1.5 text-xs"
@@ -1091,7 +1092,7 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
                       {r.full_name}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
                 <label className="flex items-center gap-1.5 text-xs text-slate-700 border border-slate-200 rounded px-2 py-1.5">
                   <input
                     type="checkbox"
@@ -1115,7 +1116,7 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
                 Customer-Specific Contract Prices ({customerPrices.length})
               </h3>
               <Allow need="sales.discount"><form onSubmit={handleCreateCustomerPrice} className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                <select
+                <MazeSelect
                   value={cpCustId}
                   onChange={(e) => setCpCustId(e.target.value)}
                   className="col-span-2 border border-slate-300 rounded px-2 py-1.5 text-xs"
@@ -1127,8 +1128,8 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
                       {c.name}
                     </option>
                   ))}
-                </select>
-                <select
+                </MazeSelect>
+                <MazeSelect
                   value={cpSkuId}
                   onChange={(e) => setCpSkuId(e.target.value)}
                   className="col-span-2 border border-slate-300 rounded px-2 py-1.5 text-xs"
@@ -1139,7 +1140,7 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
                       {s.name}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
                 <input
                   type="number"
                   min="1"
@@ -1208,7 +1209,7 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
             </h3>
             <Allow need="sales.create"><form onSubmit={handleCreateOrder} className="space-y-3">
               <div className="grid grid-cols-2 md:grid-cols-5 gap-2">
-                <select
+                <MazeSelect
                   value={ordChannel}
                   onChange={(e) => setOrdChannel(e.target.value as CommerceOrderChannel)}
                   className="border border-slate-300 rounded px-2.5 py-1.5 text-xs"
@@ -1216,8 +1217,8 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
                   <option value="RETAIL">RETAIL</option>
                   <option value="WHOLESALE">WHOLESALE</option>
                   <option value="CONSUMER">CONSUMER</option>
-                </select>
-                <select
+                </MazeSelect>
+                <MazeSelect
                   value={ordPriceLevelId}
                   onChange={(e) => setOrdPriceLevelId(e.target.value)}
                   className="border border-slate-300 rounded px-2.5 py-1.5 text-xs"
@@ -1228,8 +1229,8 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
                       {l.level_code}
                     </option>
                   ))}
-                </select>
-                <select
+                </MazeSelect>
+                <MazeSelect
                   value={ordCustomerId}
                   onChange={(e) => {
                     const nextId = e.target.value;
@@ -1244,8 +1245,8 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
                       {c.name}
                     </option>
                   ))}
-                </select>
-                <select
+                </MazeSelect>
+                <MazeSelect
                   value={ordRepId}
                   onChange={(e) => setOrdRepId(e.target.value)}
                   className="border border-slate-300 rounded px-2.5 py-1.5 text-xs"
@@ -1256,8 +1257,8 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
                       {r.full_name}
                     </option>
                   ))}
-                </select>
-                <select
+                </MazeSelect>
+                <MazeSelect
                   value={ordPayMethod}
                   onChange={(e) => setOrdPayMethod(e.target.value)}
                   className="border border-slate-300 rounded px-2.5 py-1.5 text-xs"
@@ -1266,7 +1267,7 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
                   <option value="mpesa">M-Pesa</option>
                   <option value="bank">Bank Transfer</option>
                   <option value="credit">Customer Credit (AR)</option>
-                </select>
+                </MazeSelect>
               </div>
 
               {!isReadOnlyRole && (
@@ -1318,7 +1319,7 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
               <div className="space-y-1.5">
                 {ordLines.map((ln, idx) => (
                   <div key={idx} className="flex items-center gap-2">
-                    <select
+                    <MazeSelect
                       value={ln.sku_id}
                       onChange={(e) =>
                         setOrdLines((prev) =>
@@ -1334,7 +1335,7 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
                           {s.name} (Stock: {s.units_remaining} &middot; KES {s.sell_price})
                         </option>
                       ))}
-                    </select>
+                    </MazeSelect>
                     <input
                       type="number"
                       min="1"
@@ -1586,7 +1587,7 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
                 className="border border-slate-300 rounded px-2.5 py-1.5 text-xs"
                 required
               />
-              <select
+              <MazeSelect
                 value={promoType}
                 onChange={(e) => setPromoType(e.target.value as PromotionType)}
                 className="border border-slate-300 rounded px-2.5 py-1.5 text-xs"
@@ -1595,8 +1596,8 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
                 <option value="FIXED_MINOR">Fixed Minor Units</option>
                 <option value="VOLUME_TIER">Volume Tier</option>
                 <option value="BUY_X_GET_Y">Buy X Get Y</option>
-              </select>
-              <select
+              </MazeSelect>
+              <MazeSelect
                 value={promoScope}
                 onChange={(e) => {
                   setPromoScope(e.target.value as PromotionScopeType);
@@ -1608,9 +1609,9 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
                 <option value="CATEGORY">Category</option>
                 <option value="SKU">Specific SKU</option>
                 <option value="PRICE_LEVEL">Price Level</option>
-              </select>
+              </MazeSelect>
               {promoScope === 'SKU' ? (
-                <select
+                <MazeSelect
                   value={promoScopeRef}
                   onChange={(e) => setPromoScopeRef(e.target.value)}
                   className="border border-slate-300 rounded px-2.5 py-1.5 text-xs"
@@ -1622,9 +1623,9 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
                       {s.name} (KES {s.sell_price})
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               ) : promoScope === 'CATEGORY' ? (
-                <select
+                <MazeSelect
                   value={promoScopeRef}
                   onChange={(e) => setPromoScopeRef(e.target.value)}
                   className="border border-slate-300 rounded px-2.5 py-1.5 text-xs"
@@ -1636,9 +1637,9 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
                       {cat}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               ) : promoScope === 'PRICE_LEVEL' ? (
-                <select
+                <MazeSelect
                   value={promoScopeRef}
                   onChange={(e) => setPromoScopeRef(e.target.value)}
                   className="border border-slate-300 rounded px-2.5 py-1.5 text-xs"
@@ -1650,7 +1651,7 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
                       {l.level_code} — {l.name}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               ) : (
                 <input
                   value={promoScopeRef}
@@ -1814,14 +1815,14 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
                 className="border border-slate-300 rounded px-2.5 py-1.5 text-xs"
                 required
               />
-              <select
+              <MazeSelect
                 value={cpnType}
                 onChange={(e) => setCpnType(e.target.value as CouponDiscountType)}
                 className="border border-slate-300 rounded px-2.5 py-1.5 text-xs"
               >
                 <option value="PCT_BPS">Percent (bps)</option>
                 <option value="FIXED_MINOR">Fixed Minor</option>
-              </select>
+              </MazeSelect>
               <input
                 type="number"
                 value={cpnVal}
@@ -1907,16 +1908,16 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
               Process Return or Exchange (Reason Codes &amp; Shrinkage / Restock Posting)
             </h3>
             <Allow need="sales.void"><form onSubmit={handleCreateReturn} className="grid grid-cols-1 md:grid-cols-4 gap-2.5">
-              <select
+              <MazeSelect
                 value={retKind}
                 onChange={(e) => setRetKind(e.target.value as 'RETURN' | 'EXCHANGE')}
                 className="border border-slate-300 rounded px-2.5 py-1.5 text-xs"
               >
                 <option value="RETURN">RETURN (Refund / Credit)</option>
                 <option value="EXCHANGE">EXCHANGE (Swap SKU)</option>
-              </select>
+              </MazeSelect>
 
-              <select
+              <MazeSelect
                 value={retReasonCode}
                 onChange={(e) => setRetReasonCode(e.target.value)}
                 className="border border-slate-300 rounded px-2.5 py-1.5 text-xs"
@@ -1927,9 +1928,9 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
                     {r.reason_code} — {r.label} ({r.restock_allowed ? 'Restock' : 'Shrinkage'})
                   </option>
                 ))}
-              </select>
+              </MazeSelect>
 
-              <select
+              <MazeSelect
                 value={retOrderId}
                 onChange={(e) => setRetOrderId(e.target.value)}
                 className="border border-slate-300 rounded px-2.5 py-1.5 text-xs"
@@ -1940,9 +1941,9 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
                     {o.order_no} ({fmtKes(o.total_minor)})
                   </option>
                 ))}
-              </select>
+              </MazeSelect>
 
-              <select
+              <MazeSelect
                 value={retRefundMethod}
                 onChange={(e) => setRetRefundMethod(e.target.value)}
                 className="border border-slate-300 rounded px-2.5 py-1.5 text-xs"
@@ -1950,9 +1951,9 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
                 <option value="cash">Cash</option>
                 <option value="mpesa">M-Pesa</option>
                 <option value="bank">Bank</option>
-              </select>
+              </MazeSelect>
 
-              <select
+              <MazeSelect
                 value={retSkuId}
                 onChange={(e) => setRetSkuId(e.target.value)}
                 className="border border-slate-300 rounded px-2.5 py-1.5 text-xs"
@@ -1964,7 +1965,7 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
                     Return: {s.name}
                   </option>
                 ))}
-              </select>
+              </MazeSelect>
 
               <input
                 type="number"
@@ -1977,7 +1978,7 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
 
               {retKind === 'EXCHANGE' && (
                 <>
-                  <select
+                  <MazeSelect
                     value={retExSkuId}
                     onChange={(e) => setRetExSkuId(e.target.value)}
                     className="border border-slate-300 rounded px-2.5 py-1.5 text-xs"
@@ -1989,7 +1990,7 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
                         Exchange: {s.name}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                   <input
                     type="number"
                     min="1"
@@ -2001,7 +2002,7 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
                 </>
               )}
 
-              <select
+              <MazeSelect
                 value={retCustomerId}
                 onChange={(e) => setRetCustomerId(e.target.value)}
                 className="border border-slate-300 rounded px-2.5 py-1.5 text-xs"
@@ -2012,7 +2013,7 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
                     {c.name}
                   </option>
                 ))}
-              </select>
+              </MazeSelect>
 
               <button
                 type="submit"

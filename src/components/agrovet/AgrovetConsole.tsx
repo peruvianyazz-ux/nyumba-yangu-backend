@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -1027,7 +1028,7 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
                 </label>
                 <label className="text-xs text-slate-700">
                   Category
-                  <select
+                  <MazeSelect
                     value={prodCategory}
                     onChange={(e) => setProdCategory(e.target.value as AgrovetProductCategory)}
                     className="mt-1 w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded bg-white"
@@ -1038,7 +1039,7 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
                         {CATEGORY_LABELS[cat]}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </label>
                 <label className="text-xs text-slate-700">
                   Unit / Pack Label
@@ -1085,7 +1086,7 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
                   </label>
                   <label className="text-xs text-slate-700">
                     Altitude Zone
-                    <select
+                    <MazeSelect
                       value={seedAltitude}
                       onChange={(e) => setSeedAltitude(e.target.value as AgrovetSeedAltitudeZone)}
                       className="mt-1 w-full px-2 py-1.5 text-xs border border-slate-300 rounded bg-white"
@@ -1095,7 +1096,7 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
                       <option value="DRYLAND">Dryland</option>
                       <option value="COASTAL">Coastal</option>
                       <option value="UNIVERSAL">Universal</option>
-                    </select>
+                    </MazeSelect>
                   </label>
                   <label className="text-xs text-slate-700">
                     Maturity (Days)
@@ -1146,7 +1147,7 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
                   </label>
                   <label className="text-xs text-slate-700">
                     Form
-                    <select
+                    <MazeSelect
                       value={fertForm}
                       onChange={(e) => setFertForm(e.target.value as AgrovetFertiliserForm)}
                       className="mt-1 w-full px-2 py-1.5 text-xs border border-slate-300 rounded bg-white"
@@ -1155,7 +1156,7 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
                       <option value="FOLIAR_LIQUID">Foliar Liquid</option>
                       <option value="WATER_SOLUBLE">Water Soluble</option>
                       <option value="ORGANIC">Organic</option>
-                    </select>
+                    </MazeSelect>
                   </label>
                   <label className="text-xs text-slate-700">
                     Bag Weight (kg)
@@ -1170,7 +1171,7 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
                   </label>
                   <label className="text-xs text-slate-700">
                     Stage
-                    <select
+                    <MazeSelect
                       value={fertStage}
                       onChange={(e) => setFertStage(e.target.value as AgrovetFertiliserStage)}
                       className="mt-1 w-full px-2 py-1.5 text-xs border border-slate-300 rounded bg-white"
@@ -1179,7 +1180,7 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
                       <option value="TOP_DRESSING">Top-Dressing</option>
                       <option value="FOLIAR_BLOOM">Foliar / Bloom</option>
                       <option value="ALL_STAGE">All Stage</option>
-                    </select>
+                    </MazeSelect>
                   </label>
                 </div>
               )}
@@ -1188,7 +1189,7 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 border-t border-slate-200">
                 <label className="text-xs text-slate-700">
                   Storage Condition
-                  <select
+                  <MazeSelect
                     value={prodStorageCond}
                     onChange={(e) =>
                       setProdStorageCond(e.target.value as AgrovetStorageCondition)
@@ -1200,11 +1201,11 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
                         {STORAGE_LABELS[st]}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </label>
                 <label className="text-xs text-slate-700">
                   Planting Window
-                  <select
+                  <MazeSelect
                     value={prodSeason}
                     onChange={(e) => setProdSeason(e.target.value as AgrovetSeasonWindow)}
                     className="mt-1 w-full px-2 py-1.5 text-xs border border-slate-300 rounded bg-white"
@@ -1214,7 +1215,7 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
                         {SEASON_LABELS[sw]}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </label>
                 <label className="text-xs text-slate-700">
                   Active Ingredient / Note
@@ -1248,7 +1249,7 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
                 </label>
                 <label className="text-xs text-slate-700">
                   Legality Status
-                  <select
+                  <MazeSelect
                     value={prodLegality}
                     onChange={(e) => setProdLegality(e.target.value as AgrovetLegalityStatus)}
                     className="mt-1 w-full px-2 py-1.5 text-xs border border-slate-300 rounded bg-white"
@@ -1256,11 +1257,11 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
                     <option value="UNVERIFIED">Unverified</option>
                     <option value="USER_DECLARED_PERMITTED">User Declared Permitted</option>
                     <option value="RESTRICTED_USER_FLAGGED">Restricted (User Flagged)</option>
-                  </select>
+                  </MazeSelect>
                 </label>
                 <label className="text-xs text-slate-700">
                   Verification Status
-                  <select
+                  <MazeSelect
                     value={prodVerification}
                     onChange={(e) =>
                       setProdVerification(e.target.value as AgrovetVerificationStatus)
@@ -1269,7 +1270,7 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
                   >
                     <option value="NEEDS_VERIFICATION">NEEDS_VERIFICATION</option>
                     <option value="VERIFIED">VERIFIED</option>
-                  </select>
+                  </MazeSelect>
                 </label>
               </div>
 
@@ -1369,7 +1370,7 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <label className="text-xs text-slate-700 sm:col-span-2">
                     Agricultural Product *
-                    <select
+                    <MazeSelect
                       value={batProductId}
                       onChange={(e) => setBatProductId(e.target.value)}
                       className="mt-1 w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded bg-white"
@@ -1381,7 +1382,7 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
                           {p.product_code} · {p.product_name} ({p.unit_name})
                         </option>
                       ))}
-                    </select>
+                    </MazeSelect>
                   </label>
                   <label className="text-xs text-slate-700">
                     Batch Number *
@@ -1474,7 +1475,7 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
                   </label>
                   <label className="text-xs text-slate-700">
                     Settlement
-                    <select
+                    <MazeSelect
                       value={batMethod}
                       onChange={(e) =>
                         setBatMethod(e.target.value as AgrovetIntakePaymentMethod)
@@ -1485,7 +1486,7 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
                       <option value="bank">Bank</option>
                       <option value="cash">Cash</option>
                       <option value="credit">Supplier Credit (2010)</option>
-                    </select>
+                    </MazeSelect>
                   </label>
                 </div>
 
@@ -1510,7 +1511,7 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                   <label className="text-xs text-slate-700">
                     Batch
-                    <select
+                    <MazeSelect
                       value={writeoffBatchId}
                       onChange={(e) => setWriteoffBatchId(e.target.value)}
                       className="mt-1 w-full px-2 py-1.5 text-xs border border-slate-300 rounded bg-white"
@@ -1523,7 +1524,7 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
                             {b.batch_no} ({b.remaining_qty} left · {b.status})
                           </option>
                         ))}
-                    </select>
+                    </MazeSelect>
                   </label>
                   <label className="text-xs text-slate-700">
                     Qty to Write Off
@@ -1537,7 +1538,7 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
                   </label>
                   <label className="text-xs text-slate-700">
                     Reason
-                    <select
+                    <MazeSelect
                       value={writeoffReason}
                       onChange={(e) =>
                         setWriteoffReason(e.target.value as AgrovetWriteoffReason)
@@ -1548,7 +1549,7 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
                       <option value="DAMAGED">Damaged</option>
                       <option value="RECALLED_DISPOSAL">Recalled Disposal</option>
                       <option value="COLD_CHAIN_FAILURE">Cold-Chain Failure</option>
-                    </select>
+                    </MazeSelect>
                   </label>
                 </div>
                 <button
@@ -1578,7 +1579,7 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
                     className="pl-8 pr-3 py-1.5 text-xs border border-slate-300 rounded w-56"
                   />
                 </div>
-                <select
+                <MazeSelect
                   value={catalogCatFilter}
                   onChange={(e) =>
                     setCatalogCatFilter(e.target.value as 'ALL' | AgrovetProductCategory)
@@ -1591,7 +1592,7 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
                       {CATEGORY_LABELS[cat]}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
             </div>
 
@@ -1690,7 +1691,7 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
               <h3 className="text-sm font-semibold text-slate-900">
                 Batch & Lot Register — FEFO & Recall Locks ({filteredBatches.length})
               </h3>
-              <select
+              <MazeSelect
                 value={batchStatusFilter}
                 onChange={(e) => setBatchStatusFilter(e.target.value)}
                 className="px-2.5 py-1.5 text-xs border border-slate-300 rounded bg-white"
@@ -1702,7 +1703,7 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
                 <option value="RECALLED">Recalled (Blocked)</option>
                 <option value="QUARANTINED">Quarantined (Blocked)</option>
                 <option value="EXHAUSTED">Exhausted</option>
-              </select>
+              </MazeSelect>
             </div>
 
             {filteredBatches.length === 0 ? (
@@ -1818,7 +1819,7 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
 
             <label className="block text-xs text-slate-700">
               Select Batch / Lot (FEFO Sorted) *
-              <select
+              <MazeSelect
                 value={saleBatchId}
                 onChange={(e) => {
                   setSaleBatchId(e.target.value);
@@ -1838,7 +1839,7 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
                     </option>
                   );
                 })}
-              </select>
+              </MazeSelect>
             </label>
 
             {isSelectedBatchBlocked && selectedBatchForSale && (
@@ -1863,7 +1864,7 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <label className="text-xs text-slate-700 sm:col-span-2">
                 Linked Farmer Customer (Required for Seasonal Credit)
-                <select
+                <MazeSelect
                   value={saleFarmerId}
                   onChange={(e) => {
                     setSaleFarmerId(e.target.value);
@@ -1884,7 +1885,7 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
                       {f.farmer_no} · {f.full_name} (Bal {fmtKes(f.outstanding_credit_minor)} / Limit {fmtKes(f.credit_limit_minor)})
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </label>
 
               <label className="text-xs text-slate-700">
@@ -1949,7 +1950,7 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
               </label>
               <label className="text-xs text-slate-700">
                 Payment
-                <select
+                <MazeSelect
                   value={saleMethod}
                   onChange={(e) => setSaleMethod(e.target.value as AgrovetSalePaymentMethod)}
                   className="mt-1 w-full px-2 py-1.5 text-xs border border-slate-300 rounded bg-white"
@@ -1958,11 +1959,11 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
                   <option value="cash">Cash</option>
                   <option value="bank">Bank</option>
                   <option value="seasonal_credit">Seasonal Credit (1125)</option>
-                </select>
+                </MazeSelect>
               </label>
               <label className="text-xs text-slate-700">
                 Planting Season
-                <select
+                <MazeSelect
                   value={saleSeason}
                   onChange={(e) => setSaleSeason(e.target.value as AgrovetSeasonWindow)}
                   className="mt-1 w-full px-2 py-1.5 text-xs border border-slate-300 rounded bg-white"
@@ -1972,7 +1973,7 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
                       {SEASON_LABELS[sw]}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </label>
             </div>
 
@@ -2090,7 +2091,7 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
             </p>
             <label className="block text-xs text-slate-700">
               Batch to Recall *
-              <select
+              <MazeSelect
                 value={recallBatchId}
                 onChange={(e) => setRecallBatchId(e.target.value)}
                 className="mt-1 w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded bg-white"
@@ -2106,7 +2107,7 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
                       </option>
                     );
                   })}
-              </select>
+              </MazeSelect>
             </label>
             <label className="block text-xs text-slate-700">
               Notice Source
@@ -2374,7 +2375,7 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
                 </label>
                 <label className="text-xs text-slate-700">
                   Preferred Planting Window
-                  <select
+                  <MazeSelect
                     value={farmerSeason}
                     onChange={(e) => setFarmerSeason(e.target.value as AgrovetSeasonWindow)}
                     className="mt-1 w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded bg-white"
@@ -2384,7 +2385,7 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
                         {SEASON_LABELS[sw]}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </label>
                 <label className="text-xs text-slate-700">
                   Expected Harvest Date
@@ -2436,7 +2437,7 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
               </div>
               <label className="block text-xs text-slate-700">
                 Open Harvest Credit Account
-                <select
+                <MazeSelect
                   value={repayCreditId}
                   onChange={(e) => {
                     setRepayCreditId(e.target.value);
@@ -2456,7 +2457,7 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
                         </option>
                       );
                     })}
-                </select>
+                </MazeSelect>
               </label>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 <label className="text-xs text-slate-700">
@@ -2471,7 +2472,7 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
                 </label>
                 <label className="text-xs text-slate-700">
                   Method
-                  <select
+                  <MazeSelect
                     value={repayMethod}
                     onChange={(e) => setRepayMethod(e.target.value as AgrovetCashMethod)}
                     className="mt-1 w-full px-2 py-1.5 text-xs border border-slate-300 rounded bg-white"
@@ -2479,7 +2480,7 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
                     <option value="mpesa">M-Pesa</option>
                     <option value="cash">Cash</option>
                     <option value="bank">Bank / Co-op Deductions</option>
-                  </select>
+                  </MazeSelect>
                 </label>
                 <label className="text-xs text-slate-700">
                   Reference
@@ -2641,7 +2642,7 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
                   Combines registered farmer acreage × seed/fertiliser dosage, planting plans, historical seasonal sales, and policy safety buffer ({(data.resolved_policy.seasonal_demand_safety_buffer_bps / 100).toFixed(1)}%).
                 </p>
               </div>
-              <select
+              <MazeSelect
                 value={seasonFilter}
                 onChange={(e) =>
                   setSeasonFilter(e.target.value as 'ALL' | AgrovetSeasonWindow)
@@ -2654,7 +2655,7 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
                     {SEASON_LABELS[sw]}
                   </option>
                 ))}
-              </select>
+              </MazeSelect>
             </div>
 
             {seasonalDemandRows.length === 0 ? (
@@ -2728,7 +2729,7 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-5 gap-2.5">
               <label className="text-xs text-slate-700">
                 Product *
-                <select
+                <MazeSelect
                   value={planProductId}
                   onChange={(e) => setPlanProductId(e.target.value)}
                   className="mt-1 w-full px-2 py-1.5 text-xs border border-slate-300 rounded bg-white"
@@ -2739,11 +2740,11 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
                       {p.product_name}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </label>
               <label className="text-xs text-slate-700">
                 Season Window
-                <select
+                <MazeSelect
                   value={planSeasonWindow}
                   onChange={(e) => setPlanSeasonWindow(e.target.value as AgrovetSeasonWindow)}
                   className="mt-1 w-full px-2 py-1.5 text-xs border border-slate-300 rounded bg-white"
@@ -2753,7 +2754,7 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
                       {SEASON_LABELS[sw]}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </label>
               <label className="text-xs text-slate-700">
                 Target Crop *
@@ -2812,7 +2813,7 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
             </p>
             <label className="block text-xs text-slate-700">
               Rule Key
-              <select
+              <MazeSelect
                 value={polRuleKey}
                 onChange={(e) => setPolRuleKey(e.target.value as AgrovetPolicyRuleKey)}
                 className="mt-1 w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded bg-white font-mono"
@@ -2825,7 +2826,7 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
                 <option value="HARVEST_CREDIT_GRACE_DAYS">HARVEST_CREDIT_GRACE_DAYS</option>
                 <option value="HARVEST_CREDIT_MAX_LIMIT_MINOR">HARVEST_CREDIT_MAX_LIMIT_MINOR</option>
                 <option value="SEASONAL_DEMAND_SAFETY_BUFFER_BPS">SEASONAL_DEMAND_SAFETY_BUFFER_BPS</option>
-              </select>
+              </MazeSelect>
             </label>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <label className="text-xs text-slate-700">
@@ -2857,7 +2858,7 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
               </label>
               <label className="text-xs text-slate-700">
                 Verification Status
-                <select
+                <MazeSelect
                   value={polVerStatus}
                   onChange={(e) =>
                     setPolVerStatus(e.target.value as AgrovetVerificationStatus)
@@ -2866,7 +2867,7 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
                 >
                   <option value="VERIFIED">VERIFIED</option>
                   <option value="NEEDS_VERIFICATION">NEEDS_VERIFICATION</option>
-                </select>
+                </MazeSelect>
               </label>
             </div>
             <label className="block text-xs text-slate-700">

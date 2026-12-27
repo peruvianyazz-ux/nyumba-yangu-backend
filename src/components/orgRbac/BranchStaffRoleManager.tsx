@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { SearchableSelect } from '../SearchableSelect.tsx';
 import { Building2, CheckCircle2, GitBranch, Layers, Plus, Shield, Users, X } from 'lucide-react';
@@ -649,7 +650,7 @@ export const BranchStaffRoleManager: React.FC<BranchStaffRoleManagerProps> = ({
                     Add Warehouse / Dept / Terminal
                   </h4>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <select
+                    <MazeSelect
                       value={unitType}
                       onChange={(e) =>
                         setUnitType(e.target.value as 'warehouse' | 'department' | 'terminal')
@@ -659,8 +660,8 @@ export const BranchStaffRoleManager: React.FC<BranchStaffRoleManagerProps> = ({
                       <option value="warehouse">Warehouse</option>
                       <option value="department">Department</option>
                       <option value="terminal">Terminal</option>
-                    </select>
-                    <select
+                    </MazeSelect>
+                    <MazeSelect
                       value={unitBranchId}
                       onChange={(e) => setUnitBranchId(e.target.value)}
                       className="min-h-[38px] rounded-xl border border-slate-300 bg-white px-2.5 text-xs"
@@ -670,7 +671,7 @@ export const BranchStaffRoleManager: React.FC<BranchStaffRoleManagerProps> = ({
                           {b.name}
                         </option>
                       ))}
-                    </select>
+                    </MazeSelect>
                     <input
                       type="text"
                       value={unitName}
@@ -723,7 +724,7 @@ export const BranchStaffRoleManager: React.FC<BranchStaffRoleManagerProps> = ({
                     emptyLabel="Search"
                     includeEmpty={false}
                   />
-                  <select
+                  <MazeSelect
                     value={scopeType}
                     onChange={(e) => setScopeType(e.target.value as OrgScopeType)}
                     className="min-h-[38px] rounded-xl border border-slate-300 bg-white px-2.5 text-xs"
@@ -732,8 +733,8 @@ export const BranchStaffRoleManager: React.FC<BranchStaffRoleManagerProps> = ({
                     <option value="business">Business Scope</option>
                     <option value="entity">Legal Entity Scope</option>
                     <option value="organisation">Organisation Scope</option>
-                  </select>
-                  <select
+                  </MazeSelect>
+                  <MazeSelect
                     value={scopeId}
                     onChange={(e) => setScopeId(e.target.value)}
                     className="min-h-[38px] rounded-xl border border-slate-300 bg-white px-2.5 text-xs"
@@ -743,7 +744,7 @@ export const BranchStaffRoleManager: React.FC<BranchStaffRoleManagerProps> = ({
                         {opt.label}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </div>
                 <div className="flex justify-end">
                   <button

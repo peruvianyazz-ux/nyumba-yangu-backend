@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -652,7 +653,7 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
               </div>
               <div>
                 <label className="block font-medium text-slate-600 mb-1">Preferred Supplier</label>
-                <select
+                <MazeSelect
                   value={prPrefSupId}
                   onChange={(e) => setPrPrefSupId(e.target.value)}
                   className="w-full px-2.5 py-2 rounded-lg border border-slate-200 bg-white"
@@ -663,7 +664,7 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
                       {s.name}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
@@ -683,7 +684,7 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
                 </div>
                 {prLines.map((ln, idx) => (
                   <div key={idx} className="grid grid-cols-12 gap-1.5 items-center">
-                    <select
+                    <MazeSelect
                       value={ln.sku_id}
                       onChange={(e) => {
                         const sku = skus.find((s) => s.id === e.target.value);
@@ -708,7 +709,7 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
                           {s.name}
                         </option>
                       ))}
-                    </select>
+                    </MazeSelect>
                     <input
                       type="text"
                       required
@@ -897,7 +898,7 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
               <h4 className="text-sm font-bold text-slate-900">Create Purchase Order</h4>
               <div>
                 <label className="block font-medium text-slate-600 mb-1">Supplier *</label>
-                <select
+                <MazeSelect
                   required
                   value={poSupId}
                   onChange={(e) => setPoSupId(e.target.value)}
@@ -909,7 +910,7 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
                       {s.name}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
@@ -949,7 +950,7 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
                 </div>
                 {poLines.map((ln, idx) => (
                   <div key={idx} className="grid grid-cols-12 gap-1.5 items-center">
-                    <select
+                    <MazeSelect
                       value={ln.sku_id}
                       onChange={(e) => {
                         const sku = skus.find((s) => s.id === e.target.value);
@@ -974,7 +975,7 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
                           {s.name}
                         </option>
                       ))}
-                    </select>
+                    </MazeSelect>
                     <input
                       type="text"
                       required
@@ -1011,7 +1012,7 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
                       }
                       className="col-span-2 px-1.5 py-1.5 rounded border border-slate-200 font-mono text-right"
                     />
-                    <select
+                    <MazeSelect
                       value={ln.tax_ty_cd}
                       onChange={(e) =>
                         setPoLines((prev) =>
@@ -1025,7 +1026,7 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
                       <option value="C">C</option>
                       <option value="D">D</option>
                       <option value="E">E</option>
-                    </select>
+                    </MazeSelect>
                     <button
                       type="button"
                       onClick={() =>
@@ -1257,7 +1258,7 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
               <h4 className="text-sm font-bold text-slate-900">Record Goods Received Note (Partial / Full)</h4>
               <div>
                 <label className="block font-medium text-slate-600 mb-1">Issued Purchase Order *</label>
-                <select
+                <MazeSelect
                   required
                   value={grnPoId}
                   onChange={(e) => setGrnPoId(e.target.value)}
@@ -1269,7 +1270,7 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
                       {po.po_no} · {po.supplier_name} ({po.status})
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
@@ -1427,7 +1428,7 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
               <h4 className="text-sm font-bold text-slate-900">Three-Way Match (PO ↔ GRN ↔ Supplier Bill)</h4>
               <div>
                 <label className="block font-medium text-slate-600 mb-1">Received PO *</label>
-                <select
+                <MazeSelect
                   required
                   value={matchPoId}
                   onChange={(e) => setMatchPoId(e.target.value)}
@@ -1439,7 +1440,7 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
                       {po.po_no} · {po.supplier_name}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
@@ -1665,7 +1666,7 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
                 className="lg:col-span-4 rounded-xl border border-slate-200 bg-white p-4 space-y-2.5 text-xs"
               >
                 <h4 className="text-sm font-bold text-slate-900">Record Supplier Quote</h4>
-                <select
+                <MazeSelect
                   required
                   value={quoteSupId}
                   onChange={(e) => setQuoteSupId(e.target.value)}
@@ -1677,8 +1678,8 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
                       {s.name}
                     </option>
                   ))}
-                </select>
-                <select
+                </MazeSelect>
+                <MazeSelect
                   value={quoteSkuId}
                   onChange={(e) => {
                     const sku = skus.find((s) => s.id === e.target.value);
@@ -1693,7 +1694,7 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
                       {s.name}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
                 <input
                   type="text"
                   required
@@ -1950,7 +1951,7 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
             {!isReadOnlyRole && (
               <Allow need="purchases.approve"><form onSubmit={handleSaveRule} className="pt-2 border-t border-slate-100 space-y-2">
                 <p className="font-semibold text-slate-800">Update / Verify Effective Rule</p>
-                <select
+                <MazeSelect
                   value={ruleKey}
                   onChange={(e) => setRuleKey(e.target.value as ProcurementRuleKey)}
                   className="w-full px-2.5 py-2 rounded-lg border border-slate-200 bg-white font-mono"
@@ -1963,7 +1964,7 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
                   <option value="SUPPLIER_WEIGHT_ACCURACY_BPS">SUPPLIER_WEIGHT_ACCURACY_BPS (bps)</option>
                   <option value="SUPPLIER_WEIGHT_PRICE_BPS">SUPPLIER_WEIGHT_PRICE_BPS (bps)</option>
                   <option value="REORDER_MAX_DRAFT_LINES">REORDER_MAX_DRAFT_LINES (count)</option>
-                </select>
+                </MazeSelect>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <input
                     type="number"
@@ -1974,7 +1975,7 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
                     placeholder="Integer value"
                     className="w-full px-2.5 py-2 rounded-lg border border-slate-200 font-mono"
                   />
-                  <select
+                  <MazeSelect
                     value={ruleVerification}
                     onChange={(e) =>
                       setRuleVerification(e.target.value as 'VERIFIED' | 'NEEDS_VERIFICATION')
@@ -1983,7 +1984,7 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
                   >
                     <option value="VERIFIED">VERIFIED</option>
                     <option value="NEEDS_VERIFICATION">NEEDS_VERIFICATION</option>
-                  </select>
+                  </MazeSelect>
                 </div>
                 <input
                   type="text"

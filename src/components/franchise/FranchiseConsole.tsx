@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
@@ -391,7 +392,7 @@ export const FranchiseConsole: React.FC<FranchiseConsoleProps> = ({
                 className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs"
                 required
               />
-              <select
+              <MazeSelect
                 value={schedType}
                 onChange={(e) => setSchedType(e.target.value as FranchiseFeeType)}
                 className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs bg-white"
@@ -401,7 +402,7 @@ export const FranchiseConsole: React.FC<FranchiseConsoleProps> = ({
                 <option value="FIXED_MONTHLY_FEE">Fixed Monthly Fee (KES)</option>
                 <option value="TECH_FEE">POS / ERP Tech Fee (KES)</option>
                 <option value="INITIAL_FRANCHISE_FEE">Initial Franchise Fee (KES)</option>
-              </select>
+              </MazeSelect>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <input
                   type="number"
@@ -486,7 +487,7 @@ export const FranchiseConsole: React.FC<FranchiseConsoleProps> = ({
                 <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                   Franchisee
                 </label>
-                <select
+                <MazeSelect
                   value={invFranchiseeId}
                   onChange={(e) => setInvFranchiseeId(e.target.value)}
                   className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs bg-white"
@@ -498,7 +499,7 @@ export const FranchiseConsole: React.FC<FranchiseConsoleProps> = ({
                       {f.franchisee_name} ({f.franchisee_code})
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
               <div>
                 <label className="block text-[11px] font-semibold text-slate-600 mb-1">
@@ -544,7 +545,7 @@ export const FranchiseConsole: React.FC<FranchiseConsoleProps> = ({
           <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h4 className="text-xs font-bold text-slate-900">Royalty &amp; Franchise Fee Invoices</h4>
-              <select
+              <MazeSelect
                 value={payMethod}
                 onChange={(e) =>
                   setPayMethod(e.target.value as 'bank_transfer' | 'mpesa' | 'cash')
@@ -554,7 +555,7 @@ export const FranchiseConsole: React.FC<FranchiseConsoleProps> = ({
                 <option value="bank_transfer">Settle via Bank Transfer</option>
                 <option value="mpesa">Settle via M-Pesa</option>
                 <option value="cash">Settle via Cash</option>
-              </select>
+              </MazeSelect>
             </div>
 
             {invoices.length === 0 ? (
