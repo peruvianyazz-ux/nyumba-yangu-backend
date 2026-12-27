@@ -1,3 +1,4 @@
+import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Building2,
@@ -282,7 +283,7 @@ export const FranchiseConsole: React.FC<FranchiseConsoleProps> = ({
       {tab === 'network' && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
           {!isReadOnlyRole && (
-            <form
+            <Allow need="branches.manage"><form
               onSubmit={handleSaveFranchisee}
               className="rounded-xl border border-slate-200 bg-white p-4 space-y-3"
             >
@@ -326,7 +327,7 @@ export const FranchiseConsole: React.FC<FranchiseConsoleProps> = ({
               >
                 Save Franchisee
               </button>
-            </form>
+            </form></Allow>
           )}
 
           <div className="lg:col-span-2 rounded-xl border border-slate-200 bg-white p-4 space-y-2.5">
@@ -367,7 +368,7 @@ export const FranchiseConsole: React.FC<FranchiseConsoleProps> = ({
       {tab === 'schedules' && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
           {!isReadOnlyRole && (
-            <form
+            <Allow need="branches.manage"><form
               onSubmit={handleSaveSchedule}
               className="rounded-xl border border-slate-200 bg-white p-4 space-y-3"
             >
@@ -440,7 +441,7 @@ export const FranchiseConsole: React.FC<FranchiseConsoleProps> = ({
               >
                 Save Schedule
               </button>
-            </form>
+            </form></Allow>
           )}
 
           <div className="lg:col-span-2 rounded-xl border border-slate-200 bg-white p-4 space-y-2.5">
@@ -477,7 +478,7 @@ export const FranchiseConsole: React.FC<FranchiseConsoleProps> = ({
       {tab === 'invoices' && (
         <div className="space-y-4">
           {!isReadOnlyRole && (
-            <form
+            <Allow need="purchases.create"><form
               onSubmit={handleGenerateInvoice}
               className="rounded-xl border border-slate-200 bg-white p-4 grid grid-cols-1 md:grid-cols-5 gap-3 items-end"
             >
@@ -537,7 +538,7 @@ export const FranchiseConsole: React.FC<FranchiseConsoleProps> = ({
               >
                 Generate Royalty Invoice
               </button>
-            </form>
+            </form></Allow>
           )}
 
           <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
@@ -590,24 +591,24 @@ export const FranchiseConsole: React.FC<FranchiseConsoleProps> = ({
                       {!isReadOnlyRole && (
                         <div className="flex items-center gap-2">
                           {canIssue && (
-                            <button
+                            <Allow need="ledger.post"><button
                               type="button"
                               disabled={busy}
                               onClick={() => void handleIssueInvoice(inv.id)}
                               className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-bold hover:bg-slate-800 flex items-center gap-1"
                             >
                               <CheckCircle2 className="w-3.5 h-3.5" /> Issue &amp; Post GL
-                            </button>
+                            </button></Allow>
                           )}
                           {canPay && (
-                            <button
+                            <Allow need="ledger.post"><button
                               type="button"
                               disabled={busy}
                               onClick={() => void handlePayInvoice(inv.id)}
                               className="px-3 py-1.5 rounded-lg bg-[#2EAB48] text-white text-xs font-bold hover:bg-[#248F3B] flex items-center gap-1"
                             >
                               <DollarSign className="w-3.5 h-3.5" /> Record Settlement
-                            </button>
+                            </button></Allow>
                           )}
                         </div>
                       )}

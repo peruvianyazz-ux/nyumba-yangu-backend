@@ -1,3 +1,4 @@
+import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { PasswordInput } from '../ui/PasswordInput.tsx';
 import {
@@ -822,7 +823,7 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
           {/* Left: Create Plan + Subscriber */}
           <div className="lg:col-span-5 space-y-4">
-            <form
+            <Allow need="inventory.adjust"><form
               onSubmit={handleSavePlan}
               className="rounded-xl border border-slate-200 bg-white p-4 space-y-3 text-xs"
             >
@@ -947,9 +948,9 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
                 <Plus className="w-3.5 h-3.5" />
                 Save Bandwidth Plan
               </button>
-            </form>
+            </form></Allow>
 
-            <form
+            <Allow need="inventory.adjust"><form
               onSubmit={handleSaveSubscriber}
               className="rounded-xl border border-slate-200 bg-white p-4 space-y-3 text-xs"
             >
@@ -1021,7 +1022,7 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
                 <Plus className="w-3.5 h-3.5" />
                 Add Subscriber Record
               </button>
-            </form>
+            </form></Allow>
           </div>
 
           {/* Right: Plans & Subscribers Directory */}
@@ -1100,31 +1101,31 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
                           {sub.status}
                         </span>
                         {!isReadOnlyRole && sub.status !== 'ACTIVE' && (
-                          <button
+                          <Allow need="inventory.adjust"><button
                             type="button"
                             onClick={() => void handleSubscriberStatus(sub.id, 'ACTIVE')}
                             className="px-2 py-1 rounded border border-slate-200 bg-white hover:bg-slate-50 text-[11px] font-semibold"
                           >
                             Activate
-                          </button>
+                          </button></Allow>
                         )}
                         {!isReadOnlyRole && sub.status === 'ACTIVE' && (
-                          <button
+                          <Allow need="inventory.adjust"><button
                             type="button"
                             onClick={() => void handleSubscriberStatus(sub.id, 'SUSPENDED')}
                             className="px-2 py-1 rounded border border-slate-200 bg-white hover:bg-slate-50 text-[11px] font-semibold"
                           >
                             Suspend
-                          </button>
+                          </button></Allow>
                         )}
                         {!isReadOnlyRole && sub.status !== 'CHURNED' && (
-                          <button
+                          <Allow need="inventory.adjust"><button
                             type="button"
                             onClick={() => void handleSubscriberStatus(sub.id, 'CHURNED')}
                             className="px-2 py-1 rounded border border-rose-200 text-rose-700 bg-white hover:bg-rose-50 text-[11px] font-semibold"
                           >
                             Churn
-                          </button>
+                          </button></Allow>
                         )}
                       </div>
                     </div>
@@ -1140,7 +1141,7 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
       {subTab === 'billing_deferred' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
           <div className="lg:col-span-5 space-y-4">
-            <form
+            <Allow need="ledger.post"><form
               onSubmit={handleGenerateInvoice}
               className="rounded-xl border border-slate-200 bg-white p-4 space-y-3 text-xs"
             >
@@ -1208,9 +1209,9 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
               >
                 Generate Invoice &amp; Post Journal
               </button>
-            </form>
+            </form></Allow>
 
-            <form
+            <Allow need="ledger.post"><form
               onSubmit={handleRecordPayment}
               className="rounded-xl border border-slate-200 bg-white p-4 space-y-3 text-xs"
             >
@@ -1270,7 +1271,7 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
               >
                 Post Payment Receipt
               </button>
-            </form>
+            </form></Allow>
           </div>
 
           <div className="lg:col-span-7 space-y-4">
@@ -1284,14 +1285,14 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
                     Release due slices to recognize unearned subscription revenue in profit &amp; loss.
                   </p>
                 </div>
-                <button
+                <Allow need="ledger.post"><button
                   type="button"
                   disabled={saving || isReadOnlyRole}
                   onClick={() => void handleReleaseDeferred()}
                   className="px-3 py-1.5 rounded-lg bg-[#0891B2] hover:bg-[#0E7490] text-white text-xs font-bold"
                 >
                   Release Due Revenue Now
-                </button>
+                </button></Allow>
               </div>
               <div className="divide-y divide-slate-100 text-xs">
                 {(data?.deferred_schedules || []).map((sched) => (
@@ -1348,7 +1349,7 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
       {/* TAB 3: ROUTER & ONT CPE INVENTORY */}
       {subTab === 'cpe_inventory' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-          <form
+          <Allow need="inventory.adjust"><form
             onSubmit={handleCreateCpe}
             className="lg:col-span-4 rounded-xl border border-slate-200 bg-white p-4 space-y-3 text-xs h-fit"
           >
@@ -1404,7 +1405,7 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
             >
               Stock In CPE Device (1215)
             </button>
-          </form>
+          </form></Allow>
 
           <div className="lg:col-span-8 rounded-xl border border-slate-200 bg-white p-4 space-y-3">
             <h3 className="text-sm font-bold text-slate-900">
@@ -1447,32 +1448,32 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
                             </option>
                           ))}
                         </select>
-                        <button
+                        <Allow need="inventory.adjust"><button
                           type="button"
                           onClick={() => void handleAssignCpe(cpe.id)}
                           className="px-2.5 py-1 rounded bg-slate-900 text-white text-[11px] font-semibold"
                         >
                           Assign
-                        </button>
+                        </button></Allow>
                       </>
                     )}
                     {!isReadOnlyRole && cpe.status === 'ASSIGNED' && (
-                      <button
+                      <Allow need="inventory.adjust"><button
                         type="button"
                         onClick={() => void handleCpeStatus(cpe.id, 'IN_STOCK')}
                         className="px-2 py-1 rounded border border-slate-200 text-[11px] font-semibold"
                       >
                         Return to Stock
-                      </button>
+                      </button></Allow>
                     )}
                     {!isReadOnlyRole && cpe.status !== 'FAULTY' && cpe.status !== 'RETIRED' && (
-                      <button
+                      <Allow need="inventory.adjust"><button
                         type="button"
                         onClick={() => void handleCpeStatus(cpe.id, 'FAULTY')}
                         className="px-2 py-1 rounded border border-rose-200 text-rose-700 text-[11px] font-semibold"
                       >
                         Flag Faulty
-                      </button>
+                      </button></Allow>
                     )}
                   </div>
                 </div>
@@ -1486,7 +1487,7 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
       {subTab === 'hotspot_webhooks' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
           <div className="lg:col-span-5 space-y-4">
-            <form
+            <Allow need="inventory.adjust"><form
               onSubmit={handleGenerateVouchers}
               className="rounded-xl border border-slate-200 bg-white p-4 space-y-3 text-xs"
             >
@@ -1558,9 +1559,9 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
               >
                 Issue Vouchers &amp; Post Revenue (4037)
               </button>
-            </form>
+            </form></Allow>
 
-            <form
+            <Allow need="branches.manage"><form
               onSubmit={handleSaveWebhook}
               className="rounded-xl border border-slate-200 bg-white p-4 space-y-3 text-xs"
             >
@@ -1623,7 +1624,7 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
                 >
                   Save Webhook
                 </button>
-                <button
+                <Allow need="inventory.adjust"><button
                   type="button"
                   disabled={saving || isReadOnlyRole}
                   onClick={() => void handleTestWebhook()}
@@ -1631,9 +1632,9 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
                 >
                   <Send className="w-3.5 h-3.5" />
                   Sign Event
-                </button>
+                </button></Allow>
               </div>
-            </form>
+            </form></Allow>
           </div>
 
           <div className="lg:col-span-7 space-y-4">
@@ -1691,7 +1692,7 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
       {subTab === 'tickets_outages' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
           <div className="lg:col-span-5 space-y-4">
-            <form
+            <Allow need="inventory.adjust"><form
               onSubmit={handleCreateTicket}
               className="rounded-xl border border-slate-200 bg-white p-4 space-y-3 text-xs"
             >
@@ -1748,9 +1749,9 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
               >
                 Create Ticket with Plan SLA
               </button>
-            </form>
+            </form></Allow>
 
-            <form
+            <Allow need="ledger.post"><form
               onSubmit={handleLogOutage}
               className="rounded-xl border border-slate-200 bg-white p-4 space-y-3 text-xs"
             >
@@ -1801,7 +1802,7 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
               >
                 Log Outage &amp; Post Auto-Credits
               </button>
-            </form>
+            </form></Allow>
           </div>
 
           <div className="lg:col-span-7 space-y-4">
@@ -1836,22 +1837,22 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
                           {t.status}
                         </span>
                         {!isReadOnlyRole && t.status === 'OPEN' && (
-                          <button
+                          <Allow need="inventory.adjust"><button
                             type="button"
                             onClick={() => void handleTicketStatus(t.id, 'IN_PROGRESS')}
                             className="px-2 py-1 rounded border border-slate-200 text-[11px] font-semibold"
                           >
                             Acknowledge
-                          </button>
+                          </button></Allow>
                         )}
                         {!isReadOnlyRole && t.status !== 'RESOLVED' && t.status !== 'CLOSED' && (
-                          <button
+                          <Allow need="inventory.adjust"><button
                             type="button"
                             onClick={() => void handleTicketStatus(t.id, 'RESOLVED')}
                             className="px-2 py-1 rounded bg-emerald-700 text-white text-[11px] font-semibold"
                           >
                             Resolve
-                          </button>
+                          </button></Allow>
                         )}
                       </div>
                     </div>
@@ -1891,7 +1892,7 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
       {subTab === 'reports_policies' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
           <div className="lg:col-span-5 space-y-4">
-            <form
+            <Allow need="reports.view"><form
               onSubmit={handleLogUtilisation}
               className="rounded-xl border border-slate-200 bg-white p-4 space-y-3 text-xs"
             >
@@ -1975,9 +1976,9 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
               >
                 Save Network Utilisation Log
               </button>
-            </form>
+            </form></Allow>
 
-            <form
+            <Allow need="branches.manage"><form
               onSubmit={handleSavePolicy}
               className="rounded-xl border border-slate-200 bg-white p-4 space-y-3 text-xs"
             >
@@ -2028,7 +2029,7 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
               >
                 Save Policy Rule
               </button>
-            </form>
+            </form></Allow>
           </div>
 
           <div className="lg:col-span-7 space-y-4">
@@ -2113,7 +2114,7 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
                       >
                         {rule.verification_status}
                       </span>
-                      <button
+                      <Allow need="branches.manage"><button
                         type="button"
                         onClick={() => {
                           setPolKey(rule.rule_key);
@@ -2124,7 +2125,7 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
                         className="px-2 py-0.5 rounded border border-slate-200 hover:bg-slate-50 font-semibold"
                       >
                         Edit
-                      </button>
+                      </button></Allow>
                     </div>
                   </div>
                 ))}

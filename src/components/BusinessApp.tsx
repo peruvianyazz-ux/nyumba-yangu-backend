@@ -401,6 +401,7 @@ import type { MazeBusinessTab } from '../lib/globalSearch.ts';
 import { VISUAL_BANNERS } from '../lib/visualAssets.ts';
 import { clearStaffToken, setStaffToken, STAFF_TOKEN_INVALID_EVENT, loadStaffToken } from '../lib/staffSession.ts';
 import { useCan } from '../hooks/useCan.ts';
+import { Allow, PermissionContext } from './Allow.tsx';
 import { QUICK_ACTION_PERMISSIONS, UI_PERMISSIONS } from '../shared/orgRbac/uiAccess.ts';
 
 type BizTab = 'purchases' | 'inventory' | 'sales' | 'market' | 'b2b_inbox' | 'summary' | 'erp' | 'more';
@@ -11041,7 +11042,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   </section>
                 )}
 
-                <VerticalQuickAccessBar
+                <Allow need="reports.view"><VerticalQuickAccessBar
                   verticalId={vertical.id}
                   onOpenErpModule={(erpTab, subTab) => {
                     setVerticalDeskLink((prev) => ({
@@ -11051,7 +11052,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     }));
                     selectTab('erp');
                   }}
-                />
+                /></Allow>
 
                 <section className="bento-glass p-5 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
@@ -12981,7 +12982,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                 )}
 
                 {!isCashierLocked && (
-                  <VerticalQuickAccessBar
+                  <Allow need="reports.view"><VerticalQuickAccessBar
                     verticalId={vertical.id}
                     compact
                     onOpenErpModule={(erpTab, subTab) => {
@@ -12992,7 +12993,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       }));
                       selectTab('erp');
                     }}
-                  />
+                  /></Allow>
                 )}
 
                 {loadedB2bOrder && (
@@ -13025,6 +13026,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   </div>
                 )}
 
+                {(!fallbackTab || can('sales.create')) && (
                 <section className="bento-glass p-5 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
@@ -15211,6 +15213,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     </div>
                   )}
                 </section>
+                )}
 
                 <section className="bento-glass p-5 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2.5">
@@ -17226,7 +17229,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                             ))}
                           </select>
 
-                          <button
+                          <Allow need="shifts.manage"><button
                             type="button"
                             onClick={() => {
                               setJustClosedReceipt(null);
@@ -17249,7 +17252,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                 Open Shift
                               </>
                             )}
-                          </button>
+                          </button></Allow>
 
                           <button
                             type="button"
@@ -18221,6 +18224,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
             )}
 
             {tab === 'erp' && !isCashierLocked && (
+              <PermissionContext.Provider value={can}>
               <BusinessErpPanel
                 sessionToken={session.token}
                 businessUid={session.uid}
@@ -18250,6 +18254,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                 onNotify={(msg, tone) => onNotify(msg, tone)}
                 onOpenUpgradeTab={!isStoreApp ? () => selectTab('more') : undefined}
               />
+              </PermissionContext.Provider>
             )}
 
             {categoriserOpen && !isCashierLocked && (
@@ -18467,7 +18472,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       </button>
                     )}
 
-                    <VerticalMoreGridCard
+                    <Allow need="reports.view"><VerticalMoreGridCard
                       verticalId={vertical.id}
                       theme={vertical.theme}
                       onOpenErpModule={(erpTab, subTab) => {
@@ -18478,7 +18483,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                         }));
                         selectTab('erp');
                       }}
-                    />
+                    /></Allow>
 
                     {canSummary && (
                       <button

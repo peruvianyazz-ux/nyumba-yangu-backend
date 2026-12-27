@@ -41,3 +41,11 @@ export type UiSurface = keyof typeof UI_PERMISSIONS;
 export function canUse(permissions: readonly string[] | null, key: string): boolean {
   return Array.isArray(permissions) && permissions.includes(key);
 }
+
+/** Permission needed to open an ERP module; every module not listed needs reports.view. */
+export const ERP_MODULE_VIEW: Partial<Record<string, string>> = {
+  receivables: 'sales.read',
+  crm_sales: 'sales.read',
+  fleet: 'sales.read',
+  pharmacy: 'sales.read',
+};

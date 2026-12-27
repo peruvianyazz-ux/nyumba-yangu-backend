@@ -1,3 +1,4 @@
+import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
@@ -624,7 +625,7 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
       {activeTab === 'requisitions' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
           {!isReadOnlyRole && (
-            <form
+            <Allow need="purchases.create"><form
               onSubmit={handleCreatePr}
               className="lg:col-span-5 rounded-xl border border-slate-200 bg-white p-4 space-y-3 text-xs"
             >
@@ -763,7 +764,7 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
               >
                 {busy ? 'Submitting...' : 'Submit Purchase Requisition'}
               </button>
-            </form>
+            </form></Allow>
           )}
 
           <div
@@ -794,7 +795,7 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
                     <div className="flex flex-wrap gap-2 pt-1">
                       {(pr.status === 'DRAFT' || pr.status === 'SUBMITTED') && (
                         <>
-                          <button
+                          <Allow need="purchases.create|purchases.approve"><button
                             type="button"
                             disabled={busy}
                             onClick={async () => {
@@ -816,8 +817,8 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
                             className="px-2.5 py-1 rounded bg-emerald-600 text-white font-semibold"
                           >
                             Approve PR
-                          </button>
-                          <button
+                          </button></Allow>
+                          <Allow need="purchases.create|purchases.approve"><button
                             type="button"
                             disabled={busy}
                             onClick={async () => {
@@ -839,11 +840,11 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
                             className="px-2.5 py-1 rounded border border-red-200 text-red-700 font-semibold"
                           >
                             Reject
-                          </button>
+                          </button></Allow>
                         </>
                       )}
                       {pr.status === 'APPROVED' && (
-                        <button
+                        <Allow need="purchases.create"><button
                           type="button"
                           disabled={busy}
                           onClick={async () => {
@@ -871,7 +872,7 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
                           className="px-2.5 py-1 rounded bg-slate-900 text-white font-semibold"
                         >
                           Convert to Draft PO
-                        </button>
+                        </button></Allow>
                       )}
                     </div>
                   )}
@@ -889,7 +890,7 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
       {activeTab === 'purchase_orders' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
           {!isReadOnlyRole && (
-            <form
+            <Allow need="purchases.create"><form
               onSubmit={handleCreatePo}
               className="lg:col-span-5 rounded-xl border border-slate-200 bg-white p-4 space-y-3 text-xs"
             >
@@ -1051,7 +1052,7 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
               >
                 {busy ? 'Creating...' : 'Draft Purchase Order'}
               </button>
-            </form>
+            </form></Allow>
           )}
 
           <div
@@ -1098,7 +1099,7 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
                   {!isReadOnlyRole && (
                     <div className="flex flex-wrap gap-2 pt-1">
                       {po.status === 'DRAFT' && (
-                        <button
+                        <Allow need="purchases.create"><button
                           type="button"
                           disabled={busy}
                           onClick={async () => {
@@ -1116,11 +1117,11 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
                           className="px-2.5 py-1 rounded bg-slate-900 text-white font-semibold"
                         >
                           Submit for Approval
-                        </button>
+                        </button></Allow>
                       )}
                       {po.status === 'PENDING_APPROVAL' && (
                         <>
-                          <button
+                          <Allow need="purchases.approve"><button
                             type="button"
                             disabled={busy}
                             onClick={async () => {
@@ -1145,8 +1146,8 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
                             className="px-2.5 py-1 rounded bg-emerald-600 text-white font-semibold"
                           >
                             Approve ({po.approval_count}/{po.required_approvals})
-                          </button>
-                          <button
+                          </button></Allow>
+                          <Allow need="purchases.approve"><button
                             type="button"
                             disabled={busy}
                             onClick={async () => {
@@ -1164,11 +1165,11 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
                             className="px-2.5 py-1 rounded border border-red-200 text-red-700 font-semibold"
                           >
                             Reject
-                          </button>
+                          </button></Allow>
                         </>
                       )}
                       {po.status === 'APPROVED' && (
-                        <button
+                        <Allow need="purchases.approve"><button
                           type="button"
                           disabled={busy}
                           onClick={async () => {
@@ -1186,10 +1187,10 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
                           className="px-2.5 py-1 rounded bg-[#0F5132] text-white font-semibold"
                         >
                           Issue to Supplier
-                        </button>
+                        </button></Allow>
                       )}
                       {(po.status === 'ISSUED' || po.status === 'PARTIALLY_RECEIVED') && (
-                        <button
+                        <Allow need="purchases.create"><button
                           type="button"
                           onClick={() => {
                             setGrnPoId(po.id);
@@ -1198,10 +1199,10 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
                           className="px-2.5 py-1 rounded border border-emerald-200 bg-emerald-50 text-emerald-800 font-semibold"
                         >
                           Record GRN Delivery
-                        </button>
+                        </button></Allow>
                       )}
                       {(po.status === 'PARTIALLY_RECEIVED' || po.status === 'RECEIVED') && (
-                        <button
+                        <Allow need="purchases.approve"><button
                           type="button"
                           onClick={() => {
                             setMatchPoId(po.id);
@@ -1210,10 +1211,10 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
                           className="px-2.5 py-1 rounded border border-slate-200 text-slate-800 font-semibold"
                         >
                           Run 3-Way Match
-                        </button>
+                        </button></Allow>
                       )}
                       {(po.status === 'DRAFT' || po.status === 'PENDING_APPROVAL' || po.status === 'APPROVED') && (
-                        <button
+                        <Allow need="purchases.approve"><button
                           type="button"
                           disabled={busy}
                           onClick={async () => {
@@ -1231,7 +1232,7 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
                           className="px-2.5 py-1 rounded border border-slate-200 text-slate-500 font-semibold"
                         >
                           Cancel
-                        </button>
+                        </button></Allow>
                       )}
                     </div>
                   )}
@@ -1249,7 +1250,7 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
       {activeTab === 'grn' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
           {!isReadOnlyRole && (
-            <form
+            <Allow need="purchases.create"><form
               onSubmit={handleRecordGrn}
               className="lg:col-span-5 rounded-xl border border-slate-200 bg-white p-4 space-y-3 text-xs"
             >
@@ -1369,7 +1370,7 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
               >
                 {busy ? 'Posting GRN...' : 'Post GRN (DR Inventory / CR GRNI)'}
               </button>
-            </form>
+            </form></Allow>
           )}
 
           <div
@@ -1419,7 +1420,7 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
       {activeTab === 'three_way_match' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
           {!isReadOnlyRole && (
-            <form
+            <Allow need="purchases.approve"><form
               onSubmit={handlePostThreeWayMatch}
               className="lg:col-span-5 rounded-xl border border-slate-200 bg-white p-4 space-y-3 text-xs"
             >
@@ -1540,7 +1541,7 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
               >
                 {busy ? 'Matching...' : 'Run 3-Way Match & Clear GRNI'}
               </button>
-            </form>
+            </form></Allow>
           )}
 
           <div
@@ -1597,7 +1598,7 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
                 </p>
               </div>
               {!isReadOnlyRole && (
-                <button
+                <Allow need="purchases.approve"><button
                   type="button"
                   disabled={busy}
                   onClick={async () => {
@@ -1615,7 +1616,7 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
                   className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold"
                 >
                   Recompute Scores
-                </button>
+                </button></Allow>
               )}
             </div>
             <div className="overflow-x-auto border border-slate-200 rounded-lg">
@@ -1659,7 +1660,7 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
             {!isReadOnlyRole && (
-              <form
+              <Allow need="purchases.create"><form
                 onSubmit={handleRecordQuote}
                 className="lg:col-span-4 rounded-xl border border-slate-200 bg-white p-4 space-y-2.5 text-xs"
               >
@@ -1736,7 +1737,7 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
                 >
                   Save Quote to History
                 </button>
-              </form>
+              </form></Allow>
             )}
 
             <div
@@ -1798,14 +1799,14 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
                 </div>
               </div>
               {!isReadOnlyRole && reorderPlans.length > 0 && (
-                <button
+                <Allow need="purchases.create"><button
                   type="button"
                   disabled={busy}
                   onClick={() => void handleGenerateReorderDrafts()}
                   className="px-3 py-2 rounded-lg bg-[#0F5132] text-white text-xs font-semibold"
                 >
                   Generate {reorderPlans.length} Draft PO(s)
-                </button>
+                </button></Allow>
               )}
             </div>
 
@@ -1865,7 +1866,7 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
                       </p>
                     </div>
                     {!isReadOnlyRole && (
-                      <button
+                      <Allow need="purchases.create"><button
                         type="button"
                         disabled={busy}
                         onClick={async () => {
@@ -1893,7 +1894,7 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
                         className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold"
                       >
                         Draft {sciencePlans.length} Science PO(s)
-                      </button>
+                      </button></Allow>
                     )}
                   </div>
                   {sciencePlans.map((sp, idx) => (
@@ -1947,7 +1948,7 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
             </div>
 
             {!isReadOnlyRole && (
-              <form onSubmit={handleSaveRule} className="pt-2 border-t border-slate-100 space-y-2">
+              <Allow need="purchases.approve"><form onSubmit={handleSaveRule} className="pt-2 border-t border-slate-100 space-y-2">
                 <p className="font-semibold text-slate-800">Update / Verify Effective Rule</p>
                 <select
                   value={ruleKey}
@@ -1998,7 +1999,7 @@ export const ProcurementConsole: React.FC<ProcurementConsoleProps> = ({
                 >
                   Save Effective Rule
                 </button>
-              </form>
+              </form></Allow>
             )}
           </div>
         </div>

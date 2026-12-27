@@ -1,3 +1,4 @@
+import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
@@ -579,7 +580,7 @@ export const BusinessHealthConsole: React.FC<BusinessHealthConsoleProps> = ({
               Refresh
             </button>
             {!isReadOnlyRole && assessment && (
-              <button
+              <Allow need="reports.view"><button
                 type="button"
                 onClick={() => void handleSaveSnapshot()}
                 disabled={savingSnapshot}
@@ -587,7 +588,7 @@ export const BusinessHealthConsole: React.FC<BusinessHealthConsoleProps> = ({
               >
                 <Save className="w-3.5 h-3.5" />
                 {savingSnapshot ? 'Saving...' : 'Save Snapshot'}
-              </button>
+              </button></Allow>
             )}
           </div>
         </div>
@@ -1106,7 +1107,7 @@ export const BusinessHealthConsole: React.FC<BusinessHealthConsoleProps> = ({
                         {!isReadOnlyRole &&
                           (c.status === 'OPEN' || c.status === 'UNDER_REVIEW') && (
                             <div className="flex items-center gap-1.5">
-                              <button
+                              <Allow need="ledger.post"><button
                                 type="button"
                                 onClick={() =>
                                   void handleResolveChallenge(c.id, 'RESOLVED')
@@ -1114,8 +1115,8 @@ export const BusinessHealthConsole: React.FC<BusinessHealthConsoleProps> = ({
                                 className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold"
                               >
                                 Resolve
-                              </button>
-                              <button
+                              </button></Allow>
+                              <Allow need="ledger.post"><button
                                 type="button"
                                 onClick={() =>
                                   void handleResolveChallenge(c.id, 'DISMISSED')
@@ -1123,7 +1124,7 @@ export const BusinessHealthConsole: React.FC<BusinessHealthConsoleProps> = ({
                                 className="px-2.5 py-1 rounded border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-[11px] font-semibold"
                               >
                                 Dismiss
-                              </button>
+                              </button></Allow>
                             </div>
                           )}
                       </div>
@@ -1203,22 +1204,22 @@ export const BusinessHealthConsole: React.FC<BusinessHealthConsoleProps> = ({
                           </td>
                           {!isReadOnlyRole && (
                             <td className="py-2 pl-3 text-right space-x-1.5 whitespace-nowrap">
-                              <button
+                              <Allow need="ledger.post"><button
                                 type="button"
                                 disabled={savingRuleKey === key}
                                 onClick={() => void handleSaveRule(key, false)}
                                 className="px-2.5 py-1 rounded border border-slate-300 bg-white hover:bg-slate-50 text-[11px] font-semibold text-slate-700"
                               >
                                 Save
-                              </button>
-                              <button
+                              </button></Allow>
+                              <Allow need="ledger.post"><button
                                 type="button"
                                 disabled={savingRuleKey === key}
                                 onClick={() => void handleSaveRule(key, true)}
                                 className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold"
                               >
                                 Save &amp; Verify
-                              </button>
+                              </button></Allow>
                             </td>
                           )}
                         </tr>
@@ -1245,7 +1246,7 @@ export const BusinessHealthConsole: React.FC<BusinessHealthConsoleProps> = ({
                     </p>
                   </div>
                   {!isReadOnlyRole && (
-                    <button
+                    <Allow need="branches.manage"><button
                       type="button"
                       disabled={savingConsent}
                       onClick={() =>
@@ -1268,7 +1269,7 @@ export const BusinessHealthConsole: React.FC<BusinessHealthConsoleProps> = ({
                           Opt In to Anonymised Benchmarks
                         </>
                       )}
-                    </button>
+                    </button></Allow>
                   )}
                 </div>
 
@@ -1387,7 +1388,7 @@ export const BusinessHealthConsole: React.FC<BusinessHealthConsoleProps> = ({
       {/* Challenge Modal */}
       {challengeTarget && (
         <div className="fixed inset-0 z-50 w-full h-full bg-[#F8F8F8] dark:bg-black flex flex-col overflow-y-auto p-4 sm:p-8">
-          <form
+          <Allow need="reports.view"><form
             onSubmit={handleSubmitChallenge}
             className="w-full max-w-2xl mx-auto my-auto rounded-2xl bg-white dark:bg-[#0A0A0A] border border-slate-200 dark:border-neutral-800 p-5 sm:p-6 space-y-4"
           >
@@ -1481,7 +1482,7 @@ export const BusinessHealthConsole: React.FC<BusinessHealthConsoleProps> = ({
                 {submittingChallenge ? 'Submitting...' : 'Submit Challenge'}
               </button>
             </div>
-          </form>
+          </form></Allow>
         </div>
       )}
 

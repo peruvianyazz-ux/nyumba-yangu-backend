@@ -1,3 +1,4 @@
+import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import * as XLSX from 'xlsx';
 import {
@@ -556,7 +557,7 @@ export const BankReconciliationConsole: React.FC<BankReconciliationConsoleProps>
                 Claim matched C2B pool rows
               </label>
             )}
-            <button
+            <Allow need="ledger.post"><button
               type="button"
               disabled={busy}
               onClick={() => void handleAutoMatch()}
@@ -564,7 +565,7 @@ export const BankReconciliationConsole: React.FC<BankReconciliationConsoleProps>
             >
               <GitCompare className="w-3.5 h-3.5" />
               Auto-Match
-            </button>
+            </button></Allow>
           </div>
         </div>
       )}
@@ -650,7 +651,7 @@ export const BankReconciliationConsole: React.FC<BankReconciliationConsoleProps>
                       </option>
                     ))}
                   </select>
-                  <button
+                  <Allow need="ledger.post"><button
                     type="button"
                     disabled={busy || !selectedGlLineId}
                     onClick={() => void handleManualMatch('JOURNAL_LINE')}
@@ -658,7 +659,7 @@ export const BankReconciliationConsole: React.FC<BankReconciliationConsoleProps>
                   >
                     <Link2 className="w-3.5 h-3.5" />
                     Match GL Entry
-                  </button>
+                  </button></Allow>
                 </div>
 
                 {accountCode === '1020' && activeLine.direction === 'CREDIT' && (
@@ -678,7 +679,7 @@ export const BankReconciliationConsole: React.FC<BankReconciliationConsoleProps>
                         </option>
                       ))}
                     </select>
-                    <button
+                    <Allow need="ledger.post"><button
                       type="button"
                       disabled={busy || !selectedC2bId}
                       onClick={() => void handleManualMatch('C2B_POOL')}
@@ -686,7 +687,7 @@ export const BankReconciliationConsole: React.FC<BankReconciliationConsoleProps>
                     >
                       <Link2 className="w-3.5 h-3.5" />
                       Match &amp; Claim C2B
-                    </button>
+                    </button></Allow>
                   </div>
                 )}
               </div>
@@ -768,7 +769,7 @@ export const BankReconciliationConsole: React.FC<BankReconciliationConsoleProps>
                               >
                                 Match
                               </button>
-                              <button
+                              <Allow need="ledger.post"><button
                                 type="button"
                                 disabled={busy}
                                 onClick={() => void handleOneClickJournal(ln)}
@@ -776,10 +777,10 @@ export const BankReconciliationConsole: React.FC<BankReconciliationConsoleProps>
                               >
                                 <PlusCircle className="w-3 h-3" />
                                 {ln.direction === 'DEBIT' ? 'Post Fee' : 'Post Interest'}
-                              </button>
+                              </button></Allow>
                             </>
                           ) : ln.match_status !== 'JOURNAL_CREATED' ? (
-                            <button
+                            <Allow need="ledger.post"><button
                               type="button"
                               disabled={busy}
                               onClick={() => void handleUnmatch(ln.id)}
@@ -787,7 +788,7 @@ export const BankReconciliationConsole: React.FC<BankReconciliationConsoleProps>
                             >
                               <Unlink className="w-3 h-3" />
                               Unmatch
-                            </button>
+                            </button></Allow>
                           ) : (
                             <span className="font-mono text-[11px] text-slate-500">
                               {ln.matched_journal_id}
@@ -1008,7 +1009,7 @@ export const BankReconciliationConsole: React.FC<BankReconciliationConsoleProps>
               />
               {!isReadOnlyRole && (
                 <>
-                  <button
+                  <Allow need="ledger.post"><button
                     type="button"
                     disabled={busy}
                     onClick={() => void handleSignOff('SIGNED_OFF')}
@@ -1016,16 +1017,16 @@ export const BankReconciliationConsole: React.FC<BankReconciliationConsoleProps>
                   >
                     <CheckCircle2 className="w-3.5 h-3.5" />
                     Sign Off Period
-                  </button>
+                  </button></Allow>
                   {data.signoff?.status === 'SIGNED_OFF' && (
-                    <button
+                    <Allow need="ledger.post"><button
                       type="button"
                       disabled={busy}
                       onClick={() => void handleSignOff('REOPENED')}
                       className="px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-700 font-semibold"
                     >
                       Reopen
-                    </button>
+                    </button></Allow>
                   )}
                 </>
               )}
@@ -1071,14 +1072,14 @@ export const BankReconciliationConsole: React.FC<BankReconciliationConsoleProps>
                       {!isReadOnlyRole && (
                         <td className="py-1.5 text-right">
                           {r.verification_status !== 'VERIFIED' && (
-                            <button
+                            <Allow need="ledger.post"><button
                               type="button"
                               disabled={busy}
                               onClick={() => void handleVerifyRule(r)}
                               className="px-2 py-1 rounded border border-slate-200 hover:bg-slate-50 font-semibold text-slate-700"
                             >
                               Mark Verified
-                            </button>
+                            </button></Allow>
                           )}
                         </td>
                       )}

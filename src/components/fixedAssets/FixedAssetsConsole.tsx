@@ -1,3 +1,4 @@
+import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
@@ -528,7 +529,7 @@ export const FixedAssetsConsole: React.FC<FixedAssetsConsoleProps> = ({
         {tab === 'register' && (
           <div className="space-y-5">
             {showAssetForm && !isReadOnlyRole && (
-              <form
+              <Allow need="ledger.post"><form
                 onSubmit={handleCreateAsset}
                 className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3"
               >
@@ -743,7 +744,7 @@ export const FixedAssetsConsole: React.FC<FixedAssetsConsoleProps> = ({
                     {busy ? 'Capitalizing...' : 'Save & Post Acquisition'}
                   </button>
                 </div>
-              </form>
+              </form></Allow>
             )}
 
             {/* Asset Register Table */}
@@ -824,7 +825,7 @@ export const FixedAssetsConsole: React.FC<FixedAssetsConsoleProps> = ({
                           <td className="py-2 px-3 text-right whitespace-nowrap space-x-1">
                             {asset.status !== 'DISPOSED' && (
                               <>
-                                <button
+                                <Allow need="ledger.post"><button
                                   type="button"
                                   onClick={() => {
                                     setActionModal({ kind: 'revalue', asset });
@@ -834,8 +835,8 @@ export const FixedAssetsConsole: React.FC<FixedAssetsConsoleProps> = ({
                                   title="Revalue Asset"
                                 >
                                   Revalue
-                                </button>
-                                <button
+                                </button></Allow>
+                                <Allow need="ledger.post"><button
                                   type="button"
                                   onClick={() => {
                                     setActionModal({ kind: 'impair', asset });
@@ -846,8 +847,8 @@ export const FixedAssetsConsole: React.FC<FixedAssetsConsoleProps> = ({
                                   title="Run Impairment Test"
                                 >
                                   Impair
-                                </button>
-                                <button
+                                </button></Allow>
+                                <Allow need="ledger.post"><button
                                   type="button"
                                   onClick={() => {
                                     setActionModal({ kind: 'dispose', asset });
@@ -858,7 +859,7 @@ export const FixedAssetsConsole: React.FC<FixedAssetsConsoleProps> = ({
                                 >
                                   <Trash2 className="w-3 h-3" />
                                   Dispose
-                                </button>
+                                </button></Allow>
                               </>
                             )}
                           </td>
@@ -873,7 +874,7 @@ export const FixedAssetsConsole: React.FC<FixedAssetsConsoleProps> = ({
             {/* Categories & Locations Quick Setup */}
             {!isReadOnlyRole && (
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                <form
+                <Allow need="ledger.post"><form
                   onSubmit={handleCreateCategory}
                   className="rounded-lg border border-slate-200 p-3.5 space-y-2.5"
                 >
@@ -924,9 +925,9 @@ export const FixedAssetsConsole: React.FC<FixedAssetsConsoleProps> = ({
                       </button>
                     </div>
                   </div>
-                </form>
+                </form></Allow>
 
-                <form
+                <Allow need="ledger.post"><form
                   onSubmit={handleCreateLocation}
                   className="rounded-lg border border-slate-200 p-3.5 space-y-2.5"
                 >
@@ -965,7 +966,7 @@ export const FixedAssetsConsole: React.FC<FixedAssetsConsoleProps> = ({
                       Add Location
                     </button>
                   </div>
-                </form>
+                </form></Allow>
               </div>
             )}
           </div>
@@ -985,7 +986,7 @@ export const FixedAssetsConsole: React.FC<FixedAssetsConsoleProps> = ({
               </div>
               {!isReadOnlyRole && (
                 <div className="flex items-center gap-2">
-                  <button
+                  <Allow need="ledger.post"><button
                     type="button"
                     disabled={busy}
                     onClick={() => void handleRunDepreciation('enqueue')}
@@ -993,8 +994,8 @@ export const FixedAssetsConsole: React.FC<FixedAssetsConsoleProps> = ({
                   >
                     <CalendarClock className="w-3.5 h-3.5" />
                     Enqueue Monthly Job
-                  </button>
-                  <button
+                  </button></Allow>
+                  <Allow need="ledger.post"><button
                     type="button"
                     disabled={busy}
                     onClick={() => void handleRunDepreciation('immediate')}
@@ -1002,7 +1003,7 @@ export const FixedAssetsConsole: React.FC<FixedAssetsConsoleProps> = ({
                   >
                     <Play className="w-3.5 h-3.5" />
                     Run {periodYm} Now
-                  </button>
+                  </button></Allow>
                 </div>
               )}
             </div>
@@ -1110,7 +1111,7 @@ export const FixedAssetsConsole: React.FC<FixedAssetsConsoleProps> = ({
         {tab === 'leases' && (
           <div className="space-y-4">
             {!isReadOnlyRole && (
-              <form
+              <Allow need="ledger.post"><form
                 onSubmit={handleCreateLease}
                 className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3"
               >
@@ -1226,7 +1227,7 @@ export const FixedAssetsConsole: React.FC<FixedAssetsConsoleProps> = ({
                     Recognize Lease
                   </button>
                 </div>
-              </form>
+              </form></Allow>
             )}
 
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
@@ -1313,14 +1314,14 @@ export const FixedAssetsConsole: React.FC<FixedAssetsConsoleProps> = ({
                             {ln.status === 'POSTED' ? (
                               <span className="text-emerald-700 font-semibold">Posted</span>
                             ) : !isReadOnlyRole ? (
-                              <button
+                              <Allow need="ledger.post"><button
                                 type="button"
                                 disabled={busy}
                                 onClick={() => void handlePostLeaseLine(ln.lease_id, ln.id)}
                                 className="px-2 py-0.5 rounded bg-slate-900 text-white text-[10px] font-semibold"
                               >
                                 Post
-                              </button>
+                              </button></Allow>
                             ) : (
                               'Pending'
                             )}
@@ -1437,7 +1438,7 @@ export const FixedAssetsConsole: React.FC<FixedAssetsConsoleProps> = ({
                       </td>
                       {!isReadOnlyRole && (
                         <td className="py-2 px-3 text-right">
-                          <button
+                          <Allow need="ledger.post"><button
                             type="button"
                             onClick={() => {
                               setEditingRule(r);
@@ -1447,7 +1448,7 @@ export const FixedAssetsConsole: React.FC<FixedAssetsConsoleProps> = ({
                             className="px-2.5 py-1 rounded border border-slate-200 hover:bg-slate-50 font-semibold"
                           >
                             Update
-                          </button>
+                          </button></Allow>
                         </td>
                       )}
                     </tr>
@@ -1458,7 +1459,7 @@ export const FixedAssetsConsole: React.FC<FixedAssetsConsoleProps> = ({
             </div>
 
             {editingRule && (
-              <form
+              <Allow need="ledger.post"><form
                 onSubmit={handleSaveRule}
                 className="rounded-lg border border-slate-200 bg-slate-50 p-3.5 flex flex-wrap items-end gap-3"
               >
@@ -1506,7 +1507,7 @@ export const FixedAssetsConsole: React.FC<FixedAssetsConsoleProps> = ({
                 >
                   Cancel
                 </button>
-              </form>
+              </form></Allow>
             )}
 
             {/* Deferred Tax Placeholder Preview & Snapshot Action */}
@@ -1525,15 +1526,15 @@ export const FixedAssetsConsole: React.FC<FixedAssetsConsoleProps> = ({
                   </div>
                   {!isReadOnlyRole && (
                     <div className="flex items-center gap-2">
-                      <button
+                      <Allow need="ledger.post"><button
                         type="button"
                         disabled={busy}
                         onClick={() => void handleComputeDeferredTax(false)}
                         className="px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 font-semibold"
                       >
                         Save Snapshot Only
-                      </button>
-                      <button
+                      </button></Allow>
+                      <Allow need="ledger.post"><button
                         type="button"
                         disabled={
                           busy ||
@@ -1544,7 +1545,7 @@ export const FixedAssetsConsole: React.FC<FixedAssetsConsoleProps> = ({
                         className="px-3 py-1.5 rounded-lg bg-slate-900 disabled:opacity-40 text-white font-semibold"
                       >
                         Post Placeholder Journal
-                      </button>
+                      </button></Allow>
                     </div>
                   )}
                 </div>
@@ -1706,7 +1707,7 @@ export const FixedAssetsConsole: React.FC<FixedAssetsConsoleProps> = ({
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <form onSubmit={handleSubmitAction} className="p-5 space-y-3 text-xs">
+            <Allow need="ledger.post"><form onSubmit={handleSubmitAction} className="p-5 space-y-3 text-xs">
               <div className="rounded-lg bg-slate-50 border border-slate-200 p-2.5 flex justify-between">
                 <span className="text-slate-600">Current Carrying NBV</span>
                 <span className="font-mono font-bold text-slate-900">
@@ -1842,7 +1843,7 @@ export const FixedAssetsConsole: React.FC<FixedAssetsConsoleProps> = ({
                   {busy ? 'Posting...' : 'Confirm & Post GL'}
                 </button>
               </div>
-            </form>
+            </form></Allow>
           </div>
         </div>
       )}

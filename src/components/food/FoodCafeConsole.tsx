@@ -1,3 +1,4 @@
+import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { t } from '../../lib/i18n';
 import {
@@ -665,7 +666,7 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
               </div>
               <div className="grid grid-cols-3 gap-2">
                 {(data?.tables || []).map((t) => (
-                  <button
+                  <Allow key={t.id} need="sales.create"><button
                     key={t.id}
                     type="button"
                     onClick={() => {
@@ -687,11 +688,11 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
                     <span className="inline-block mt-1 text-[10px] font-semibold uppercase text-slate-700">
                       {t.status}
                     </span>
-                  </button>
+                  </button></Allow>
                 ))}
               </div>
               {!isReadOnlyRole && (
-                <form onSubmit={handleSaveTable} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 pt-2 border-t border-slate-100">
+                <Allow need="sales.create"><form onSubmit={handleSaveTable} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 pt-2 border-t border-slate-100">
                   <input
                     value={tblCode}
                     onChange={(e) => setTblCode(e.target.value)}
@@ -711,12 +712,12 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
                   >
                     + Table
                   </button>
-                </form>
+                </form></Allow>
               )}
             </div>
 
             {!isReadOnlyRole && (
-              <form onSubmit={handlePlaceOrder} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+              <Allow need="sales.create"><form onSubmit={handlePlaceOrder} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
                 <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wide">
                   New Order / Open Tab
                 </h3>
@@ -926,7 +927,7 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
                 >
                   {ordSettleNow ? 'Place & Settle Order' : 'Send to Kitchen & Open Tab'}
                 </button>
-              </form>
+              </form></Allow>
             )}
           </div>
 
@@ -984,14 +985,14 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
                               {sp.split_label} · {fmtKes(sp.amount_minor)} ({sp.status})
                             </span>
                             {sp.status === 'UNPAID' && !isReadOnlyRole && (
-                              <button
+                              <Allow need="sales.create"><button
                                 type="button"
                                 disabled={busy}
                                 onClick={() => void handleSettleOrder(ord.id, sp.id)}
                                 className="px-2.5 py-1 rounded bg-[#0F5132] text-white text-[11px] font-semibold"
                               >
                                 Pay Share
-                              </button>
+                              </button></Allow>
                             )}
                           </div>
                         ))}
@@ -1011,14 +1012,14 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
                             }
                             className="w-14 px-2 py-1 rounded border border-slate-200 text-xs text-center"
                           />
-                          <button
+                          <Allow need="sales.create"><button
                             type="button"
                             disabled={busy}
                             onClick={() => void handleSplitOrder(ord.id)}
                             className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                           >
                             <Scissors className="w-3 h-3" /> Split Bill
-                          </button>
+                          </button></Allow>
                         </div>
                         <div className="flex items-center gap-1.5">
                           <select
@@ -1036,14 +1037,14 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
                             <option value="bank">Bank / Card</option>
                             <option value="credit">Credit</option>
                           </select>
-                          <button
+                          <Allow need="sales.create"><button
                             type="button"
                             disabled={busy}
                             onClick={() => void handleSettleOrder(ord.id)}
                             className="px-3 py-1 rounded bg-[#0F5132] text-white text-xs font-semibold"
                           >
                             Settle Full Balance
-                          </button>
+                          </button></Allow>
                         </div>
                       </div>
                     )}
@@ -1110,34 +1111,34 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
                 {!isReadOnlyRole && t.status !== 'SERVED' && t.status !== 'CANCELLED' && (
                   <div className="flex flex-wrap gap-1.5">
                     {t.status === 'NEW' && (
-                      <button
+                      <Allow need="sales.create"><button
                         type="button"
                         disabled={busy}
                         onClick={() => void handleKdsTransition(t.id, 'IN_PREP')}
                         className="flex-1 py-1.5 rounded-lg bg-amber-600 text-white text-xs font-semibold"
                       >
                         Start Prep
-                      </button>
+                      </button></Allow>
                     )}
                     {(t.status === 'NEW' || t.status === 'IN_PREP') && (
-                      <button
+                      <Allow need="sales.create"><button
                         type="button"
                         disabled={busy}
                         onClick={() => void handleKdsTransition(t.id, 'READY')}
                         className="flex-1 py-1.5 rounded-lg bg-[#0F5132] text-white text-xs font-semibold"
                       >
                         Mark Ready
-                      </button>
+                      </button></Allow>
                     )}
                     {t.status === 'READY' && (
-                      <button
+                      <Allow need="sales.create"><button
                         type="button"
                         disabled={busy}
                         onClick={() => void handleKdsTransition(t.id, 'SERVED')}
                         className="flex-1 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold"
                       >
                         Served
-                      </button>
+                      </button></Allow>
                     )}
                   </div>
                 )}
@@ -1152,7 +1153,7 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
           {!isReadOnlyRole && (
             <div className="lg:col-span-5 space-y-4">
-              <form onSubmit={handleSaveRecipe} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+              <Allow need="inventory.adjust"><form onSubmit={handleSaveRecipe} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
                 <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wide">
                   Create Recipe (BOM Costing)
                 </h3>
@@ -1281,9 +1282,9 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
                 >
                   Save Recipe &amp; Sync BOM
                 </button>
-              </form>
+              </form></Allow>
 
-              <form onSubmit={handleSaveModifier} className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5">
+              <Allow need="inventory.adjust"><form onSubmit={handleSaveModifier} className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5">
                 <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wide">
                   Add Modifier / Extra
                 </h3>
@@ -1333,7 +1334,7 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
                 <button type="submit" disabled={busy} className="w-full py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold">
                   Save Modifier
                 </button>
-              </form>
+              </form></Allow>
             </div>
           )}
 
@@ -1368,7 +1369,7 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
             </div>
 
             {!isReadOnlyRole && (data?.recipes.length || 0) > 0 && (
-              <form onSubmit={handleSaveCombo} className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5">
+              <Allow need="inventory.adjust"><form onSubmit={handleSaveCombo} className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5">
                 <h3 className="text-xs font-bold text-slate-900 uppercase tracking-wide flex items-center gap-1.5">
                   <Layers className="w-3.5 h-3.5" /> Create Meal Combo
                 </h3>
@@ -1413,7 +1414,7 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
                 <button type="submit" disabled={busy} className="px-4 py-1.5 rounded-lg bg-[#0F5132] text-white text-xs font-semibold">
                   Save Combo
                 </button>
-              </form>
+              </form></Allow>
             )}
           </div>
         </div>
@@ -1427,7 +1428,7 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
               Table Reservations
             </h3>
             {!isReadOnlyRole && (
-              <form onSubmit={handleCreateReservation} className="grid grid-cols-1 sm:grid-cols-2 gap-2 pb-3 border-b border-slate-100">
+              <Allow need="sales.create"><form onSubmit={handleCreateReservation} className="grid grid-cols-1 sm:grid-cols-2 gap-2 pb-3 border-b border-slate-100">
                 <input
                   value={resGuest}
                   onChange={(e) => setResGuest(e.target.value)}
@@ -1475,7 +1476,7 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
                 <button type="submit" disabled={busy} className="sm:col-span-2 py-1.5 rounded-lg bg-[#0F5132] text-white text-xs font-semibold">
                   Book Table
                 </button>
-              </form>
+              </form></Allow>
             )}
             <div className="space-y-2">
               {(data?.reservations || []).map((r) => (
@@ -1490,20 +1491,20 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
                   </div>
                   {!isReadOnlyRole && r.status === 'BOOKED' && (
                     <div className="flex gap-1">
-                      <button
+                      <Allow need="sales.create"><button
                         type="button"
                         onClick={() => void handleResStatus(r.id, 'SEATED')}
                         className="px-2 py-1 rounded bg-emerald-600 text-white text-[11px] font-semibold"
                       >
                         Seat
-                      </button>
-                      <button
+                      </button></Allow>
+                      <Allow need="sales.create"><button
                         type="button"
                         onClick={() => void handleResStatus(r.id, 'CANCELLED')}
                         className="px-2 py-1 rounded border border-slate-200 text-[11px]"
                       >
                         Cancel
-                      </button>
+                      </button></Allow>
                     </div>
                   )}
                 </div>
@@ -1516,7 +1517,7 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
               Daily Menu &amp; 86&apos;d Control
             </h3>
             {!isReadOnlyRole && (
-              <form onSubmit={handleSaveDailyMenu} className="grid grid-cols-1 sm:grid-cols-2 gap-2 pb-3 border-b border-slate-100">
+              <Allow need="inventory.adjust"><form onSubmit={handleSaveDailyMenu} className="grid grid-cols-1 sm:grid-cols-2 gap-2 pb-3 border-b border-slate-100">
                 <input
                   type="date"
                   value={dmDate}
@@ -1569,7 +1570,7 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
                 <button type="submit" disabled={busy} className="sm:col-span-2 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold">
                   Publish / Update Daily Menu Item
                 </button>
-              </form>
+              </form></Allow>
             )}
             <div className="space-y-2">
               {(data?.daily_menus || []).map((dm) => (
@@ -1602,7 +1603,7 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
               <Clock className="w-3.5 h-3.5" /> Kitchen &amp; Floor Staff Shifts
             </h3>
             {!isReadOnlyRole && (
-              <form onSubmit={handleSaveShift} className="grid grid-cols-1 sm:grid-cols-2 gap-2 pb-3 border-b border-slate-100">
+              <Allow need="shifts.manage"><form onSubmit={handleSaveShift} className="grid grid-cols-1 sm:grid-cols-2 gap-2 pb-3 border-b border-slate-100">
                 <input
                   value={shfName}
                   onChange={(e) => setShfName(e.target.value)}
@@ -1642,7 +1643,7 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
                 <button type="submit" disabled={busy} className="sm:col-span-2 py-1.5 rounded-lg bg-[#0F5132] text-white text-xs font-semibold">
                   Schedule Shift
                 </button>
-              </form>
+              </form></Allow>
             )}
             <div className="space-y-2">
               {(data?.staff_shifts || []).map((s) => (
@@ -1656,7 +1657,7 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
                     </p>
                   </div>
                   {!isReadOnlyRole && s.status !== 'COMPLETED' && (
-                    <button
+                    <Allow need="shifts.manage"><button
                       type="button"
                       disabled={busy}
                       onClick={() =>
@@ -1665,7 +1666,7 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
                       className="px-2.5 py-1 rounded bg-slate-900 text-white text-[11px] font-semibold"
                     >
                       {s.status === 'ACTIVE' ? 'Clock Out' : 'Clock In'}
-                    </button>
+                    </button></Allow>
                   )}
                 </div>
               ))}
@@ -1677,7 +1678,7 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
               <Trash2 className="w-3.5 h-3.5 text-red-600" /> Kitchen Wastage (GL 5105)
             </h3>
             {!isReadOnlyRole && (
-              <form onSubmit={handleRecordWastage} className="grid grid-cols-1 sm:grid-cols-2 gap-2 pb-3 border-b border-slate-100">
+              <Allow need="inventory.adjust"><form onSubmit={handleRecordWastage} className="grid grid-cols-1 sm:grid-cols-2 gap-2 pb-3 border-b border-slate-100">
                 <select
                   value={wstSkuId}
                   onChange={(e) => setWstSkuId(e.target.value)}
@@ -1727,7 +1728,7 @@ export const FoodCafeConsole: React.FC<FoodCafeConsoleProps> = ({
                 <button type="submit" disabled={busy} className="sm:col-span-2 py-1.5 rounded-lg bg-red-600 text-white text-xs font-semibold">
                   Record Wastage &amp; Post 5105 Journal
                 </button>
-              </form>
+              </form></Allow>
             )}
             <div className="space-y-2">
               {(data?.wastage || []).map((w) => (

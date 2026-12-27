@@ -1,3 +1,4 @@
+import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
@@ -654,7 +655,7 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
             </div>
 
             <div className="flex justify-end">
-              <button
+              <Allow need="inventory.adjust"><button
                 type="button"
                 disabled={busy || !gridSkuId}
                 onClick={handleSaveBulkGrid}
@@ -662,7 +663,7 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
               >
                 <CheckCircle2 className="w-4 h-4" />
                 Save Size × Colour Matrix for {gridBranchId}
-              </button>
+              </button></Allow>
             </div>
           </div>
 
@@ -785,7 +786,7 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
                 className="rounded-[8px] border border-[#CBD5E1] px-2.5 py-1.5 text-xs font-mono"
               />
             </div>
-            <button
+            <Allow need="inventory.adjust"><button
               type="button"
               disabled={busy || !colName.trim()}
               onClick={async () => {
@@ -812,7 +813,7 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
               className="px-3.5 py-1.5 rounded-[8px] bg-[#0F5132] text-white text-xs font-semibold disabled:opacity-50"
             >
               Save Collection
-            </button>
+            </button></Allow>
 
             <div className="divide-y divide-[#E2E8F0] border border-[#E2E8F0] rounded-[8px]">
               {(data?.collections || []).length === 0 ? (
@@ -942,7 +943,7 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
               />
             </div>
 
-            <button
+            <Allow need="sales.discount"><button
               type="button"
               disabled={busy || !mdRuleName.trim()}
               onClick={async () => {
@@ -974,7 +975,7 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
               className="px-3.5 py-1.5 rounded-[8px] bg-[#B45309] text-white text-xs font-semibold disabled:opacity-50"
             >
               Schedule Markdown
-            </button>
+            </button></Allow>
 
             <div className="divide-y divide-[#E2E8F0] border border-[#E2E8F0] rounded-[8px]">
               {(data?.markdowns || []).length === 0 ? (
@@ -992,7 +993,7 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
                         · From {m.effective_from} {m.effective_to ? `to ${m.effective_to}` : ''}
                       </p>
                     </div>
-                    <button
+                    <Allow need="sales.discount"><button
                       type="button"
                       disabled={busy}
                       onClick={async () => {
@@ -1013,7 +1014,7 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
                       className="px-2.5 py-1 rounded bg-[#1E293B] text-white text-[11px] font-semibold"
                     >
                       Apply Now
-                    </button>
+                    </button></Allow>
                   </div>
                 ))
               )}
@@ -1201,7 +1202,7 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
               )}
             </div>
 
-            <button
+            <Allow need="inventory.adjust"><button
               type="button"
               disabled={busy || !specSkuId}
               onClick={async () => {
@@ -1235,7 +1236,7 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
               className="px-4 py-1.5 rounded-[8px] bg-[#7C3AED] text-white text-xs font-semibold disabled:opacity-50"
             >
               Save Jewellery / Fashion Spec
-            </button>
+            </button></Allow>
           </div>
 
           <div className="overflow-x-auto border border-[#E2E8F0] rounded-[10px]">
@@ -1399,7 +1400,7 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
               />
             </div>
 
-            <button
+            <Allow need="sales.create"><button
               type="button"
               disabled={busy || !coCustomer.trim()}
               onClick={async () => {
@@ -1434,7 +1435,7 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
               className="px-4 py-1.5 rounded-[8px] bg-[#0F5132] text-white text-xs font-semibold disabled:opacity-50"
             >
               Book Custom Order &amp; Post Deposit
-            </button>
+            </button></Allow>
 
             <div className="divide-y divide-[#E2E8F0] border border-[#E2E8F0] rounded-[8px]">
               {(data?.custom_orders || []).length === 0 ? (
@@ -1452,7 +1453,7 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
                       </p>
                     </div>
                     {o.status !== 'COMPLETED' ? (
-                      <button
+                      <Allow need="sales.create"><button
                         type="button"
                         disabled={busy}
                         onClick={async () => {
@@ -1473,7 +1474,7 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
                         className="px-2.5 py-1 rounded bg-[#1D4ED8] text-white text-[11px] font-semibold"
                       >
                         Deliver &amp; Settle
-                      </button>
+                      </button></Allow>
                     ) : (
                       <span className="px-2 py-0.5 rounded bg-[#ECFDF5] text-[#065F46] text-[10px] font-bold">
                         COMPLETED
@@ -1575,7 +1576,7 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
               />
             </div>
 
-            <button
+            <Allow need="sales.create"><button
               type="button"
               disabled={busy || !repCustomer.trim() || !repDesc.trim()}
               onClick={async () => {
@@ -1606,7 +1607,7 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
               className="px-4 py-1.5 rounded-[8px] bg-[#B45309] text-white text-xs font-semibold disabled:opacity-50"
             >
               Intake Repair Ticket
-            </button>
+            </button></Allow>
 
             <div className="divide-y divide-[#E2E8F0] border border-[#E2E8F0] rounded-[8px]">
               {(data?.repairs || []).length === 0 ? (
@@ -1624,7 +1625,7 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
                       </p>
                     </div>
                     {r.status !== 'COMPLETED' ? (
-                      <button
+                      <Allow need="sales.create"><button
                         type="button"
                         disabled={busy}
                         onClick={async () => {
@@ -1644,7 +1645,7 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
                         className="px-2.5 py-1 rounded bg-[#0F5132] text-white text-[11px] font-semibold"
                       >
                         Complete &amp; Bill
-                      </button>
+                      </button></Allow>
                     ) : (
                       <span className="px-2 py-0.5 rounded bg-[#ECFDF5] text-[#065F46] text-[10px] font-bold">
                         BILLED
@@ -1748,7 +1749,7 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
               />
             </div>
 
-            <button
+            <Allow need="sales.create"><button
               type="button"
               disabled={busy || !resCustomer.trim() || !resSkuId}
               onClick={async () => {
@@ -1780,7 +1781,7 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
               className="px-4 py-1.5 rounded-[8px] bg-[#1D4ED8] text-white text-xs font-semibold disabled:opacity-50"
             >
               Reserve Item
-            </button>
+            </button></Allow>
 
             <div className="divide-y divide-[#E2E8F0] border border-[#E2E8F0] rounded-[8px]">
               {(data?.reservations || []).length === 0 ? (
@@ -1799,7 +1800,7 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
                     </div>
                     {r.status === 'ACTIVE' ? (
                       <div className="flex gap-1">
-                        <button
+                        <Allow need="sales.create"><button
                           type="button"
                           onClick={async () => {
                             await apparelFashionApi.updateReservationStatus(
@@ -1812,8 +1813,8 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
                           className="px-2 py-1 rounded bg-[#0F5132] text-white text-[10px] font-semibold"
                         >
                           Convert
-                        </button>
-                        <button
+                        </button></Allow>
+                        <Allow need="sales.create"><button
                           type="button"
                           onClick={async () => {
                             await apparelFashionApi.updateReservationStatus(
@@ -1826,7 +1827,7 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
                           className="px-2 py-1 rounded border border-[#CBD5E1] text-[10px] font-semibold"
                         >
                           Release
-                        </button>
+                        </button></Allow>
                       </div>
                     ) : (
                       <span className="px-2 py-0.5 rounded bg-[#F1F5F9] text-[10px] font-bold">
@@ -1920,7 +1921,7 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
               </label>
             </div>
 
-            <button
+            <Allow need="inventory.adjust"><button
               type="button"
               disabled={busy || !valSkuId || !valAppraisedKes}
               onClick={async () => {
@@ -1951,7 +1952,7 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
               className="px-4 py-1.5 rounded-[8px] bg-[#7C3AED] text-white text-xs font-semibold disabled:opacity-50"
             >
               Save Valuation &amp; Insurance
-            </button>
+            </button></Allow>
 
             <div className="divide-y divide-[#E2E8F0] border border-[#E2E8F0] rounded-[8px]">
               {(data?.valuations || []).length === 0 ? (
@@ -2148,7 +2149,7 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
                 placeholder="Audit note / vault count reference"
                 className="flex-1 min-w-[200px] rounded-[8px] border border-[#CBD5E1] px-2.5 py-1.5 text-xs"
               />
-              <button
+              <Allow need="inventory.adjust"><button
                 type="button"
                 disabled={busy || !adjSkuId}
                 onClick={async () => {
@@ -2180,7 +2181,7 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
                 className="px-4 py-1.5 rounded-[8px] bg-[#0F172A] text-white text-xs font-semibold disabled:opacity-50"
               >
                 Submit Stock Adjustment
-              </button>
+              </button></Allow>
             </div>
 
             <div className="divide-y divide-[#E2E8F0] border border-[#E2E8F0] rounded-[8px]">
@@ -2209,7 +2210,7 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
                               Requires different manager
                             </span>
                           )}
-                          <button
+                          <Allow need="purchases.approve"><button
                             type="button"
                             disabled={busy || isSelf}
                             onClick={async () => {
@@ -2231,8 +2232,8 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
                             className="px-2.5 py-1 rounded bg-[#0F5132] text-white text-[11px] font-semibold disabled:opacity-40"
                           >
                             Approve
-                          </button>
-                          <button
+                          </button></Allow>
+                          <Allow need="purchases.approve"><button
                             type="button"
                             disabled={busy || isSelf}
                             onClick={async () => {
@@ -2255,7 +2256,7 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
                             className="px-2.5 py-1 rounded border border-[#FECACA] text-[#991B1B] text-[11px] font-semibold disabled:opacity-40"
                           >
                             Reject
-                          </button>
+                          </button></Allow>
                         </div>
                       ) : (
                         <span className="px-2 py-0.5 rounded bg-[#F1F5F9] text-[10px] font-bold">
@@ -2288,7 +2289,7 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
                     </p>
                   </div>
                   {p.verification_status === 'NEEDS_VERIFICATION' ? (
-                    <button
+                    <Allow need="branches.manage"><button
                       type="button"
                       onClick={async () => {
                         await apparelFashionApi.savePolicyRule(sessionToken, {
@@ -2306,7 +2307,7 @@ export const ApparelFashionConsole: React.FC<ApparelFashionConsoleProps> = ({
                       className="px-2 py-1 rounded bg-[#FEF3C7] text-[#92400E] text-[10px] font-bold border border-[#FCD34D]"
                     >
                       NEEDS_VERIFICATION · Verify
-                    </button>
+                    </button></Allow>
                   ) : (
                     <span className="px-2 py-1 rounded bg-[#ECFDF5] text-[#065F46] text-[10px] font-bold">
                       VERIFIED

@@ -1,3 +1,4 @@
+import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
@@ -565,7 +566,7 @@ export const SupplierLedgerConsole: React.FC<SupplierLedgerConsoleProps> = ({
       {/* SUPPLIERS TAB */}
       {tab === 'suppliers' && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 text-xs">
-          <form onSubmit={handleSaveSupplier} className="rounded-lg border border-slate-200 p-4 space-y-3">
+          <Allow need="purchases.create"><form onSubmit={handleSaveSupplier} className="rounded-lg border border-slate-200 p-4 space-y-3">
             <div className="font-bold text-slate-800">
               {editSupplierId ? 'Edit Supplier' : 'Add Supplier'}
             </div>
@@ -679,7 +680,7 @@ export const SupplierLedgerConsole: React.FC<SupplierLedgerConsoleProps> = ({
             >
               {busy ? 'Saving...' : editSupplierId ? 'Update Supplier' : 'Save Supplier'}
             </button>
-          </form>
+          </form></Allow>
 
           <div className="lg:col-span-2 overflow-x-auto rounded-lg border border-slate-200">
             <table className="w-full text-left border-collapse">
@@ -754,7 +755,7 @@ export const SupplierLedgerConsole: React.FC<SupplierLedgerConsoleProps> = ({
       {/* BILLS TAB */}
       {tab === 'bills' && (
         <div className="space-y-4 text-xs">
-          <form onSubmit={handleCreateBill} className="rounded-lg border border-slate-200 p-4 space-y-3">
+          <Allow need="ledger.post"><form onSubmit={handleCreateBill} className="rounded-lg border border-slate-200 p-4 space-y-3">
             <div className="font-bold text-slate-800">Post Supplier Bill (with Duplicate Detection)</div>
             <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">
               <select
@@ -927,7 +928,7 @@ export const SupplierLedgerConsole: React.FC<SupplierLedgerConsoleProps> = ({
                 {busy ? 'Posting...' : 'Post Supplier Bill'}
               </button>
             </div>
-          </form>
+          </form></Allow>
 
           <div className="overflow-x-auto rounded-lg border border-slate-200">
             <table className="w-full text-left border-collapse">
@@ -998,30 +999,30 @@ export const SupplierLedgerConsole: React.FC<SupplierLedgerConsoleProps> = ({
                     <div className="flex items-center gap-1.5">
                       {apr.status === 'PENDING' && !isReadOnlyRole && (
                         <>
-                          <button
+                          <Allow need="purchases.approve"><button
                             type="button"
                             onClick={() => void handleDecideApproval(apr.id, 'APPROVE')}
                             className="px-2.5 py-1 rounded bg-emerald-600 text-white font-semibold"
                           >
                             Approve
-                          </button>
-                          <button
+                          </button></Allow>
+                          <Allow need="purchases.approve"><button
                             type="button"
                             onClick={() => void handleDecideApproval(apr.id, 'REJECT')}
                             className="px-2.5 py-1 rounded bg-rose-600 text-white font-semibold"
                           >
                             Reject
-                          </button>
+                          </button></Allow>
                         </>
                       )}
                       {apr.status === 'APPROVED' && (
-                        <button
+                        <Allow need="ledger.post"><button
                           type="button"
                           onClick={() => setPayApprovalId(apr.id)}
                           className="px-2.5 py-1 rounded border border-emerald-300 bg-emerald-50 text-emerald-800 font-semibold"
                         >
                           Use Approval ID
-                        </button>
+                        </button></Allow>
                       )}
                     </div>
                   </div>
@@ -1030,7 +1031,7 @@ export const SupplierLedgerConsole: React.FC<SupplierLedgerConsoleProps> = ({
             </div>
           )}
 
-          <form onSubmit={handleSubmitPayment} className="rounded-lg border border-slate-200 p-4 space-y-3">
+          <Allow need="ledger.post"><form onSubmit={handleSubmitPayment} className="rounded-lg border border-slate-200 p-4 space-y-3">
             <div className="font-bold text-slate-800 flex items-center gap-1.5">
               <Layers className="w-4 h-4 text-slate-700" />
               Single or Batch Bill Payment (Approval-Gated + Early-Payment Discount)
@@ -1187,10 +1188,10 @@ export const SupplierLedgerConsole: React.FC<SupplierLedgerConsoleProps> = ({
                 {payApprovalId ? 'Execute Approved Payment' : 'Request Approval / Pay Selected Bills'}
               </button>
             </div>
-          </form>
+          </form></Allow>
 
           {/* Standalone M-Pesa B2C Intent Stub */}
-          <form onSubmit={handleRecordB2cIntent} className="rounded-lg border border-slate-200 p-4 space-y-3">
+          <Allow need="ledger.post"><form onSubmit={handleRecordB2cIntent} className="rounded-lg border border-slate-200 p-4 space-y-3">
             <div className="font-bold text-slate-800 flex items-center gap-1.5">
               <Smartphone className="w-4 h-4 text-emerald-700" />
               M-Pesa B2C Supplier Payout Intent Stub (Records Intent Only — No Live Transfer)
@@ -1266,7 +1267,7 @@ export const SupplierLedgerConsole: React.FC<SupplierLedgerConsoleProps> = ({
                 ))}
               </div>
             )}
-          </form>
+          </form></Allow>
 
           {/* Payment History */}
           <div className="overflow-x-auto rounded-lg border border-slate-200">
@@ -1314,7 +1315,7 @@ export const SupplierLedgerConsole: React.FC<SupplierLedgerConsoleProps> = ({
       {/* CREDIT NOTES TAB */}
       {tab === 'credit_notes' && (
         <div className="space-y-4 text-xs">
-          <form onSubmit={handleCreateCreditNote} className="rounded-lg border border-slate-200 p-4 space-y-3">
+          <Allow need="ledger.post"><form onSubmit={handleCreateCreditNote} className="rounded-lg border border-slate-200 p-4 space-y-3">
             <div className="font-bold text-slate-800">Record Supplier Credit Note</div>
             <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
               <select
@@ -1408,7 +1409,7 @@ export const SupplierLedgerConsole: React.FC<SupplierLedgerConsoleProps> = ({
                 {busy ? 'Posting...' : 'Post Credit Note'}
               </button>
             </div>
-          </form>
+          </form></Allow>
 
           <div className="overflow-x-auto rounded-lg border border-slate-200">
             <table className="w-full text-left border-collapse">

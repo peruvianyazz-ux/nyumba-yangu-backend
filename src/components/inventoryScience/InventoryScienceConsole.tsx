@@ -1,3 +1,4 @@
+import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -526,7 +527,7 @@ export const InventoryScienceConsole: React.FC<InventoryScienceConsoleProps> = (
             <option value={180}>180-day sample</option>
           </select>
 
-          <button
+          <Allow need="inventory.adjust"><button
             type="button"
             disabled={loading}
             onClick={() => void runSciencePipeline(true)}
@@ -534,10 +535,10 @@ export const InventoryScienceConsole: React.FC<InventoryScienceConsoleProps> = (
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading || savingSnapshots ? 'animate-spin' : ''}`} />
             {loading ? 'Computing...' : isReadOnlyRole ? 'Recompute' : 'Recompute & Save'}
-          </button>
+          </button></Allow>
 
           {!isReadOnlyRole && draftPoPlans.length > 0 && (
-            <button
+            <Allow need="purchases.create"><button
               type="button"
               disabled={creatingDrafts}
               onClick={() => void handleSendToDraftPos()}
@@ -547,7 +548,7 @@ export const InventoryScienceConsole: React.FC<InventoryScienceConsoleProps> = (
               {creatingDrafts
                 ? 'Drafting POs...'
                 : `Send ${draftPoPlans.length} Draft PO(s) for Approval`}
-            </button>
+            </button></Allow>
           )}
         </div>
       </div>
@@ -1202,7 +1203,7 @@ export const InventoryScienceConsole: React.FC<InventoryScienceConsoleProps> = (
               </p>
             </div>
             {!isReadOnlyRole && draftPoPlans.length > 0 && (
-              <button
+              <Allow need="purchases.create"><button
                 type="button"
                 disabled={creatingDrafts}
                 onClick={() => void handleSendToDraftPos()}
@@ -1212,7 +1213,7 @@ export const InventoryScienceConsole: React.FC<InventoryScienceConsoleProps> = (
                 {creatingDrafts
                   ? 'Creating Draft POs...'
                   : `Create ${draftPoPlans.length} Draft PO(s)`}
-              </button>
+              </button></Allow>
             )}
           </div>
 
@@ -1313,7 +1314,7 @@ export const InventoryScienceConsole: React.FC<InventoryScienceConsoleProps> = (
           </div>
 
           {!isReadOnlyRole && (
-            <form
+            <Allow need="branches.manage inventory.adjust"><form
               onSubmit={handleSaveRule}
               className="lg:col-span-5 rounded-xl border border-slate-200 bg-white p-4 space-y-3 text-xs"
             >
@@ -1382,7 +1383,7 @@ export const InventoryScienceConsole: React.FC<InventoryScienceConsoleProps> = (
               >
                 {savingRule ? 'Saving...' : 'Save Effective Rule'}
               </button>
-            </form>
+            </form></Allow>
           )}
         </div>
       )}

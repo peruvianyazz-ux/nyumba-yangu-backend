@@ -1,3 +1,4 @@
+import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Award,
@@ -410,7 +411,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                     {r.rule_key}: {r.value_int} {r.unit}
                   </span>
                   {r.verification_status === 'NEEDS_VERIFICATION' && !isReadOnlyRole && (
-                    <button
+                    <Allow need="ledger.post"><button
                       type="button"
                       disabled={busy}
                       onClick={() =>
@@ -432,7 +433,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                       className="px-2 py-0.5 rounded bg-emerald-700 text-white text-[10px] font-semibold"
                     >
                       Verify
-                    </button>
+                    </button></Allow>
                   )}
                 </div>
               ))}
@@ -445,7 +446,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                     {r.earn_points_per_unit} pt / {fmtMinor(r.earn_unit_minor)} (1 pt = {fmtMinor(r.redeem_minor_per_point)})
                   </span>
                   {r.verification_status === 'NEEDS_VERIFICATION' && !isReadOnlyRole && (
-                    <button
+                    <Allow need="ledger.post"><button
                       type="button"
                       disabled={busy}
                       onClick={() =>
@@ -461,7 +462,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                       className="px-2 py-0.5 rounded bg-emerald-700 text-white text-[10px] font-semibold"
                     >
                       Verify
-                    </button>
+                    </button></Allow>
                   )}
                 </div>
               ))}
@@ -474,7 +475,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                     {p.priority}: {p.first_response_minutes}m / {p.resolution_minutes}m
                   </span>
                   {p.verification_status === 'NEEDS_VERIFICATION' && !isReadOnlyRole && (
-                    <button
+                    <Allow need="ledger.post"><button
                       type="button"
                       disabled={busy}
                       onClick={() =>
@@ -490,7 +491,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                       className="px-2 py-0.5 rounded bg-emerald-700 text-white text-[10px] font-semibold"
                     >
                       Verify
-                    </button>
+                    </button></Allow>
                   )}
                 </div>
               ))}
@@ -521,7 +522,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
               </select>
 
               {!isReadOnlyRole && (
-                <form
+                <Allow need="sales.create"><form
                   onSubmit={(e) => {
                     e.preventDefault();
                     if (!newCustName.trim()) return;
@@ -588,7 +589,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                   >
                     Save Customer
                   </button>
-                </form>
+                </form></Allow>
               )}
             </div>
 
@@ -695,7 +696,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
       {subTab === 'quotes_orders' && (
         <div className="space-y-4">
           {!isReadOnlyRole && (
-            <form
+            <Allow need="sales.create"><form
               onSubmit={(e) => {
                 e.preventDefault();
                 if (!qtCustomerId || !qtDesc.trim()) return;
@@ -784,7 +785,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
               >
                 <Plus className="w-3.5 h-3.5" /> New Quote
               </button>
-            </form>
+            </form></Allow>
           )}
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -813,7 +814,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                             (q.status === 'DRAFT' || q.status === 'SENT' || q.status === 'ACCEPTED') && (
                               <>
                                 {q.status !== 'ACCEPTED' && (
-                                  <button
+                                  <Allow need="sales.create"><button
                                     type="button"
                                     disabled={busy}
                                     onClick={() =>
@@ -825,9 +826,9 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                                     className="px-2 py-0.5 rounded border border-[#E2E8F0] text-[11px]"
                                   >
                                     Accept
-                                  </button>
+                                  </button></Allow>
                                 )}
-                                <button
+                                <Allow need="sales.create"><button
                                   type="button"
                                   disabled={busy}
                                   onClick={() =>
@@ -839,8 +840,8 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                                   className="px-2 py-0.5 rounded bg-[#0F172A] text-white text-[11px]"
                                 >
                                   -&gt; Order
-                                </button>
-                                <button
+                                </button></Allow>
+                                <Allow need="ledger.post"><button
                                   type="button"
                                   disabled={busy}
                                   onClick={() =>
@@ -853,7 +854,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                                   className="px-2 py-0.5 rounded bg-[#0F5132] text-white text-[11px]"
                                 >
                                   -&gt; Invoice
-                                </button>
+                                </button></Allow>
                               </>
                             )}
                         </td>
@@ -893,7 +894,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                         <td className="p-2 font-semibold">{o.status}</td>
                         <td className="p-2 text-right">
                           {!isReadOnlyRole && !o.converted_invoice_id && o.status !== 'CANCELLED' && (
-                            <button
+                            <Allow need="ledger.post"><button
                               type="button"
                               disabled={busy}
                               onClick={() =>
@@ -906,7 +907,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                               className="px-2 py-0.5 rounded bg-[#0F5132] text-white text-[11px]"
                             >
                               -&gt; AR Invoice
-                            </button>
+                            </button></Allow>
                           )}
                         </td>
                       </tr>
@@ -932,7 +933,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
           <div className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] p-4 space-y-3">
             <h4 className="text-xs font-bold text-[#0F172A]">Leads ({leads.length})</h4>
             {!isReadOnlyRole && (
-              <form
+              <Allow need="sales.create"><form
                 onSubmit={(e) => {
                   e.preventDefault();
                   if (!leadName.trim()) return;
@@ -975,7 +976,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                 >
                   Add Lead
                 </button>
-              </form>
+              </form></Allow>
             )}
             <div className="overflow-x-auto">
               <table className="w-full text-xs">
@@ -1023,7 +1024,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                       <td className="p-2 text-right font-mono">{fmtMinor(l.expected_value_minor)}</td>
                       <td className="p-2 text-right">
                         {!isReadOnlyRole && !l.converted_customer_id && (
-                          <button
+                          <Allow need="sales.create"><button
                             type="button"
                             disabled={busy}
                             onClick={() =>
@@ -1040,7 +1041,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                             className="px-2 py-0.5 rounded bg-[#0F172A] text-white text-[11px] inline-flex items-center gap-1"
                           >
                             <UserCheck className="w-3 h-3" /> Convert
-                          </button>
+                          </button></Allow>
                         )}
                         {l.converted_customer_id && (
                           <span className="text-[11px] text-emerald-700 font-semibold">Converted</span>
@@ -1058,7 +1059,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
               Sales Opportunities ({opportunities.length})
             </h4>
             {!isReadOnlyRole && (
-              <form
+              <Allow need="sales.create"><form
                 onSubmit={(e) => {
                   e.preventDefault();
                   if (!oppCustId || !oppTitle.trim()) return;
@@ -1111,7 +1112,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                 >
                   Add Deal
                 </button>
-              </form>
+              </form></Allow>
             )}
             <div className="overflow-x-auto">
               <table className="w-full text-xs">
@@ -1175,7 +1176,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
       {subTab === 'contracts' && (
         <div className="space-y-4">
           {!isReadOnlyRole && (
-            <form
+            <Allow need="sales.create"><form
               onSubmit={(e) => {
                 e.preventDefault();
                 if (!ctrCustId || !ctrTitle.trim()) return;
@@ -1268,7 +1269,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
               >
                 Create Contract
               </button>
-            </form>
+            </form></Allow>
           )}
 
           <div className="space-y-3">
@@ -1283,7 +1284,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                     </p>
                   </div>
                   {!isReadOnlyRole && (
-                    <button
+                    <Allow need="sales.create"><button
                       type="button"
                       disabled={busy}
                       onClick={() =>
@@ -1295,7 +1296,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                       className="px-2.5 py-1 rounded border border-[#E2E8F0] text-xs font-semibold hover:bg-[#F5F5F4]"
                     >
                       Renew +12m
-                    </button>
+                    </button></Allow>
                   )}
                 </div>
                 <div className="overflow-x-auto">
@@ -1318,7 +1319,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                           <td className="p-2 font-semibold">{sch.status}</td>
                           <td className="p-2 text-right">
                             {!isReadOnlyRole && sch.status === 'PENDING' && (
-                              <button
+                              <Allow need="ledger.post"><button
                                 type="button"
                                 disabled={busy}
                                 onClick={() =>
@@ -1334,7 +1335,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                                 className="px-2 py-0.5 rounded bg-[#0F5132] text-white text-[11px]"
                               >
                                 Bill Invoice
-                              </button>
+                              </button></Allow>
                             )}
                           </td>
                         </tr>
@@ -1442,7 +1443,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                   </div>
                 </div>
                 <div className="flex justify-end">
-                  <button
+                  <Allow need="ledger.post"><button
                     type="button"
                     disabled={busy}
                     onClick={() =>
@@ -1475,7 +1476,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                     className="px-3 py-1 rounded bg-[#0F5132] text-white text-[11px] font-semibold"
                   >
                     Save Policy
-                  </button>
+                  </button></Allow>
                 </div>
               </div>
             )}
@@ -1534,7 +1535,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                       />
                     </div>
                     <div className="flex justify-end">
-                      <button
+                      <Allow need="sales.create"><button
                         type="button"
                         disabled={busy || !loyEnrollName.trim()}
                         onClick={() =>
@@ -1557,7 +1558,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                         className="px-3 py-1 rounded bg-[#0F5132] text-white text-[11px] font-semibold disabled:opacity-50"
                       >
                         Add &amp; Enroll Customer
-                      </button>
+                      </button></Allow>
                     </div>
                   </div>
                 )}
@@ -1570,7 +1571,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                     onChange={(e) => setLoySpendKes(e.target.value)}
                     className="w-1/2 px-2 py-1.5 rounded border border-[#E2E8F0] text-xs"
                   />
-                  <button
+                  <Allow need="ledger.post"><button
                     type="button"
                     disabled={busy || !loyCustId || parsedSpendMinor <= 0}
                     onClick={() =>
@@ -1587,7 +1588,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                     className="w-1/2 px-2 py-1.5 rounded bg-[#0F5132] text-white text-xs font-semibold disabled:opacity-50"
                   >
                     Earn Points
-                  </button>
+                  </button></Allow>
                 </div>
                 <div className="flex gap-2">
                   <input
@@ -1612,7 +1613,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                         </option>
                       ))}
                   </select>
-                  <button
+                  <Allow need="ledger.post"><button
                     type="button"
                     disabled={busy || !loyCustId || !validRedeemPts}
                     onClick={() =>
@@ -1633,7 +1634,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                     className="px-3 py-1.5 rounded bg-[#0F172A] text-white text-xs font-semibold disabled:opacity-50"
                   >
                     Redeem
-                  </button>
+                  </button></Allow>
                 </div>
               </div>
             )}
@@ -1732,7 +1733,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                   <option value="cash">Cash</option>
                   <option value="bank_transfer">Bank/Card</option>
                 </select>
-                <button
+                <Allow need="ledger.post"><button
                   type="button"
                   disabled={busy}
                   onClick={() =>
@@ -1753,7 +1754,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                   className="px-2 py-1.5 rounded bg-[#0F5132] text-white text-xs font-semibold"
                 >
                   Issue Card
-                </button>
+                </button></Allow>
               </div>
             )}
             <div className="w-full min-w-0 overflow-x-auto">
@@ -1775,7 +1776,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                     <td className="p-2 text-right space-x-1">
                       {!isReadOnlyRole && g.status === 'ACTIVE' && (
                         <>
-                          <button
+                          <Allow need="ledger.post"><button
                             type="button"
                             disabled={busy}
                             onClick={() =>
@@ -1793,8 +1794,8 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                             className="px-2 py-0.5 rounded border border-[#E2E8F0] text-[11px]"
                           >
                             +500
-                          </button>
-                          <button
+                          </button></Allow>
+                          <Allow need="ledger.post"><button
                             type="button"
                             disabled={busy || g.current_balance_minor <= 0}
                             onClick={() =>
@@ -1812,7 +1813,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                             className="px-2 py-0.5 rounded bg-[#0F172A] text-white text-[11px]"
                           >
                             Redeem
-                          </button>
+                          </button></Allow>
                         </>
                       )}
                     </td>
@@ -1832,7 +1833,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
           <div className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] p-4 space-y-3">
             <h4 className="text-xs font-bold text-[#0F172A]">Layaway Plans ({layaways.length})</h4>
             {!isReadOnlyRole && (
-              <form
+              <Allow need="ledger.post"><form
                 onSubmit={(e) => {
                   e.preventDefault();
                   if (!layCustId) return;
@@ -1886,7 +1887,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                 >
                   Start Layaway
                 </button>
-              </form>
+              </form></Allow>
             )}
             <div className="w-full min-w-0 overflow-x-auto">
             <table className="w-full text-xs">
@@ -1913,7 +1914,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                       {!isReadOnlyRole && l.status === 'ACTIVE' && (
                         <>
                           {l.balance_minor > 0 && (
-                            <button
+                            <Allow need="ledger.post"><button
                               type="button"
                               disabled={busy}
                               onClick={() =>
@@ -1931,9 +1932,9 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                               className="px-2 py-0.5 rounded border border-[#E2E8F0] text-[11px]"
                             >
                               Pay Bal
-                            </button>
+                            </button></Allow>
                           )}
-                          <button
+                          <Allow need="ledger.post"><button
                             type="button"
                             disabled={busy || l.balance_minor > 0}
                             onClick={() =>
@@ -1946,7 +1947,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                             className="px-2 py-0.5 rounded bg-[#0F5132] text-white text-[11px] disabled:opacity-40"
                           >
                             Complete
-                          </button>
+                          </button></Allow>
                         </>
                       )}
                     </td>
@@ -1988,7 +1989,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                   <option value="cash">Cash</option>
                   <option value="bank_transfer">Bank</option>
                 </select>
-                <button
+                <Allow need="ledger.post"><button
                   type="button"
                   disabled={busy || !depCustId}
                   onClick={() =>
@@ -2009,7 +2010,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                   className="px-2 py-1.5 rounded bg-[#0F5132] text-white text-xs font-semibold"
                 >
                   Record Deposit
-                </button>
+                </button></Allow>
               </div>
             )}
             <div className="w-full min-w-0 overflow-x-auto">
@@ -2037,7 +2038,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                         {!isReadOnlyRole && d.unapplied_minor > 0 && (
                           <>
                             {matchInv && (
-                              <button
+                              <Allow need="ledger.post"><button
                                 type="button"
                                 disabled={busy}
                                 onClick={() =>
@@ -2055,9 +2056,9 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                                 className="px-2 py-0.5 rounded bg-[#0F5132] text-white text-[11px]"
                               >
                                 Apply Inv
-                              </button>
+                              </button></Allow>
                             )}
-                            <button
+                            <Allow need="ledger.post"><button
                               type="button"
                               disabled={busy}
                               onClick={() =>
@@ -2070,7 +2071,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                               className="px-2 py-0.5 rounded border border-[#E2E8F0] text-[11px]"
                             >
                               Refund
-                            </button>
+                            </button></Allow>
                           </>
                         )}
                       </td>
@@ -2090,7 +2091,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
           <div className="lg:col-span-2 rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] p-4 space-y-3">
             <h4 className="text-xs font-bold text-[#0F172A]">Support Tickets ({tickets.length})</h4>
             {!isReadOnlyRole && (
-              <form
+              <Allow need="sales.create"><form
                 onSubmit={(e) => {
                   e.preventDefault();
                   if (!tktCustId || !tktSubject.trim()) return;
@@ -2149,7 +2150,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                 >
                   Open Ticket
                 </button>
-              </form>
+              </form></Allow>
             )}
 
             <div className="w-full min-w-0 overflow-x-auto">
@@ -2193,7 +2194,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                         {!isReadOnlyRole && t.status !== 'RESOLVED' && t.status !== 'CLOSED' && (
                           <>
                             {!t.assigned_to_uid && (
-                              <button
+                              <Allow need="sales.create"><button
                                 type="button"
                                 disabled={busy}
                                 onClick={() =>
@@ -2205,9 +2206,9 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                                 className="px-2 py-0.5 rounded border border-[#E2E8F0] text-[11px]"
                               >
                                 Assign Me
-                              </button>
+                              </button></Allow>
                             )}
-                            <button
+                            <Allow need="sales.create"><button
                               type="button"
                               disabled={busy}
                               onClick={() =>
@@ -2224,7 +2225,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                               className="px-2 py-0.5 rounded bg-[#0F5132] text-white text-[11px] inline-flex items-center gap-0.5"
                             >
                               <CheckCircle2 className="w-3 h-3" /> Resolve
-                            </button>
+                            </button></Allow>
                           </>
                         )}
                       </td>
@@ -2257,7 +2258,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                   )}
                 </div>
                 {!isReadOnlyRole && (
-                  <form
+                  <Allow need="sales.create"><form
                     onSubmit={(e) => {
                       e.preventDefault();
                       if (!replyBody.trim()) return;
@@ -2291,7 +2292,7 @@ export const CrmSalesConsole: React.FC<CrmSalesConsoleProps> = ({
                     >
                       Send Response
                     </button>
-                  </form>
+                  </form></Allow>
                 )}
               </>
             ) : (

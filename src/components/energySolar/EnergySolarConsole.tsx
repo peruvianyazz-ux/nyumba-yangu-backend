@@ -1,3 +1,4 @@
+import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
@@ -1020,7 +1021,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
         <div className="space-y-4">
           <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
             {/* BOM Quotation Builder */}
-            <form
+            <Allow need="inventory.adjust"><form
               onSubmit={handleSaveQuote}
               className="xl:col-span-7 rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] p-4 space-y-3"
             >
@@ -1334,7 +1335,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                   )}
                 </div>
               )}
-            </form>
+            </form></Allow>
 
             {/* Saved Quotes & Convert to Project */}
             <div className="xl:col-span-5 rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] p-4 space-y-3">
@@ -1367,7 +1368,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                         <strong>{fmtKes(q.total_minor)}</strong>
                       </p>
                       {q.status !== 'CONVERTED' && !isReadOnlyRole && (
-                        <button
+                        <Allow need="inventory.adjust"><button
                           type="button"
                           disabled={saving}
                           onClick={() => void handleConvertQuote(q.id)}
@@ -1375,7 +1376,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                         >
                           <ClipboardCheck className="w-3 h-3" />
                           <span>Convert to Installation Project</span>
-                        </button>
+                        </button></Allow>
                       )}
                     </div>
                   ))
@@ -1442,7 +1443,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                               ) : (
                                 !isReadOnlyRole && (
                                   <div className="flex gap-1.5">
-                                    <button
+                                    <Allow need="ledger.post"><button
                                       type="button"
                                       disabled={saving}
                                       onClick={() =>
@@ -1451,7 +1452,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                                       className="px-2.5 py-1 rounded-[5px] bg-[#0F5132] text-white text-[11px] font-semibold hover:bg-[#0B3D25]"
                                     >
                                       Bill Milestone (4025)
-                                    </button>
+                                    </button></Allow>
                                   </div>
                                 )
                               )}
@@ -1465,7 +1466,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
               </div>
             </div>
 
-            <form
+            <Allow need="ledger.post"><form
               onSubmit={handleLogLabour}
               className="xl:col-span-4 rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] p-4 space-y-3 text-xs"
             >
@@ -1526,7 +1527,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                   Post Labour WIP Journal
                 </button>
               )}
-            </form>
+            </form></Allow>
           </div>
         </div>
       )}
@@ -1536,7 +1537,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
         <div className="space-y-4">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             {/* Register Equipment */}
-            <form
+            <Allow need="inventory.adjust"><form
               onSubmit={handleRegisterEquipment}
               className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] p-4 space-y-3 text-xs"
             >
@@ -1614,10 +1615,10 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                   Register Equipment Serial
                 </button>
               )}
-            </form>
+            </form></Allow>
 
             {/* File Warranty Claim */}
-            <form
+            <Allow need="ledger.post"><form
               onSubmit={handleFileClaim}
               className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] p-4 space-y-3 text-xs"
             >
@@ -1673,12 +1674,12 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                   Post Warranty Claim
                 </button>
               )}
-            </form>
+            </form></Allow>
           </div>
 
           {/* Maintenance Contracts & Visits */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <form
+            <Allow need="inventory.adjust"><form
               onSubmit={handleSaveMaintContract}
               className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] p-4 space-y-3 text-xs"
             >
@@ -1760,9 +1761,9 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                   </div>
                 ))}
               </div>
-            </form>
+            </form></Allow>
 
-            <form
+            <Allow need="ledger.post"><form
               onSubmit={handleLogVisit}
               className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] p-4 space-y-3 text-xs"
             >
@@ -1825,7 +1826,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                   Complete Visit &amp; Post Journal
                 </button>
               )}
-            </form>
+            </form></Allow>
           </div>
         </div>
       )}
@@ -1852,7 +1853,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                 className="px-2.5 py-1.5 rounded-[6px] border border-amber-300 bg-white font-mono text-xs"
               />
               {!isReadOnlyRole && (
-                <button
+                <Allow need="inventory.adjust"><button
                   type="button"
                   disabled={saving}
                   onClick={() => void handleEvaluateArrears()}
@@ -1860,13 +1861,13 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                 >
                   <Lock className="w-3.5 h-3.5" />
                   <span>Run Arrears &amp; Lockout Scan</span>
-                </button>
+                </button></Allow>
               )}
             </div>
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <form
+            <Allow need="ledger.post"><form
               onSubmit={handleCreatePaygPlan}
               className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] p-4 space-y-3 text-xs"
             >
@@ -1987,9 +1988,9 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                   Create PAYG Plan &amp; Post 1120
                 </button>
               )}
-            </form>
+            </form></Allow>
 
-            <form
+            <Allow need="ledger.post"><form
               onSubmit={handleRecordPaygPayment}
               className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] p-4 space-y-3 text-xs"
             >
@@ -2079,7 +2080,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                   </div>
                 ))}
               </div>
-            </form>
+            </form></Allow>
           </div>
         </div>
       )}
@@ -2089,7 +2090,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
         <div className="space-y-4">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             {/* LPG Cylinders Stock & Deposit Rate */}
-            <form
+            <Allow need="inventory.adjust"><form
               onSubmit={handleSaveLpgCylinder}
               className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] p-4 space-y-3 text-xs"
             >
@@ -2190,10 +2191,10 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                   </div>
                 ))}
               </div>
-            </form>
+            </form></Allow>
 
             {/* LPG Deposit / Swap / Refund Transaction */}
-            <form
+            <Allow need="ledger.post"><form
               onSubmit={handleLpgTransaction}
               className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] p-4 space-y-3 text-xs"
             >
@@ -2257,12 +2258,12 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                   Post LPG Transaction &amp; Journal
                 </button>
               )}
-            </form>
+            </form></Allow>
           </div>
 
           {/* Fuel Pump & Meter Shift Reconciliation */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <form
+            <Allow need="inventory.adjust"><form
               onSubmit={handleSaveFuelPump}
               className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] p-4 space-y-3 text-xs"
             >
@@ -2331,9 +2332,9 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                   Save Dispenser Nozzle
                 </button>
               )}
-            </form>
+            </form></Allow>
 
-            <form
+            <Allow need="ledger.post"><form
               onSubmit={handleReconcileFuelShift}
               className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] p-4 space-y-3 text-xs"
             >
@@ -2433,7 +2434,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                   </span>
                 </div>
               ))}
-            </form>
+            </form></Allow>
           </div>
         </div>
       )}
@@ -2618,14 +2619,14 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                 </div>
               </div>
               {!isReadOnlyRole && (
-                <button
+                <Allow need="reports.view"><button
                   type="button"
                   disabled={saving}
                   onClick={() => void handleSaveScenario()}
                   className="w-full py-2 rounded-[6px] bg-[#0F5132] hover:bg-[#0B3D25] text-white font-semibold"
                 >
                   Save LCOE &amp; Payback Scenario
-                </button>
+                </button></Allow>
               )}
             </div>
 
@@ -2715,7 +2716,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
       {/* SUBTAB 6: REGULATOR LICENCES & EFFECTIVE POLICY RULES */}
       {subTab === 'overview_licences' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <form
+          <Allow need="branches.manage"><form
             onSubmit={handleSaveLicence}
             className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] p-4 space-y-3 text-xs"
           >
@@ -2815,9 +2816,9 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                 </div>
               ))}
             </div>
-          </form>
+          </form></Allow>
 
-          <form
+          <Allow need="branches.manage"><form
             onSubmit={handleSavePolicy}
             className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] p-4 space-y-3 text-xs"
           >
@@ -2907,7 +2908,7 @@ export const EnergySolarConsole: React.FC<EnergySolarConsoleProps> = ({
                 </div>
               ))}
             </div>
-          </form>
+          </form></Allow>
         </div>
       )}
     </div>

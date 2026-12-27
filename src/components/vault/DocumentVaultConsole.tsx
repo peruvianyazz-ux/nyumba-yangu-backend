@@ -1,3 +1,4 @@
+import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
@@ -193,7 +194,7 @@ export const DocumentVaultConsole: React.FC<DocumentVaultConsoleProps> = ({
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {!isReadOnlyRole && (
-            <button
+            <Allow need="purchases.create"><button
               type="button"
               disabled={busy}
               onClick={() => void handleRunExpiryCheck()}
@@ -201,7 +202,7 @@ export const DocumentVaultConsole: React.FC<DocumentVaultConsoleProps> = ({
             >
               <Bell className="w-3.5 h-3.5" />
               Check Expiries
-            </button>
+            </button></Allow>
           )}
           <button
             type="button"
@@ -256,14 +257,14 @@ export const DocumentVaultConsole: React.FC<DocumentVaultConsoleProps> = ({
                     </p>
                   </div>
                   {!isReadOnlyRole && (
-                    <button
+                    <Allow need="purchases.create"><button
                       type="button"
                       disabled={busy}
                       onClick={() => void handleAckReminder(rem.id)}
                       className="px-2.5 py-1 rounded bg-emerald-700 text-white text-[11px] font-bold hover:bg-emerald-800 flex items-center gap-1"
                     >
                       <Check className="w-3 h-3" /> Acknowledge
-                    </button>
+                    </button></Allow>
                   )}
                 </div>
               ))}
@@ -273,7 +274,7 @@ export const DocumentVaultConsole: React.FC<DocumentVaultConsoleProps> = ({
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         {!isReadOnlyRole && (
-          <form
+          <Allow need="purchases.create"><form
             onSubmit={handleUpload}
             className="rounded-xl border border-slate-200 bg-white p-4 space-y-3"
           >
@@ -358,7 +359,7 @@ export const DocumentVaultConsole: React.FC<DocumentVaultConsoleProps> = ({
             >
               Save to Vault
             </button>
-          </form>
+          </form></Allow>
         )}
 
         <div className="lg:col-span-2 rounded-xl border border-slate-200 bg-white p-4 space-y-3">
@@ -435,13 +436,13 @@ export const DocumentVaultConsole: React.FC<DocumentVaultConsoleProps> = ({
                         </p>
                       </div>
                     </div>
-                    <button
+                    <Allow need="sync.read"><button
                       type="button"
                       onClick={() => void handleDownload(doc.id)}
                       className="px-2.5 py-1 rounded border border-slate-200 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-1"
                     >
                       <Download className="w-3 h-3" /> Open
-                    </button>
+                    </button></Allow>
                   </div>
                 );
               })}

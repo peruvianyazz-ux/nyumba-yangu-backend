@@ -1,3 +1,4 @@
+import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
@@ -251,7 +252,7 @@ export const ProjectsConsole: React.FC<ProjectsConsoleProps> = ({
         </div>
         <div className="flex items-center gap-2">
           {!isReadOnlyRole && (
-            <button
+            <Allow need="branches.manage"><button
               type="button"
               disabled={busy}
               onClick={() => void handleToggleEngine()}
@@ -262,7 +263,7 @@ export const ProjectsConsole: React.FC<ProjectsConsoleProps> = ({
               }`}
             >
               Projects: {engineEnabled ? 'ON' : 'OFF'}
-            </button>
+            </button></Allow>
           )}
           <button
             type="button"
@@ -306,7 +307,7 @@ export const ProjectsConsole: React.FC<ProjectsConsoleProps> = ({
       {tab === 'portfolio' && (
         <div className="space-y-4">
           {!isReadOnlyRole && engineEnabled && (
-            <form
+            <Allow need="ledger.post"><form
               onSubmit={handleCreateProject}
               className="rounded-xl border border-slate-200 bg-white p-4 grid grid-cols-1 md:grid-cols-6 gap-3 items-end"
             >
@@ -381,7 +382,7 @@ export const ProjectsConsole: React.FC<ProjectsConsoleProps> = ({
                 <Plus className="w-3.5 h-3.5" />
                 New Project
               </button>
-            </form>
+            </form></Allow>
           )}
 
           <div className="rounded-xl border border-slate-200 bg-white divide-y divide-slate-100">
@@ -446,7 +447,7 @@ export const ProjectsConsole: React.FC<ProjectsConsoleProps> = ({
               </select>
             </div>
             {selectedProject && !isReadOnlyRole && Number(selectedProject.actual_wip_minor) > 0 && (
-              <button
+              <Allow need="ledger.post"><button
                 type="button"
                 disabled={busy}
                 onClick={() => void handleRecognizeCogs()}
@@ -454,7 +455,7 @@ export const ProjectsConsole: React.FC<ProjectsConsoleProps> = ({
               >
                 <CheckCircle2 className="w-3.5 h-3.5" />
                 Recognize WIP ({fmtKesMinor(selectedProject.actual_wip_minor)}) to COGS
-              </button>
+              </button></Allow>
             )}
           </div>
 
@@ -466,7 +467,7 @@ export const ProjectsConsole: React.FC<ProjectsConsoleProps> = ({
                   Milestones &amp; Progress Billing
                 </h4>
                 {!isReadOnlyRole && engineEnabled && (
-                  <form onSubmit={handleAddMilestone} className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <Allow need="ledger.post"><form onSubmit={handleAddMilestone} className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                     <input
                       type="text"
                       required
@@ -490,7 +491,7 @@ export const ProjectsConsole: React.FC<ProjectsConsoleProps> = ({
                     >
                       Add Milestone
                     </button>
-                  </form>
+                  </form></Allow>
                 )}
                 <div className="divide-y divide-slate-100">
                   {(selectedProject.milestones || []).map((ms) => (
@@ -502,7 +503,7 @@ export const ProjectsConsole: React.FC<ProjectsConsoleProps> = ({
                         </p>
                       </div>
                       {!isReadOnlyRole && engineEnabled && ms.status !== 'BILLED' && (
-                        <button
+                        <Allow need="ledger.post"><button
                           type="button"
                           disabled={busy}
                           onClick={() => void handleBillMilestone(ms.id)}
@@ -510,7 +511,7 @@ export const ProjectsConsole: React.FC<ProjectsConsoleProps> = ({
                         >
                           <DollarSign className="w-3 h-3" />
                           Bill AR
-                        </button>
+                        </button></Allow>
                       )}
                     </div>
                   ))}
@@ -523,7 +524,7 @@ export const ProjectsConsole: React.FC<ProjectsConsoleProps> = ({
                   Labour, Material &amp; Subcontract Costs
                 </h4>
                 {!isReadOnlyRole && engineEnabled && (
-                  <form onSubmit={handleRecordCost} className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <Allow need="ledger.post"><form onSubmit={handleRecordCost} className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <select
                       value={costType}
                       onChange={(e) => setCostType(e.target.value as 'MATERIAL' | 'LABOUR' | 'SUBCONTRACT' | 'OVERHEAD')}
@@ -577,7 +578,7 @@ export const ProjectsConsole: React.FC<ProjectsConsoleProps> = ({
                     >
                       Record Cost to WIP (1345)
                     </button>
-                  </form>
+                  </form></Allow>
                 )}
                 <div className="divide-y divide-slate-100 max-h-60 overflow-y-auto">
                   {(selectedProject.cost_entries || []).map((ce) => (

@@ -1018,3 +1018,7 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Done: hid remaining unpermitted shortcuts, quick actions and sale/dispatch/ad/eTIMS/M-Pesa/upgrade controls in BusinessApp; staff on a tab they cannot open move to the first one they can; button rows and the mobile bar now share the freed width (.maze-fit). No font sizes changed.
 - Files: src/components/BusinessApp.tsx, src/index.css, src/shared/orgRbac/uiAccess.ts, tests/ui-access.test.ts.
 - Open: vertical consoles and ERP panel internals not audited; browser check NOT RUN; offline staff still see permission-gated shortcuts hidden (existing fail-closed behaviour).
+
+## Role-based UI: ERP and industry consoles (27 Dec 2026, branch fix/role-ui-erp-verticals)
+- Done: write controls in the ERP panel modules are wrapped in <Allow need="..."> using the permission of the server route each calls (routePolicies.ts); ERP modules, industry shortcuts and the POS checkout follow permissions; last known permissions are kept for the tab so offline tills keep their buttons.
+- Open: legacy routes /api/business/erp/manual-journal, assets and depreciate have no route policy (Journal button hidden by ledger.post in the UI only); per-console browser check with real data NOT RUN.

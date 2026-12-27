@@ -1,3 +1,4 @@
+import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { PasswordInput } from '../ui/PasswordInput.tsx';
 import {
@@ -1628,7 +1629,7 @@ export const DocumentIntelligenceConsole: React.FC<DocumentIntelligenceConsolePr
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2">
-                          <button
+                          <Allow need="purchases.create"><button
                             type="button"
                             disabled={savingDraft || approving}
                             onClick={() => void handleSaveDraft()}
@@ -1636,9 +1637,9 @@ export const DocumentIntelligenceConsole: React.FC<DocumentIntelligenceConsolePr
                           >
                             <Save className="w-3.5 h-3.5" />
                             {savingDraft ? 'Saving...' : 'Save Draft'}
-                          </button>
+                          </button></Allow>
 
-                          <button
+                          <Allow need="purchases.approve"><button
                             type="button"
                             disabled={approving || savingDraft}
                             onClick={() => void handleApproveDraft()}
@@ -1648,7 +1649,7 @@ export const DocumentIntelligenceConsole: React.FC<DocumentIntelligenceConsolePr
                             {approving
                               ? 'Approving...'
                               : 'Approve -> Create Draft & Propose Journal'}
-                          </button>
+                          </button></Allow>
                         </div>
                       </div>
 
@@ -1660,7 +1661,7 @@ export const DocumentIntelligenceConsole: React.FC<DocumentIntelligenceConsolePr
                           placeholder="Optional rejection reason (e.g. blurry or duplicate document)"
                           className="flex-1 min-w-[200px] rounded-lg border border-slate-200 px-3 py-1.5 text-xs"
                         />
-                        <button
+                        <Allow need="purchases.create"><button
                           type="button"
                           disabled={approving || savingDraft}
                           onClick={() => void handleRejectExtraction()}
@@ -1668,7 +1669,7 @@ export const DocumentIntelligenceConsole: React.FC<DocumentIntelligenceConsolePr
                         >
                           <XCircle className="w-3.5 h-3.5" />
                           Reject
-                        </button>
+                        </button></Allow>
                       </div>
                     </div>
                   )}
@@ -1695,7 +1696,7 @@ export const DocumentIntelligenceConsole: React.FC<DocumentIntelligenceConsolePr
                       </div>
 
                       {activeExtraction.status === 'APPROVED' && !isReadOnlyRole && (
-                        <button
+                        <Allow need="ledger.post"><button
                           type="button"
                           disabled={posting}
                           onClick={() => void handlePostProposedJournal()}
@@ -1703,7 +1704,7 @@ export const DocumentIntelligenceConsole: React.FC<DocumentIntelligenceConsolePr
                         >
                           <CheckCircle2 className="w-3.5 h-3.5" />
                           {posting ? 'Posting...' : 'Post Proposed Journal to GL'}
-                        </button>
+                        </button></Allow>
                       )}
                     </div>
 
@@ -2068,14 +2069,14 @@ export const DocumentIntelligenceConsole: React.FC<DocumentIntelligenceConsolePr
                 />
               </div>
               <div className="flex items-end">
-                <button
+                <Allow need="purchases.approve"><button
                   type="button"
                   disabled={savingQuota}
                   onClick={() => void handleSaveQuotaRule()}
                   className="w-full px-3 py-2 rounded-lg bg-[#0F5132] hover:bg-[#0B3D26] text-white text-xs font-bold disabled:opacity-50"
                 >
                   {savingQuota ? 'Saving...' : 'Save Verified Rule'}
-                </button>
+                </button></Allow>
               </div>
               <div className="sm:col-span-3 lg:col-span-6">
                 <input

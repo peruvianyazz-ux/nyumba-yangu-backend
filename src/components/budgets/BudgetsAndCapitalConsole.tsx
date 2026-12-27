@@ -1,3 +1,4 @@
+import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
@@ -696,27 +697,27 @@ export const BudgetsAndCapitalConsole: React.FC<BudgetsAndCapitalConsoleProps> =
             {!isReadOnlyRole && (
               <div className="flex items-center gap-2">
                 {selectedBudgetId && (
-                  <button
+                  <Allow need="ledger.post"><button
                     type="button"
                     onClick={() => setShowPostModal(true)}
                     className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                   >
                     Post Budget Journal
-                  </button>
+                  </button></Allow>
                 )}
-                <button
+                <Allow need="ledger.post"><button
                   type="button"
                   onClick={() => setShowBudgetForm((v) => !v)}
                   className="px-3 py-1.5 rounded-lg bg-[#2EAB48] hover:bg-[#248F3B] text-white text-xs font-semibold flex items-center gap-1"
                 >
                   <Plus className="w-3.5 h-3.5" /> New Budget
-                </button>
+                </button></Allow>
               </div>
             )}
           </div>
 
           {showBudgetForm && (
-            <form
+            <Allow need="ledger.post"><form
               onSubmit={handleSaveBudget}
               className="rounded-xl border border-slate-200 bg-white p-5 space-y-4 text-xs"
             >
@@ -1031,7 +1032,7 @@ export const BudgetsAndCapitalConsole: React.FC<BudgetsAndCapitalConsoleProps> =
                   {savingBudget ? 'Saving...' : 'Save Budget'}
                 </button>
               </div>
-            </form>
+            </form></Allow>
           )}
 
           {varLoading && (
@@ -1183,7 +1184,7 @@ export const BudgetsAndCapitalConsole: React.FC<BudgetsAndCapitalConsoleProps> =
                             {row.line.management_commentary || '—'}
                           </p>
                           {!isReadOnlyRole && (
-                            <button
+                            <Allow need="ledger.post"><button
                               type="button"
                               onClick={() => {
                                 setCmtLineId(row.line.id);
@@ -1195,7 +1196,7 @@ export const BudgetsAndCapitalConsole: React.FC<BudgetsAndCapitalConsoleProps> =
                               className="text-[11px] text-[#2EAB48] font-semibold hover:underline"
                             >
                               Edit Note / Driver
-                            </button>
+                            </button></Allow>
                           )}
                         </td>
                       </tr>
@@ -1205,7 +1206,7 @@ export const BudgetsAndCapitalConsole: React.FC<BudgetsAndCapitalConsoleProps> =
               </div>
 
               {!isReadOnlyRole && (
-                <form
+                <Allow need="ledger.post"><form
                   onSubmit={handleSaveCommentary}
                   className="rounded-xl border border-slate-200 bg-white p-4 space-y-3 text-xs"
                 >
@@ -1269,14 +1270,14 @@ export const BudgetsAndCapitalConsole: React.FC<BudgetsAndCapitalConsoleProps> =
                       {savingCmt ? 'Saving...' : 'Save Commentary'}
                     </button>
                   </div>
-                </form>
+                </form></Allow>
               )}
             </div>
           )}
 
           {showPostModal && (
             <div className="fixed inset-0 z-50 w-full h-full flex flex-col overflow-y-auto bg-[#F8F8F8] dark:bg-black p-4 sm:p-8">
-              <form
+              <Allow need="ledger.post"><form
                 onSubmit={handlePostBudgetJournal}
                 className="w-full max-w-2xl mx-auto my-auto rounded-2xl border border-slate-200 dark:border-neutral-800 bg-white dark:bg-[#0A0A0A] p-5 sm:p-6 space-y-3 text-xs"
               >
@@ -1368,7 +1369,7 @@ export const BudgetsAndCapitalConsole: React.FC<BudgetsAndCapitalConsoleProps> =
                     {postingJournal ? 'Posting...' : 'Post Balanced Journal'}
                   </button>
                 </div>
-              </form>
+              </form></Allow>
             </div>
           )}
         </div>
@@ -1464,26 +1465,26 @@ export const BudgetsAndCapitalConsole: React.FC<BudgetsAndCapitalConsoleProps> =
             </div>
             {!isReadOnlyRole && (
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                <button
+                <Allow need="ledger.post"><button
                   type="button"
                   onClick={() => setPDiscountPct((waccResult.waccBps / 100).toFixed(2))}
                   className="text-xs font-semibold text-[#2EAB48] hover:underline"
                 >
                   Apply Computed WACC ({fmtBpsPct(waccResult.waccBps)}) to New Project Form
-                </button>
-                <button
+                </button></Allow>
+                <Allow need="ledger.post"><button
                   type="button"
                   onClick={() => setShowProjForm((v) => !v)}
                   className="px-3 py-1.5 rounded-lg bg-[#2EAB48] hover:bg-[#248F3B] text-white text-xs font-semibold flex items-center gap-1"
                 >
                   <Plus className="w-3.5 h-3.5" /> New Capital Project
-                </button>
+                </button></Allow>
               </div>
             )}
           </div>
 
           {showProjForm && (
-            <form
+            <Allow need="ledger.post"><form
               onSubmit={handleSaveProject}
               className="rounded-xl border border-slate-200 bg-white p-5 space-y-3 text-xs"
             >
@@ -1574,7 +1575,7 @@ export const BudgetsAndCapitalConsole: React.FC<BudgetsAndCapitalConsoleProps> =
                   {savingProj ? 'Saving...' : 'Save Project'}
                 </button>
               </div>
-            </form>
+            </form></Allow>
           )}
 
           {/* Investment Comparison Matrix */}
@@ -1700,13 +1701,13 @@ export const BudgetsAndCapitalConsole: React.FC<BudgetsAndCapitalConsoleProps> =
                               </td>
                               <td className="p-2.5">
                                 {!isReadOnlyRole && rawRow && rawRow.status !== 'APPROVED' && (
-                                  <button
+                                  <Allow need="ledger.post"><button
                                     type="button"
                                     onClick={() => void handleApproveProject(rawRow, true)}
                                     className="px-2 py-1 rounded bg-slate-900 text-white text-[11px] font-semibold"
                                   >
                                     Approve &amp; Post
-                                  </button>
+                                  </button></Allow>
                                 )}
                                 {rawRow?.status === 'APPROVED' && (
                                   <span className="text-[11px] text-emerald-700 font-semibold flex items-center gap-1">
@@ -1874,7 +1875,7 @@ export const BudgetsAndCapitalConsole: React.FC<BudgetsAndCapitalConsoleProps> =
           </div>
 
           {!isReadOnlyRole && (
-            <form
+            <Allow need="ledger.post"><form
               onSubmit={handleSaveRule}
               className="rounded-xl border border-slate-200 bg-white p-4 space-y-3 text-xs"
             >
@@ -1932,7 +1933,7 @@ export const BudgetsAndCapitalConsole: React.FC<BudgetsAndCapitalConsoleProps> =
                   {savingRule ? 'Saving...' : 'Save Rule'}
                 </button>
               </div>
-            </form>
+            </form></Allow>
           )}
         </div>
       )}

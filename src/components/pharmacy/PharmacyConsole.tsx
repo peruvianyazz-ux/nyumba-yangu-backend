@@ -1,3 +1,4 @@
+import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
@@ -712,7 +713,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
       {/* 1. DISPENSARY POS (FEFO + ALLERGY/INTERACTION WARNINGS + PHARMACIST CONFIRMATION) */}
       {subTab === 'dispensary_pos' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-          <form
+          <Allow need="sales.create"><form
             onSubmit={(e) => void handleCheckoutDispense(e)}
             className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-4 space-y-4"
           >
@@ -999,7 +1000,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
                 Complete Dispense (FEFO)
               </button>
             </div>
-          </form>
+          </form></Allow>
 
           {/* Recent Dispensing Log by Named Staff */}
           <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-4 space-y-3">
@@ -1047,7 +1048,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
         <div className="space-y-4">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             {/* Medicine Master Form */}
-            <form
+            <Allow need="inventory.adjust"><form
               onSubmit={(e) => void handleSaveMedicine(e)}
               className="bg-white border border-slate-200 rounded-xl p-4 space-y-3 text-xs"
             >
@@ -1213,10 +1214,10 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
                   Save Medicine
                 </button>
               </div>
-            </form>
+            </form></Allow>
 
             {/* Batch / Lot Intake Form */}
-            <form
+            <Allow need="inventory.adjust"><form
               onSubmit={(e) => void handleReceiveBatch(e)}
               className="bg-white border border-slate-200 rounded-xl p-4 space-y-3 text-xs"
             >
@@ -1320,7 +1321,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
                   Receive Batch
                 </button>
               </div>
-            </form>
+            </form></Allow>
           </div>
 
           {/* Catalogue Table */}
@@ -1434,7 +1435,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
                         <td className="py-2 flex flex-wrap items-center gap-1.5">
                           {b.status !== 'RECALLED' && b.remaining_qty > 0 && (
                             <>
-                              <button
+                              <Allow need="inventory.adjust"><button
                                 type="button"
                                 disabled={saving || isReadOnlyRole}
                                 onClick={() =>
@@ -1455,7 +1456,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
                                 className="px-2 py-1 rounded border border-slate-300 hover:bg-slate-50"
                               >
                                 {b.status === 'QUARANTINED' ? 'Release' : 'Quarantine'}
-                              </button>
+                              </button></Allow>
                               <input
                                 type="number"
                                 min="1"
@@ -1482,7 +1483,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
                                 <option value="DAMAGED">DAMAGED (5105)</option>
                                 <option value="RECALLED_DISPOSAL">RECALLED_DISPOSAL</option>
                               </select>
-                              <button
+                              <Allow need="inventory.adjust"><button
                                 type="button"
                                 disabled={saving || isReadOnlyRole || !woQtyMap[b.id]}
                                 onClick={() =>
@@ -1510,7 +1511,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
                                 className="px-2 py-1 rounded bg-rose-700 text-white hover:bg-rose-800 disabled:opacity-50"
                               >
                                 Write Off
-                              </button>
+                              </button></Allow>
                             </>
                           )}
                         </td>
@@ -1529,7 +1530,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
         <div className="space-y-4">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             {/* Patient & Allergy Profile */}
-            <form
+            <Allow need="sales.create"><form
               onSubmit={(e) => void handleSavePatient(e)}
               className="bg-white border border-slate-200 rounded-xl p-4 space-y-2.5 text-xs"
             >
@@ -1588,10 +1589,10 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
               >
                 Save Patient &amp; Allergies
               </button>
-            </form>
+            </form></Allow>
 
             {/* Prescription Capture with R2 Attachment & Refills */}
-            <form
+            <Allow need="sales.create"><form
               onSubmit={(e) => void handleSaveRx(e)}
               className="bg-white border border-slate-200 rounded-xl p-4 space-y-2.5 text-xs"
             >
@@ -1712,7 +1713,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
                   Save Prescription
                 </button>
               </div>
-            </form>
+            </form></Allow>
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -1759,14 +1760,14 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
                       Prescriber: {rx.prescriber_name} ({rx.prescriber_reg_no || 'No reg'}) · {rx.rx_date}
                     </p>
                     {rx.attachment_doc_id && (
-                      <button
+                      <Allow need="sync.read"><button
                         type="button"
                         onClick={() => void handleOpenR2Document(rx.attachment_doc_id!)}
                         className="inline-flex items-center gap-1 text-[11px] font-semibold text-teal-700 hover:underline"
                       >
                         <FileText className="w-3 h-3" />
                         <span>View R2 Attachment ({rx.attachment_filename || rx.attachment_doc_id})</span>
-                      </button>
+                      </button></Allow>
                     )}
                   </div>
                 ))}
@@ -1851,7 +1852,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
       {/* 5. INTERACTION TABLE (SHIPPED EMPTY) + CSV IMPORT */}
       {subTab === 'interactions_csv' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-          <form
+          <Allow need="inventory.adjust"><form
             onSubmit={(e) => void handleImportCsv(e)}
             className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-4 space-y-3 text-xs"
           >
@@ -1889,7 +1890,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
             >
               Import Interactions CSV
             </button>
-          </form>
+          </form></Allow>
 
           <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-4 space-y-3">
             <h3 className="text-sm font-bold text-slate-900">
@@ -1937,7 +1938,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
               {((data?.resolved_policy.cold_chain_min_temp_c_x10 ?? 20) / 10).toFixed(1)}°C to{' '}
               {((data?.resolved_policy.cold_chain_max_temp_c_x10 ?? 80) / 10).toFixed(1)}°C
             </p>
-            <form
+            <Allow need="inventory.adjust"><form
               onSubmit={(e) => {
                 e.preventDefault();
                 setSaving(true);
@@ -2007,7 +2008,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
                   Log Temperature
                 </button>
               </div>
-            </form>
+            </form></Allow>
 
             <div className="space-y-2 max-h-72 overflow-y-auto pt-2 border-t border-slate-200">
               {(data?.cold_chain_logs || []).map((l) => (
@@ -2041,7 +2042,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
                         placeholder="Corrective action..."
                         className="flex-1 px-2 py-1 rounded border border-rose-300 bg-white"
                       />
-                      <button
+                      <Allow need="inventory.adjust"><button
                         type="button"
                         disabled={saving || isReadOnlyRole}
                         onClick={() =>
@@ -2065,7 +2066,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
                         className="px-2.5 py-1 rounded bg-rose-700 text-white font-semibold"
                       >
                         Acknowledge
-                      </button>
+                      </button></Allow>
                     </div>
                   )}
                   {l.alert_acknowledged === 1 && (
@@ -2084,7 +2085,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
               <Ban className="w-4 h-4 text-rose-700" />
               <span>Recall Tracing by Batch &amp; Affected Patient Returns</span>
             </h3>
-            <form
+            <Allow need="inventory.adjust"><form
               onSubmit={(e) => {
                 e.preventDefault();
                 if (!recBatchId || !recReason.trim()) {
@@ -2154,7 +2155,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
               >
                 Initiate Recall &amp; Trace Patients
               </button>
-            </form>
+            </form></Allow>
 
             <div className="space-y-2 max-h-72 overflow-y-auto pt-2 border-t border-slate-200">
               {(data?.recalls || []).map((rec) => {
@@ -2203,7 +2204,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
                               className="w-24 px-1.5 py-1 rounded border border-slate-300 font-mono"
                               placeholder="Refund KES"
                             />
-                            <button
+                            <Allow need="inventory.adjust"><button
                               type="button"
                               disabled={saving || isReadOnlyRole}
                               onClick={() =>
@@ -2236,7 +2237,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
                               className="px-2.5 py-1 rounded bg-slate-900 text-white font-semibold"
                             >
                               Record Return &amp; Refund
-                            </button>
+                            </button></Allow>
                           </div>
                         )}
                       </div>
@@ -2279,7 +2280,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             {/* Staff Practitioner Credentials */}
-            <form
+            <Allow need="staff.manage"><form
               onSubmit={(e) => {
                 e.preventDefault();
                 if (!prName.trim()) return;
@@ -2365,10 +2366,10 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
               >
                 Save Staff Credential
               </button>
-            </form>
+            </form></Allow>
 
             {/* Premises Pharmacy Licences */}
-            <form
+            <Allow need="branches.manage"><form
               onSubmit={(e) => {
                 e.preventDefault();
                 setSaving(true);
@@ -2470,7 +2471,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
                   Save Licence
                 </button>
               </div>
-            </form>
+            </form></Allow>
           </div>
 
           {/* Effective-Dated Pharmacy Policy Rules */}
@@ -2478,7 +2479,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
             <h3 className="text-sm font-bold text-slate-900">
               Effective-Dated Pharmacy Policy Rules (Never Hardcoded; Seeded NEEDS_VERIFICATION)
             </h3>
-            <form
+            <Allow need="branches.manage"><form
               onSubmit={(e) => {
                 e.preventDefault();
                 setSaving(true);
@@ -2558,7 +2559,7 @@ export const PharmacyConsole: React.FC<PharmacyConsoleProps> = ({
                   Save
                 </button>
               </div>
-            </form>
+            </form></Allow>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2 pt-2">
               {(data?.policy_rules || []).map((r) => (

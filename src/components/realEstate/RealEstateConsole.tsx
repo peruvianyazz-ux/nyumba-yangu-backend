@@ -1,3 +1,4 @@
+import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
@@ -786,7 +787,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
         <div className="space-y-4">
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
             {/* Landlord Register Form */}
-            <form onSubmit={handleSaveLandlord} className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5 text-xs">
+            <Allow need="ledger.post"><form onSubmit={handleSaveLandlord} className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5 text-xs">
               <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
                 <Users className="w-4 h-4 text-[#0F5132]" />
                 Register Landlord / Property Owner
@@ -851,10 +852,10 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
               >
                 Save Landlord ({data?.landlords.length ?? 0})
               </button>
-            </form>
+            </form></Allow>
 
             {/* Property / Sale Listing Register Form */}
-            <form onSubmit={handleSaveProperty} className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5 text-xs">
+            <Allow need="ledger.post"><form onSubmit={handleSaveProperty} className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5 text-xs">
               <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
                 <Building2 className="w-4 h-4 text-[#0F5132]" />
                 Register Property / Sale Listing
@@ -979,10 +980,10 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
               >
                 Save Property ({data?.properties.length ?? 0})
               </button>
-            </form>
+            </form></Allow>
 
             {/* Unit / Space Register Form */}
-            <form onSubmit={handleSaveUnit} className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5 text-xs">
+            <Allow need="ledger.post"><form onSubmit={handleSaveUnit} className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5 text-xs">
               <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
                 <Home className="w-4 h-4 text-[#0F5132]" />
                 Add Unit / Space to Property
@@ -1100,7 +1101,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
               >
                 Add Unit / Space ({data?.units.length ?? 0})
               </button>
-            </form>
+            </form></Allow>
           </div>
 
           {/* Registered Properties & Estates */}
@@ -1316,7 +1317,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
 
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
             {/* Tenant Form */}
-            <form onSubmit={handleSaveTenant} className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5 text-xs">
+            <Allow need="ledger.post"><form onSubmit={handleSaveTenant} className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5 text-xs">
               <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
                 <Users className="w-4 h-4 text-[#0F5132]" />
                 Add Tenant
@@ -1357,10 +1358,10 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
               >
                 Save Tenant ({data?.tenants.length ?? 0})
               </button>
-            </form>
+            </form></Allow>
 
             {/* Lease Creation Form */}
-            <form onSubmit={handleCreateLease} className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5 text-xs">
+            <Allow need="ledger.post"><form onSubmit={handleCreateLease} className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5 text-xs">
               <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
                 <KeyRound className="w-4 h-4 text-[#0F5132]" />
                 Activate Lease Agreement
@@ -1473,10 +1474,10 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                   Activate Lease
                 </button>
               </div>
-            </form>
+            </form></Allow>
 
             {/* Security Deposit Liability (2310) Controls */}
-            <form onSubmit={handleDepositMovement} className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5 text-xs">
+            <Allow need="ledger.post"><form onSubmit={handleDepositMovement} className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5 text-xs">
               <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
                 <Wallet className="w-4 h-4 text-[#0F5132]" />
                 Security Deposits Held (Liability 2310)
@@ -1548,7 +1549,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
               >
                 Post Deposit Movement (2310)
               </button>
-            </form>
+            </form></Allow>
           </div>
 
           {/* Active & Historical Leases Table */}
@@ -1594,7 +1595,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                       </td>
                       <td className="py-2">
                         {l.status === 'ACTIVE' && (
-                          <button
+                          <Allow need="ledger.post"><button
                             type="button"
                             onClick={() =>
                               void runAction(async () => {
@@ -1604,7 +1605,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                             className="px-2 py-1 rounded border border-rose-200 text-rose-700 hover:bg-rose-50 font-semibold"
                           >
                             Terminate
-                          </button>
+                          </button></Allow>
                         )}
                       </td>
                     </tr>
@@ -1707,7 +1708,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                   Queues a `real_estate_rent_invoicing` job for {periodYm}, generates idempotent invoices for all unbilled active leases, and posts balanced AR/Revenue journals.
                 </p>
               </div>
-              <button
+              <Allow need="ledger.post"><button
                 type="button"
                 disabled={saving}
                 onClick={handleRunMonthlyRentJob}
@@ -1715,7 +1716,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
               >
                 <Plus className="w-3.5 h-3.5" />
                 Run {periodYm} Rent Invoicing Job
-              </button>
+              </button></Allow>
             </div>
             {(data?.rent_jobs || []).length > 0 && (
               <div className="flex flex-wrap gap-2 pt-2 border-t border-emerald-200/70 text-[11px]">
@@ -1747,7 +1748,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
 
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
             {/* Payment Collection Form */}
-            <form onSubmit={handleRecordPayment} className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5 text-xs">
+            <Allow need="ledger.post"><form onSubmit={handleRecordPayment} className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5 text-xs">
               <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
                 <Receipt className="w-4 h-4 text-[#0F5132]" />
                 Collect Rent / Utility Payment
@@ -1805,10 +1806,10 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
               >
                 Post Rent Receipt
               </button>
-            </form>
+            </form></Allow>
 
             {/* Meter Reading Utility Billing */}
-            <form onSubmit={handleRecordMeter} className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5 text-xs">
+            <Allow need="ledger.post"><form onSubmit={handleRecordMeter} className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5 text-xs">
               <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
                 <Gauge className="w-4 h-4 text-[#0F5132]" />
                 Utility Billing from Meter Readings
@@ -1880,10 +1881,10 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
               >
                 Save Meter Reading
               </button>
-            </form>
+            </form></Allow>
 
             {/* Service Charge Pool Allocator */}
-            <form onSubmit={handleAllocateServiceCharge} className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5 text-xs">
+            <Allow need="ledger.post"><form onSubmit={handleAllocateServiceCharge} className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5 text-xs">
               <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
                 <Sliders className="w-4 h-4 text-[#0F5132]" />
                 Service Charge Pool Allocation
@@ -1936,7 +1937,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
               >
                 Allocate &amp; Bill Service Charge
               </button>
-            </form>
+            </form></Allow>
           </div>
 
           {/* Arrears Tracking & Reminders */}
@@ -1985,27 +1986,27 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                         {fmtKes(a.balance_minor)}
                       </td>
                       <td className="py-2 flex flex-wrap items-center gap-1.5">
-                        <button
+                        <Allow need="ledger.post"><button
                           type="button"
                           onClick={() => handleSendReminder(a.invoice_id, 'SMS')}
                           className="px-2 py-1 rounded border border-slate-300 hover:bg-slate-50 font-semibold"
                         >
                           SMS Job
-                        </button>
-                        <button
+                        </button></Allow>
+                        <Allow need="ledger.post"><button
                           type="button"
                           onClick={() => handleSendReminder(a.invoice_id, 'WHATSAPP')}
                           className="px-2 py-1 rounded border border-slate-300 hover:bg-slate-50 font-semibold"
                         >
                           WhatsApp
-                        </button>
-                        <button
+                        </button></Allow>
+                        <Allow need="ledger.post"><button
                           type="button"
                           onClick={() => handleSendReminder(a.invoice_id, 'EMAIL')}
                           className="px-2 py-1 rounded border border-slate-300 hover:bg-slate-50 font-semibold"
                         >
                           Email Job
-                        </button>
+                        </button></Allow>
                       </td>
                     </tr>
                   ))}
@@ -2046,7 +2047,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                           {m.status}
                         </span>
                         {m.status === 'RECORDED' && !isReadOnlyRole && (
-                          <button
+                          <Allow need="ledger.post"><button
                             type="button"
                             disabled={saving}
                             onClick={() =>
@@ -2057,7 +2058,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                             className="px-2 py-1 rounded bg-[#0F5132] text-white text-[11px] font-semibold"
                           >
                             Bill Tenant
-                          </button>
+                          </button></Allow>
                         )}
                       </div>
                     </div>
@@ -2130,7 +2131,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
         <div className="space-y-4">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             {/* Maintenance Request Form */}
-            <form onSubmit={handleSaveMaintenance} className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5 text-xs">
+            <Allow need="ledger.post"><form onSubmit={handleSaveMaintenance} className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5 text-xs">
               <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
                 <Wrench className="w-4 h-4 text-[#0F5132]" />
                 Log / Complete Property Maintenance Request
@@ -2245,10 +2246,10 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
               >
                 Save Maintenance Work Order
               </button>
-            </form>
+            </form></Allow>
 
             {/* Generate Landlord Statement with Agent Commission */}
-            <form onSubmit={handleGenerateLandlordStatement} className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5 text-xs">
+            <Allow need="ledger.post"><form onSubmit={handleGenerateLandlordStatement} className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5 text-xs">
               <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
                 <FileText className="w-4 h-4 text-[#0F5132]" />
                 Generate Landlord Statement &amp; Agent Commission ({periodYm})
@@ -2296,7 +2297,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
               >
                 Generate &amp; Post Landlord Statement
               </button>
-            </form>
+            </form></Allow>
           </div>
 
           {/* Landlord Statements Table */}
@@ -2352,7 +2353,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                               SETTLED ({s.settlement_method})
                             </span>
                           ) : (
-                            <button
+                            <Allow need="ledger.post"><button
                               type="button"
                               onClick={() =>
                                 void runAction(async () => {
@@ -2366,7 +2367,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                               className="px-2 py-1 rounded bg-[#0F5132] text-white font-semibold"
                             >
                               Settle Bank Payout
-                            </button>
+                            </button></Allow>
                           )}
                         </div>
                       </td>
@@ -2428,7 +2429,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                       </td>
                       <td className="py-2">
                         {m.status !== 'COMPLETED' && m.status !== 'CANCELLED' && (
-                          <button
+                          <Allow need="ledger.post"><button
                             type="button"
                             onClick={() =>
                               void runAction(async () => {
@@ -2445,7 +2446,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                             className="px-2 py-1 rounded border border-emerald-300 text-emerald-800 hover:bg-emerald-50 font-semibold"
                           >
                             Complete
-                          </button>
+                          </button></Allow>
                         )}
                       </td>
                     </tr>
@@ -2554,28 +2555,28 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                   Total Rental Tax: {fmtKes(reports?.tax_preview.total_tax_minor ?? 0)}
                 </div>
                 <div className="flex gap-2">
-                  <button
+                  <Allow need="ledger.post"><button
                     type="button"
                     disabled={saving}
                     onClick={() => handleAssessTax(false)}
                     className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-semibold"
                   >
                     Save Assessment
-                  </button>
-                  <button
+                  </button></Allow>
+                  <Allow need="ledger.post"><button
                     type="button"
                     disabled={saving || (reports?.tax_preview.total_tax_minor ?? 0) <= 0}
                     onClick={() => handleAssessTax(true)}
                     className="px-3 py-1.5 rounded-lg bg-[#0F5132] hover:bg-emerald-900 disabled:opacity-50 text-white font-bold"
                   >
                     Accrue Tax (5245/2130)
-                  </button>
+                  </button></Allow>
                 </div>
               </div>
             </div>
 
             {/* Effective-Dated Policy & Tax Rules Editor */}
-            <form onSubmit={handleSavePolicy} className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5 text-xs">
+            <Allow need="ledger.post"><form onSubmit={handleSavePolicy} className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5 text-xs">
               <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
                 <Sliders className="w-4 h-4 text-[#0F5132]" />
                 Effective-Dated Policy &amp; Tax Rules (DB Rows)
@@ -2648,7 +2649,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
               >
                 Save Effective-Dated Rule
               </button>
-            </form>
+            </form></Allow>
           </div>
 
           {/* Active Policy Rules & Statutory Tax Assessments Audit */}
@@ -2679,7 +2680,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                       >
                         {rule.verification_status}
                       </span>
-                      <button
+                      <Allow need="ledger.post"><button
                         type="button"
                         onClick={() => {
                           setPolKey(rule.rule_key);
@@ -2691,7 +2692,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                         className="px-2 py-1 rounded border border-slate-200 hover:bg-slate-50 font-semibold"
                       >
                         Edit
-                      </button>
+                      </button></Allow>
                     </div>
                   </div>
                 ))}

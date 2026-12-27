@@ -1,3 +1,4 @@
+import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
@@ -865,7 +866,7 @@ export const CostAccountingConsole: React.FC<CostAccountingConsoleProps> = ({
       {/* 2. COST CENTRES & OVERHEAD REALLOCATION */}
       {subTab === 'cost_centres' && meta && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <form onSubmit={handleCreateCostCentre} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+          <Allow need="ledger.post"><form onSubmit={handleCreateCostCentre} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
             <h3 className="text-sm font-bold text-slate-900">Create Cost / Profit / Service Centre</h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
               <label className="space-y-1">
@@ -902,9 +903,9 @@ export const CostAccountingConsole: React.FC<CostAccountingConsoleProps> = ({
             <button type="submit" disabled={busy || isReadOnlyRole} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold disabled:opacity-50">
               <Plus className="w-3.5 h-3.5" /> Save Cost Centre
             </button>
-          </form>
+          </form></Allow>
 
-          <form onSubmit={handlePostReallocation} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+          <Allow need="ledger.post"><form onSubmit={handlePostReallocation} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
             <h3 className="text-sm font-bold text-slate-900">Post Overhead Reallocation Journal</h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
               <label className="space-y-1">
@@ -939,7 +940,7 @@ export const CostAccountingConsole: React.FC<CostAccountingConsoleProps> = ({
             <button type="submit" disabled={busy || isReadOnlyRole || meta.cost_centres.length < 2} className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-semibold disabled:opacity-50">
               Post Balanced Reallocation
             </button>
-          </form>
+          </form></Allow>
 
           <div className="lg:col-span-2 rounded-xl border border-slate-200 bg-white overflow-x-auto">
             <table className="w-full text-left text-xs">
@@ -972,7 +973,7 @@ export const CostAccountingConsole: React.FC<CostAccountingConsoleProps> = ({
       {subTab === 'jobs' && (
         <div className="space-y-4">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <form onSubmit={handleSaveJob} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+            <Allow need="ledger.post"><form onSubmit={handleSaveJob} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
               <h3 className="text-sm font-bold text-slate-900">Create Job / Project</h3>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                 <label className="space-y-1">
@@ -999,9 +1000,9 @@ export const CostAccountingConsole: React.FC<CostAccountingConsoleProps> = ({
               <button type="submit" disabled={busy || isReadOnlyRole} className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold disabled:opacity-50">
                 Save Job
               </button>
-            </form>
+            </form></Allow>
 
-            <form onSubmit={handlePostJobEntry} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+            <Allow need="ledger.post"><form onSubmit={handlePostJobEntry} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
               <h3 className="text-sm font-bold text-slate-900">Post Job Cost / WIP Close / Revenue</h3>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                 <label className="sm:col-span-2 space-y-1">
@@ -1043,7 +1044,7 @@ export const CostAccountingConsole: React.FC<CostAccountingConsoleProps> = ({
               <button type="submit" disabled={busy || isReadOnlyRole || !selectedJobId} className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-semibold disabled:opacity-50">
                 Post Job Entry &amp; Journal
               </button>
-            </form>
+            </form></Allow>
           </div>
 
           <div className="rounded-xl border border-slate-200 bg-white overflow-x-auto">
@@ -1085,7 +1086,7 @@ export const CostAccountingConsole: React.FC<CostAccountingConsoleProps> = ({
       {/* 4. ACTIVITY-BASED COSTING */}
       {subTab === 'abc' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <form onSubmit={handleSaveAbcPool} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+          <Allow need="ledger.post"><form onSubmit={handleSaveAbcPool} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
             <h3 className="text-sm font-bold text-slate-900">Define ABC Activity Cost Pool</h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
               <label className="space-y-1">
@@ -1112,7 +1113,7 @@ export const CostAccountingConsole: React.FC<CostAccountingConsoleProps> = ({
             <button type="submit" disabled={busy || isReadOnlyRole} className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold disabled:opacity-50">
               Save ABC Pool
             </button>
-          </form>
+          </form></Allow>
 
           <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
             <h3 className="text-sm font-bold text-slate-900">Allocate ABC Pool to Cost Objects</h3>
@@ -1155,9 +1156,9 @@ export const CostAccountingConsole: React.FC<CostAccountingConsoleProps> = ({
                 </div>
               ))}
             </div>
-            <button type="button" onClick={() => void handleRunAbcAllocation()} disabled={busy || isReadOnlyRole || !selectedPoolId} className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-semibold disabled:opacity-50">
+            <Allow need="ledger.post"><button type="button" onClick={() => void handleRunAbcAllocation()} disabled={busy || isReadOnlyRole || !selectedPoolId} className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-semibold disabled:opacity-50">
               Post ABC Allocation Journal
-            </button>
+            </button></Allow>
           </div>
 
           {abcAllocs.length > 0 && (
@@ -1193,7 +1194,7 @@ export const CostAccountingConsole: React.FC<CostAccountingConsoleProps> = ({
       {subTab === 'standard_costs' && (
         <div className="space-y-4">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <form onSubmit={handleSaveStdCard} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+            <Allow need="ledger.post"><form onSubmit={handleSaveStdCard} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
               <h3 className="text-sm font-bold text-slate-900">Standard Cost Card</h3>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
                 <label className="space-y-1">
@@ -1236,7 +1237,7 @@ export const CostAccountingConsole: React.FC<CostAccountingConsoleProps> = ({
               <button type="submit" disabled={busy || isReadOnlyRole} className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold disabled:opacity-50">
                 Save Standard Card
               </button>
-            </form>
+            </form></Allow>
 
             <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
               <h3 className="text-sm font-bold text-slate-900">Actual Run &amp; 8-Way Variance Analysis</h3>
@@ -1304,9 +1305,9 @@ export const CostAccountingConsole: React.FC<CostAccountingConsoleProps> = ({
                 </div>
               )}
 
-              <button type="button" onClick={() => void handleRecordStdVariance()} disabled={busy || isReadOnlyRole || !selectedCardId} className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-semibold disabled:opacity-50">
+              <Allow need="ledger.post"><button type="button" onClick={() => void handleRecordStdVariance()} disabled={busy || isReadOnlyRole || !selectedCardId} className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-semibold disabled:opacity-50">
                 Record &amp; Post Variance
-              </button>
+              </button></Allow>
             </div>
           </div>
 
@@ -1466,7 +1467,7 @@ export const CostAccountingConsole: React.FC<CostAccountingConsoleProps> = ({
       {subTab === 'segments_tp' && profData && meta && (
         <div className="space-y-4">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <form onSubmit={handleSaveTpPolicy} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+            <Allow need="ledger.post"><form onSubmit={handleSaveTpPolicy} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
               <h3 className="text-sm font-bold text-slate-900">Transfer Pricing Policy</h3>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
                 <label className="space-y-1">
@@ -1494,9 +1495,9 @@ export const CostAccountingConsole: React.FC<CostAccountingConsoleProps> = ({
               <button type="submit" disabled={busy || isReadOnlyRole} className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold disabled:opacity-50">
                 Save Policy
               </button>
-            </form>
+            </form></Allow>
 
-            <form onSubmit={handlePostTransfer} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+            <Allow need="ledger.post"><form onSubmit={handlePostTransfer} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
               <h3 className="text-sm font-bold text-slate-900">Post Inter-Branch Transfer Pricing</h3>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
                 <label className="space-y-1">
@@ -1540,7 +1541,7 @@ export const CostAccountingConsole: React.FC<CostAccountingConsoleProps> = ({
               <button type="submit" disabled={busy || isReadOnlyRole || meta.branches.length < 2} className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-semibold disabled:opacity-50">
                 Post Paired Inter-Branch Journals
               </button>
-            </form>
+            </form></Allow>
           </div>
 
           <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
@@ -1605,7 +1606,7 @@ export const CostAccountingConsole: React.FC<CostAccountingConsoleProps> = ({
       {/* 8. EFFECTIVE-DATED COST & REGULATORY POLICY RULES */}
       {subTab === 'rules' && meta && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <form onSubmit={handleSaveRule} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+          <Allow need="ledger.post"><form onSubmit={handleSaveRule} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
             <h3 className="text-sm font-bold text-slate-900">Update Effective-Dated Cost / Regulatory Rule</h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
               <label className="sm:col-span-2 space-y-1">
@@ -1640,7 +1641,7 @@ export const CostAccountingConsole: React.FC<CostAccountingConsoleProps> = ({
             <button type="submit" disabled={busy || isReadOnlyRole} className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold disabled:opacity-50">
               Save Rule Version
             </button>
-          </form>
+          </form></Allow>
 
           <div className="rounded-xl border border-slate-200 bg-white overflow-x-auto">
             <table className="w-full text-left text-xs">

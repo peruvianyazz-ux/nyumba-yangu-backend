@@ -1,4 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { Allow, PermissionContext } from './Allow.tsx';
+import { ERP_MODULE_VIEW } from '../shared/orgRbac/uiAccess.ts';
 import { SectionGroup } from './ui/SectionGroup';
 import {
   ERP_WORKSPACE_GROUPS,
@@ -1012,13 +1014,25 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
     [erpPermissionContext]
   );
 
+  const can = useContext(PermissionContext);
   const visibleWorkspaceTabs = useMemo(
     () =>
-      WORKSPACE_TABS.filter((t) =>
-        t.id === 'finance_insights' ? canSeeFinanceInsights : true
+      WORKSPACE_TABS.filter(
+        (t) =>
+          can(ERP_MODULE_VIEW[t.id] ?? 'reports.view') &&
+          (t.id === 'finance_insights' ? canSeeFinanceInsights : true)
       ),
-    [canSeeFinanceInsights]
+    [can, canSeeFinanceInsights]
   );
+
+  useEffect(() => {
+    const first = visibleWorkspaceTabs[0];
+    if (first && !visibleWorkspaceTabs.some((t) => t.id === workspaceTab)) {
+      setWorkspaceTab(first.id);
+      setActiveCategory(first.category);
+    }
+  }, [visibleWorkspaceTabs, workspaceTab]);
+  const canOpenPrimary = visibleWorkspaceTabs.some((t) => t.id === verticalBlueprint.primaryErpTab);
 
   const activeModuleMeta = useMemo(
     () => visibleWorkspaceTabs.find((t) => t.id === workspaceTab) || visibleWorkspaceTabs[0],
@@ -1542,7 +1556,7 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
     const filtered = visibleWorkspaceTabs.filter((t) => t.category === activeCategory);
     const preferred = verticalBlueprint.primaryErpTab;
     return [...filtered].sort((a, b) => (a.id === preferred ? -1 : b.id === preferred ? 1 : 0));
-  }, [activeCategory, verticalBlueprint.primaryErpTab]);
+  }, [activeCategory, verticalBlueprint.primaryErpTab, visibleWorkspaceTabs]);
 
   const CORE_OPERATIONS_MOBILE_IDS = useMemo(
     () =>
@@ -1639,14 +1653,14 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
               <span className="hidden sm:inline">Refresh</span>
             </button>
             {showGrowthFeatures && !isReadOnlyRole && (
-              <button
+              <Allow need="ledger.post"><button
                 type="button"
                 onClick={() => setJournalModalOpen(true)}
                 className="px-3.5 py-1.5 rounded-[7px] bg-[#0F5132] hover:bg-[#0B3D26] text-white text-xs font-bold inline-flex items-center gap-1.5 min-h-[38px] shadow-xs whitespace-nowrap shrink-0 transition-colors"
               >
                 <Plus className="w-3.5 h-3.5" />
                 Journal
-              </button>
+              </button></Allow>
             )}
           </div>
         </div>
@@ -1677,7 +1691,7 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
               <span>Modules</span>
             </button>
 
-            {(() => {
+            {canOpenPrimary && (() => {
               const PrimaryIcon = verticalBlueprint.primaryIcon;
               const targetTab = verticalBlueprint.primaryErpTab;
               return (
@@ -1710,8 +1724,8 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
           </div>
 
           {/* Mobile 5 Category Tabs — wraps neatly without horizontal clipping */}
-          <div className="lg:hidden grid grid-cols-2 sm:grid-cols-3 gap-1.5 w-full pt-0.5">
-            {ERP_CATEGORIES.map((cat) => {
+          <div className="lg:hidden maze-fit gap-1.5 w-full pt-0.5">
+            {ERP_CATEGORIES.filter((c) => visibleWorkspaceTabs.some((t) => t.category === c.id)).map((cat) => {
               const isCatActive = activeCategory === cat.id;
               return (
                 <button
@@ -1719,7 +1733,7 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
                   type="button"
                   onClick={() => {
                     setActiveCategory(cat.id);
-                    const firstInCat = WORKSPACE_TABS.find((t) => t.category === cat.id);
+                    const firstInCat = visibleWorkspaceTabs.find((t) => t.category === cat.id);
                     if (firstInCat && activeModuleMeta.category !== cat.id) {
                       selectWorkspaceModule(firstInCat.id, cat.id);
                     } else {
@@ -1742,7 +1756,7 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
         {/* Mobile Sub-Tabs for Active Category — clean grid with zero cut-off text */}
         <nav
           aria-label="Category Modules"
-          className="lg:hidden grid grid-cols-2 sm:grid-cols-3 gap-1.5 pt-1"
+          className="lg:hidden maze-fit gap-1.5 pt-1"
         >
           {mobileCategoryModules.map((wt) => (
             <button
@@ -1776,7 +1790,7 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
           aria-label="ERP Workspace Navigation"
           className="hidden lg:flex flex-col sticky top-20 rounded-[10px] border border-[var(--maze-border)] bg-[var(--maze-surface)] p-2.5 space-y-3 max-h-[calc(100vh-6rem)] overflow-y-auto shadow-xs"
         >
-          {(() => {
+          {canOpenPrimary && (() => {
             const PrimaryIcon = verticalBlueprint.primaryIcon;
             const targetTab = verticalBlueprint.primaryErpTab;
             const active = workspaceTab === targetTab;
@@ -1801,7 +1815,9 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
             );
           })()}
 
-          {ERP_WORKSPACE_GROUPS.map((group) => {
+          {ERP_WORKSPACE_GROUPS.filter((g) =>
+            g.workspaces.some((id) => visibleWorkspaceTabs.some((t) => t.id === id))
+          ).map((group) => {
             const mods = group.workspaces
               .map((id) => visibleWorkspaceTabs.find((t) => t.id === id))
               .filter((t): t is (typeof WORKSPACE_TABS)[number] => Boolean(t));

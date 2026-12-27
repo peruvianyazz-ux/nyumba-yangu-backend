@@ -1,3 +1,4 @@
+import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
@@ -990,7 +991,7 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
         <div className="space-y-4">
           <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
             {/* Product Form */}
-            <form
+            <Allow need="inventory.adjust"><form
               onSubmit={(e) => void handleSaveProduct(e)}
               className="bg-white border border-slate-200 rounded-lg p-4 space-y-3"
             >
@@ -1354,11 +1355,11 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
                 <Plus className="w-3.5 h-3.5" />
                 <span>{editProductId ? 'Update Product' : 'Save Agricultural Product'}</span>
               </button>
-            </form>
+            </form></Allow>
 
             {/* Batch Intake + Write-off Panel */}
             <div className="space-y-4">
-              <form
+              <Allow need="inventory.adjust"><form
                 onSubmit={(e) => void handleReceiveBatch(e)}
                 className="bg-white border border-slate-200 rounded-lg p-4 space-y-3"
               >
@@ -1496,10 +1497,10 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
                   <Package className="w-3.5 h-3.5" />
                   <span>Receive Batch into Stock</span>
                 </button>
-              </form>
+              </form></Allow>
 
               {/* Batch Expiry / Spoilage Write-Off Form */}
-              <form
+              <Allow need="inventory.adjust"><form
                 onSubmit={(e) => void handleWriteoffSubmit(e)}
                 className="bg-white border border-slate-200 rounded-lg p-4 space-y-2.5"
               >
@@ -1557,7 +1558,7 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
                 >
                   <span>Post Write-Off Journal</span>
                 </button>
-              </form>
+              </form></Allow>
             </div>
           </div>
 
@@ -1773,14 +1774,14 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
                           <td className="py-2.5 text-right space-x-1.5 whitespace-nowrap">
                             {b.status !== 'RECALLED' && !isReadOnlyRole && (
                               <>
-                                <button
+                                <Allow need="inventory.adjust"><button
                                   type="button"
                                   onClick={() => void handleBatchToggleQuarantine(b)}
                                   className="px-2 py-1 text-[11px] border border-slate-300 rounded hover:bg-slate-100"
                                 >
                                   {b.status === 'QUARANTINED' ? 'Release' : 'Quarantine'}
-                                </button>
-                                <button
+                                </button></Allow>
+                                <Allow need="inventory.adjust"><button
                                   type="button"
                                   onClick={() => {
                                     setRecallBatchId(b.id);
@@ -1789,7 +1790,7 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
                                   className="px-2 py-1 text-[11px] text-rose-700 border border-rose-200 bg-rose-50 rounded hover:bg-rose-100"
                                 >
                                   Recall
-                                </button>
+                                </button></Allow>
                               </>
                             )}
                           </td>
@@ -1807,7 +1808,7 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
       {/* TAB 2: BATCH-TO-CUSTOMER SALES & TRACEABILITY */}
       {data && subTab === 'sales_traceability' && (
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
-          <form
+          <Allow need="sales.create"><form
             onSubmit={(e) => void handleRecordSale(e)}
             className="xl:col-span-5 bg-white border border-slate-200 rounded-lg p-4 space-y-3"
           >
@@ -1994,7 +1995,7 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
             >
               Complete Traceable Batch Sale
             </button>
-          </form>
+          </form></Allow>
 
           {/* Sales Traceability Table */}
           <div className="xl:col-span-7 bg-white border border-slate-200 rounded-lg p-4 space-y-3">
@@ -2077,7 +2078,7 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
       {/* TAB 3: RECALL MANAGEMENT & AFFECTED CUSTOMER LIST */}
       {data && subTab === 'recalls' && (
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
-          <form
+          <Allow need="inventory.adjust"><form
             onSubmit={(e) => void handleInitiateRecall(e)}
             className="xl:col-span-4 bg-white border border-slate-200 rounded-lg p-4 space-y-3"
           >
@@ -2133,7 +2134,7 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
             >
               Confirm Recall & Block Batch
             </button>
-          </form>
+          </form></Allow>
 
           <div className="xl:col-span-8 space-y-4">
             {/* Active / Past Recalls List */}
@@ -2259,7 +2260,7 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
                             <td className="py-2.5 text-right space-x-1 whitespace-nowrap">
                               {!isReadOnlyRole && n.status !== 'RETURNED_REPLACED' && (
                                 <>
-                                  <button
+                                  <Allow need="inventory.adjust"><button
                                     type="button"
                                     onClick={() =>
                                       void handleUpdateNotif(
@@ -2273,8 +2274,8 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
                                     className="px-2 py-1 text-[11px] border border-slate-300 rounded hover:bg-slate-100"
                                   >
                                     Contacted
-                                  </button>
-                                  <button
+                                  </button></Allow>
+                                  <Allow need="inventory.adjust"><button
                                     type="button"
                                     onClick={() =>
                                       void handleUpdateNotif(
@@ -2288,7 +2289,7 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
                                     className="px-2 py-1 text-[11px] text-emerald-700 border border-emerald-200 bg-emerald-50 rounded hover:bg-emerald-100"
                                   >
                                     Returned & Refund
-                                  </button>
+                                  </button></Allow>
                                 </>
                               )}
                             </td>
@@ -2309,7 +2310,7 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
         <div className="space-y-4">
           <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
             {/* Farmer Form */}
-            <form
+            <Allow need="sales.create"><form
               onSubmit={(e) => void handleSaveFarmer(e)}
               className="bg-white border border-slate-200 rounded-lg p-4 space-y-3"
             >
@@ -2413,10 +2414,10 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
                 <Users className="w-3.5 h-3.5" />
                 <span>Save Farmer Profile</span>
               </button>
-            </form>
+            </form></Allow>
 
             {/* Seasonal Credit Repayment Form */}
-            <form
+            <Allow need="sales.create"><form
               onSubmit={(e) => void handleRepayCredit(e)}
               className="bg-white border border-slate-200 rounded-lg p-4 space-y-3"
             >
@@ -2424,14 +2425,14 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
                 <h3 className="text-sm font-semibold text-slate-900">
                   Seasonal Harvest Credit Settlement (Cr 1125)
                 </h3>
-                <button
+                <Allow need="reports.view"><button
                   type="button"
                   onClick={() => void handleEvaluateCredits()}
                   disabled={saving}
                   className="px-2.5 py-1 text-[11px] font-medium text-slate-700 border border-slate-300 rounded hover:bg-slate-50 whitespace-nowrap"
                 >
                   Scan Harvest Due Dates
-                </button>
+                </button></Allow>
               </div>
               <label className="block text-xs text-slate-700">
                 Open Harvest Credit Account
@@ -2497,7 +2498,7 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
               >
                 <span>Post Harvest Credit Repayment</span>
               </button>
-            </form>
+            </form></Allow>
           </div>
 
           {/* Seasonal Credits Table */}
@@ -2717,7 +2718,7 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
             )}
           </div>
 
-          <form
+          <Allow need="inventory.adjust"><form
             onSubmit={(e) => void handleSavePlantingPlan(e)}
             className="bg-white border border-slate-200 rounded-lg p-4 space-y-3"
           >
@@ -2792,14 +2793,14 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
               <Calendar className="w-3.5 h-3.5" />
               <span>Save Planting Plan</span>
             </button>
-          </form>
+          </form></Allow>
         </div>
       )}
 
       {/* TAB 6: EFFECTIVE-DATED POLICIES & TAX RULES */}
       {data && subTab === 'policies' && (
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
-          <form
+          <Allow need="branches.manage"><form
             onSubmit={(e) => void handleSavePolicy(e)}
             className="xl:col-span-5 bg-white border border-slate-200 rounded-lg p-4 space-y-3"
           >
@@ -2885,7 +2886,7 @@ export const AgrovetConsole: React.FC<AgrovetConsoleProps> = ({
               <ClipboardCheck className="w-3.5 h-3.5" />
               <span>Save Effective-Dated Rule</span>
             </button>
-          </form>
+          </form></Allow>
 
           <div className="xl:col-span-7 bg-white border border-slate-200 rounded-lg p-4 space-y-3">
             <h3 className="text-sm font-semibold text-slate-900">

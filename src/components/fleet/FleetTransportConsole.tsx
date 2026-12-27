@@ -1,3 +1,4 @@
+import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
@@ -728,7 +729,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
           </button>
 
           {offlineQueue.length > 0 && (
-            <button
+            <Allow need="sales.create"><button
               type="button"
               disabled={busy || isReadOnlyRole}
               onClick={() => void handleSyncOfflineQueue()}
@@ -736,7 +737,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
             >
               <UploadCloud className="w-3.5 h-3.5" />
               Sync Offline ({offlineQueue.length})
-            </button>
+            </button></Allow>
           )}
 
           <button
@@ -829,7 +830,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
         <div className="space-y-4">
           {/* Quick Trip Scheduler */}
           {!isReadOnlyRole && (
-            <form
+            <Allow need="sales.create"><form
               onSubmit={async (e) => {
                 e.preventDefault();
                 if (!trpRouteId || !trpVehicleId) {
@@ -962,7 +963,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                   className="w-36 px-2.5 py-1.5 rounded-lg border border-slate-200 font-mono"
                 />
               </div>
-            </form>
+            </form></Allow>
           )}
 
           {/* Active Trip Selector + Seat Map + Counter */}
@@ -1008,7 +1009,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                     {!isReadOnlyRole && activeTrip.status !== 'COMPLETED' && (
                       <div className="flex flex-wrap items-center gap-1.5">
                         {(['BOARDING', 'DEPARTED', 'COMPLETED'] as FleetTripStatus[]).map((st) => (
-                          <button
+                          <Allow key={st} need="sales.create"><button
                             key={st}
                             type="button"
                             disabled={busy || activeTrip.status === st}
@@ -1042,7 +1043,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                             className="px-2 py-1 rounded border border-slate-300 bg-white hover:bg-slate-100 text-[11px] font-semibold disabled:opacity-40"
                           >
                             {st}
-                          </button>
+                          </button></Allow>
                         ))}
                       </div>
                     )}
@@ -1152,7 +1153,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
             </div>
 
             {/* Right: Ticket Sale Counter */}
-            <form
+            <Allow need="sales.create"><form
               onSubmit={handleIssueTicket}
               className="lg:col-span-7 rounded-xl border border-slate-200 bg-white p-4 space-y-3"
             >
@@ -1313,7 +1314,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                   {offlineMode ? 'Save Offline Ticket' : 'Issue Ticket'}
                 </button>
               </div>
-            </form>
+            </form></Allow>
           </div>
 
           {/* Passenger Manifest */}
@@ -1389,7 +1390,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                           {!isReadOnlyRole && (
                             <>
                               {t.boarding_status !== 'BOARDED' && (
-                                <button
+                                <Allow need="sales.create"><button
                                   type="button"
                                   onClick={async () => {
                                     setBusy(true);
@@ -1406,9 +1407,9 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                                   className="px-2 py-1 rounded border border-emerald-200 text-emerald-700 hover:bg-emerald-50 text-[11px] font-semibold"
                                 >
                                   Board
-                                </button>
+                                </button></Allow>
                               )}
-                              <button
+                              <Allow need="sales.void"><button
                                 type="button"
                                 onClick={async () => {
                                   setBusy(true);
@@ -1432,7 +1433,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                                 className="px-2 py-1 rounded border border-red-200 text-red-700 hover:bg-red-50 text-[11px] font-semibold"
                               >
                                 Void
-                              </button>
+                              </button></Allow>
                             </>
                           )}
                         </td>
@@ -1513,7 +1514,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                   Import Existing Kenyan SACCO Corridors
                 </h3>
               </div>
-              <button
+              <Allow need="branches.manage"><button
                 type="button"
                 disabled={busy || isReadOnlyRole || selectedCorridors.length === 0}
                 onClick={async () => {
@@ -1532,7 +1533,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                 className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold disabled:opacity-40"
               >
                 Import Selected ({selectedCorridors.length})
-              </button>
+              </button></Allow>
             </div>
             <input
               type="text"
@@ -1579,7 +1580,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             {/* Custom Route & Stops Builder */}
             {!isReadOnlyRole && (
-              <form
+              <Allow need="branches.manage"><form
                 onSubmit={async (e) => {
                   e.preventDefault();
                   setBusy(true);
@@ -1726,12 +1727,12 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                 >
                   Save Route &amp; Stages
                 </button>
-              </form>
+              </form></Allow>
             )}
 
             {/* Variable Effective-Dated Fare Rule Form */}
             {!isReadOnlyRole && (
-              <form
+              <Allow need="branches.manage"><form
                 onSubmit={async (e) => {
                   e.preventDefault();
                   if (!ftRouteId) return;
@@ -1847,7 +1848,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                 >
                   Save Fare Rule
                 </button>
-              </form>
+              </form></Allow>
             )}
           </div>
 
@@ -1930,7 +1931,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             {/* Add Vehicle */}
             {!isReadOnlyRole && (
-              <form
+              <Allow need="inventory.adjust"><form
                 onSubmit={async (e) => {
                   e.preventDefault();
                   setBusy(true);
@@ -2081,12 +2082,12 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                 >
                   Save Vehicle
                 </button>
-              </form>
+              </form></Allow>
             )}
 
             {/* Add Driver */}
             {!isReadOnlyRole && (
-              <form
+              <Allow need="staff.manage"><form
                 onSubmit={async (e) => {
                   e.preventDefault();
                   setBusy(true);
@@ -2213,7 +2214,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                 >
                   Save Driver
                 </button>
-              </form>
+              </form></Allow>
             )}
           </div>
 
@@ -2303,7 +2304,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
             {/* Fuel Log Form */}
             {!isReadOnlyRole && (
-              <form
+              <Allow need="inventory.adjust"><form
                 onSubmit={async (e) => {
                   e.preventDefault();
                   if (!fuelVehId) return;
@@ -2425,12 +2426,12 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                 >
                   Post Fuel Log
                 </button>
-              </form>
+              </form></Allow>
             )}
 
             {/* Service Log & Maintenance Schedule */}
             {!isReadOnlyRole && (
-              <form
+              <Allow need="inventory.adjust"><form
                 onSubmit={async (e) => {
                   e.preventDefault();
                   if (!svcVehId) return;
@@ -2549,12 +2550,12 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                 >
                   Log Service &amp; Post Expense
                 </button>
-              </form>
+              </form></Allow>
             )}
 
             {/* Tyre Register Form */}
             {!isReadOnlyRole && (
-              <form
+              <Allow need="inventory.adjust"><form
                 onSubmit={async (e) => {
                   e.preventDefault();
                   if (!tyrVehId) return;
@@ -2677,13 +2678,13 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                 >
                   Register Tyre
                 </button>
-              </form>
+              </form></Allow>
             )}
           </div>
 
           {/* Maintenance Schedule Creator */}
           {!isReadOnlyRole && (
-            <form
+            <Allow need="inventory.adjust"><form
               onSubmit={async (e) => {
                 e.preventDefault();
                 if (!mschVehId) return;
@@ -2753,7 +2754,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
               >
                 Add Schedule
               </button>
-            </form>
+            </form></Allow>
           )}
 
           {/* Fuel Logs & Tyre Lifecycle Tables */}
@@ -2839,7 +2840,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                             {t.status}
                           </span>
                           {!isReadOnlyRole && t.status !== 'RETIRED' && (
-                            <button
+                            <Allow need="inventory.adjust"><button
                               type="button"
                               onClick={async () => {
                                 setBusy(true);
@@ -2864,7 +2865,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                               className="px-2 py-0.5 rounded border border-slate-200 hover:bg-slate-50 text-[10px] font-semibold"
                             >
                               {t.status === 'IN_SERVICE' ? 'Retread' : 'Refit'}
-                            </button>
+                            </button></Allow>
                           )}
                         </td>
                       </tr>
@@ -3074,7 +3075,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                         {fmtKes(d.accrued_minor)}
                       </span>
                       {!isReadOnlyRole && (
-                        <button
+                        <Allow need="ledger.post"><button
                           type="button"
                           disabled={busy}
                           onClick={async () => {
@@ -3102,7 +3103,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                           className="px-3 py-1 rounded-lg bg-[#2EAB48] text-white font-semibold"
                         >
                           Pay Out
-                        </button>
+                        </button></Allow>
                       )}
                     </div>
                   </div>
@@ -3113,7 +3114,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
               </div>
 
               {!isReadOnlyRole && (
-                <form
+                <Allow need="staff.manage"><form
                   onSubmit={async (e) => {
                     e.preventDefault();
                     setBusy(true);
@@ -3192,7 +3193,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                       Save Rule
                     </button>
                   </div>
-                </form>
+                </form></Allow>
               )}
             </div>
 
@@ -3226,7 +3227,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                         {tr.verification_status}
                       </span>
                       {!isReadOnlyRole && tr.verification_status === 'NEEDS_VERIFICATION' && (
-                        <button
+                        <Allow need="branches.manage"><button
                           type="button"
                           onClick={async () => {
                             setBusy(true);
@@ -3250,7 +3251,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                           className="px-2 py-0.5 rounded border border-emerald-300 text-emerald-700 font-semibold text-[10px]"
                         >
                           Verify
-                        </button>
+                        </button></Allow>
                       )}
                     </div>
                   </div>
@@ -3283,7 +3284,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                         {pol.verification_status}
                       </span>
                       {!isReadOnlyRole && pol.verification_status === 'NEEDS_VERIFICATION' && (
-                        <button
+                        <Allow need="branches.manage"><button
                           type="button"
                           onClick={async () => {
                             setBusy(true);
@@ -3307,7 +3308,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                           className="px-2 py-0.5 rounded border border-emerald-300 text-emerald-700 font-semibold text-[10px]"
                         >
                           Verify
-                        </button>
+                        </button></Allow>
                       )}
                     </div>
                   </div>

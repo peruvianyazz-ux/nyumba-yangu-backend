@@ -1,3 +1,4 @@
+import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
@@ -892,7 +893,7 @@ export const ComplianceDashboardConsole: React.FC<ComplianceDashboardConsoleProp
                         </div>
                         <div className="flex items-center gap-1.5 shrink-0">
                           {itemEditable && (
-                            <button
+                            <Allow need="reports.view"><button
                               type="button"
                               disabled={busy}
                               onClick={() =>
@@ -903,7 +904,7 @@ export const ComplianceDashboardConsole: React.FC<ComplianceDashboardConsoleProp
                               className="px-2 py-1 rounded border border-emerald-200 bg-emerald-50 text-emerald-800 font-semibold hover:bg-emerald-100"
                             >
                               Mark Done
-                            </button>
+                            </button></Allow>
                           )}
                           <button
                             type="button"
@@ -925,7 +926,7 @@ export const ComplianceDashboardConsole: React.FC<ComplianceDashboardConsoleProp
           </div>
 
           {/* Applicability Profile Editor */}
-          <form
+          <Allow need="reports.view"><form
             onSubmit={handleSaveProfile}
             className="bg-white rounded-xl border border-slate-200 p-4 space-y-3"
           >
@@ -1065,7 +1066,7 @@ export const ComplianceDashboardConsole: React.FC<ComplianceDashboardConsoleProp
                 </button>
               </div>
             )}
-          </form>
+          </form></Allow>
         </div>
       )}
 
@@ -1217,7 +1218,7 @@ export const ComplianceDashboardConsole: React.FC<ComplianceDashboardConsoleProp
                   })()}
 
                   {/* Pack Licence & Registration Form */}
-                  <form onSubmit={handleSavePack} className="space-y-3 text-xs pt-1">
+                  <Allow need="reports.view"><form onSubmit={handleSavePack} className="space-y-3 text-xs pt-1">
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                       <div>
                         <label className="block font-semibold text-slate-600 mb-1">
@@ -1414,7 +1415,7 @@ export const ComplianceDashboardConsole: React.FC<ComplianceDashboardConsoleProp
                         </button>
                       </div>
                     )}
-                  </form>
+                  </form></Allow>
                 </div>
 
                 {/* Checklist & Due Dates */}
@@ -1486,7 +1487,7 @@ export const ComplianceDashboardConsole: React.FC<ComplianceDashboardConsoleProp
                   </h4>
 
                   {activePackEditable && capabilities.can_upload_evidence && (
-                    <form
+                    <Allow need="reports.view"><form
                       onSubmit={handleUploadEvidence}
                       className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2.5 text-xs"
                     >
@@ -1594,7 +1595,7 @@ export const ComplianceDashboardConsole: React.FC<ComplianceDashboardConsoleProp
                           {busy ? 'Uploading...' : 'Upload Evidence'}
                         </button>
                       </div>
-                    </form>
+                    </form></Allow>
                   )}
 
                   {packEvidence.length === 0 ? (
@@ -1869,23 +1870,23 @@ export const ComplianceDashboardConsole: React.FC<ComplianceDashboardConsoleProp
                     />
                   </div>
                   <div className="flex flex-wrap items-center justify-end gap-2">
-                    <button
+                    <Allow need="reports.view"><button
                       type="button"
                       disabled={busy}
                       onClick={() => void handleCreateRuleVersion()}
                       className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white font-semibold text-slate-700 hover:bg-slate-50"
                     >
                       Save as New Rule Version
-                    </button>
-                    <button
+                    </button></Allow>
+                    <Allow need="reports.view"><button
                       type="button"
                       disabled={busy}
                       onClick={() => void handleVerifyRule('NEEDS_VERIFICATION')}
                       className="px-3 py-1.5 rounded-lg border border-amber-300 bg-amber-50 font-semibold text-amber-900 hover:bg-amber-100"
                     >
                       Mark NEEDS_VERIFICATION
-                    </button>
-                    <button
+                    </button></Allow>
+                    <Allow need="reports.view"><button
                       type="button"
                       disabled={busy}
                       onClick={() => void handleVerifyRule('VERIFIED')}
@@ -1893,7 +1894,7 @@ export const ComplianceDashboardConsole: React.FC<ComplianceDashboardConsoleProp
                     >
                       <CheckCircle2 className="w-3.5 h-3.5" />
                       Confirm &amp; Mark VERIFIED
-                    </button>
+                    </button></Allow>
                   </div>
                 </div>
               )}
