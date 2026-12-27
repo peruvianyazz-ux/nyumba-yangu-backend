@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -669,7 +670,7 @@ export const ComplianceDashboardConsole: React.FC<ComplianceDashboardConsoleProp
 
         <div className="flex flex-wrap items-center gap-2 text-xs">
           {(data?.branches || []).length > 1 && (
-            <select
+            <MazeSelect
               value={branchId}
               onChange={(e) => setBranchId(e.target.value)}
               className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white font-semibold text-slate-700"
@@ -679,7 +680,7 @@ export const ComplianceDashboardConsole: React.FC<ComplianceDashboardConsoleProp
                   Branch: {b.name}
                 </option>
               ))}
-            </select>
+            </MazeSelect>
           )}
           <input
             type="date"
@@ -954,7 +955,7 @@ export const ComplianceDashboardConsole: React.FC<ComplianceDashboardConsoleProp
                 <label className="block font-semibold text-slate-600 mb-1">
                   Business Vertical (21)
                 </label>
-                <select
+                <MazeSelect
                   value={profVertical}
                   disabled={!capabilities.can_edit_profile}
                   onChange={(e) => setProfVertical(e.target.value)}
@@ -965,7 +966,7 @@ export const ComplianceDashboardConsole: React.FC<ComplianceDashboardConsoleProp
                       {v.id} ({v.shortLabel})
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
 
               <div>
@@ -1000,7 +1001,7 @@ export const ComplianceDashboardConsole: React.FC<ComplianceDashboardConsoleProp
 
               <div>
                 <label className="block font-semibold text-slate-600 mb-1">Legal Entity Type</label>
-                <select
+                <MazeSelect
                   value={profEntity}
                   disabled={!capabilities.can_edit_profile}
                   onChange={(e) => setProfEntity(e.target.value as ComplianceLegalEntityType)}
@@ -1011,7 +1012,7 @@ export const ComplianceDashboardConsole: React.FC<ComplianceDashboardConsoleProp
                       {opt.label}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
 
               <div>
@@ -1224,7 +1225,7 @@ export const ComplianceDashboardConsole: React.FC<ComplianceDashboardConsoleProp
                         <label className="block font-semibold text-slate-600 mb-1">
                           Licence / Registration Status
                         </label>
-                        <select
+                        <MazeSelect
                           value={packLicenceStatus}
                           disabled={!activePackEditable}
                           onChange={(e) =>
@@ -1237,7 +1238,7 @@ export const ComplianceDashboardConsole: React.FC<ComplianceDashboardConsoleProp
                               {opt.label}
                             </option>
                           ))}
-                        </select>
+                        </MazeSelect>
                       </div>
 
                       <div>
@@ -1320,7 +1321,7 @@ export const ComplianceDashboardConsole: React.FC<ComplianceDashboardConsoleProp
                               {field.required ? ' *' : ''}
                             </label>
                             {field.field_type === 'select' && field.options?.length ? (
-                              <select
+                              <MazeSelect
                                 value={packDeclaredData[field.key] || ''}
                                 disabled={!activePackEditable}
                                 onChange={(e) =>
@@ -1337,7 +1338,7 @@ export const ComplianceDashboardConsole: React.FC<ComplianceDashboardConsoleProp
                                     {o}
                                   </option>
                                 ))}
-                              </select>
+                              </MazeSelect>
                             ) : (
                               <input
                                 type={field.field_type === 'number' ? 'number' : 'text'}
@@ -1383,7 +1384,7 @@ export const ComplianceDashboardConsole: React.FC<ComplianceDashboardConsoleProp
                             Post balanced fee payment journal ({packFeeKes} KES)
                           </label>
                           {packPostGlFee && (
-                            <select
+                            <MazeSelect
                               value={packFundingAccount}
                               onChange={(e) =>
                                 setPackFundingAccount(e.target.value as '1010' | '1020' | '1030')
@@ -1393,7 +1394,7 @@ export const ComplianceDashboardConsole: React.FC<ComplianceDashboardConsoleProp
                               <option value="1030">Bank / PDQ (1030)</option>
                               <option value="1020">M-Pesa Till/Paybill (1020)</option>
                               <option value="1010">Cash in Till (1010)</option>
-                            </select>
+                            </MazeSelect>
                           )}
                         </div>
                       )}
@@ -1457,7 +1458,7 @@ export const ComplianceDashboardConsole: React.FC<ComplianceDashboardConsoleProp
                             }
                             className="px-2 py-1 rounded border border-slate-200 font-mono text-[11px] disabled:bg-slate-50"
                           />
-                          <select
+                          <MazeSelect
                             value={item.status}
                             disabled={!activePackEditable || busy}
                             onChange={(e) =>
@@ -1472,7 +1473,7 @@ export const ComplianceDashboardConsole: React.FC<ComplianceDashboardConsoleProp
                             <option value="SUBMITTED">SUBMITTED</option>
                             <option value="EXEMPT">EXEMPT</option>
                             <option value="BLOCKED">BLOCKED</option>
-                          </select>
+                          </MazeSelect>
                         </div>
                       </div>
                     ))}
@@ -1496,7 +1497,7 @@ export const ComplianceDashboardConsole: React.FC<ComplianceDashboardConsoleProp
                           <label className="block font-semibold text-slate-600 mb-1">
                             Document Type
                           </label>
-                          <select
+                          <MazeSelect
                             value={evCode}
                             onChange={(e) => setEvCode(e.target.value)}
                             className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white"
@@ -1510,7 +1511,7 @@ export const ComplianceDashboardConsole: React.FC<ComplianceDashboardConsoleProp
                               </option>
                             ))}
                             <option value="SUPPORTING_DOC">Other Supporting Document</option>
-                          </select>
+                          </MazeSelect>
                         </div>
                         <div>
                           <label className="block font-semibold text-slate-600 mb-1">
@@ -1529,7 +1530,7 @@ export const ComplianceDashboardConsole: React.FC<ComplianceDashboardConsoleProp
                           <label className="block font-semibold text-slate-600 mb-1">
                             Link to Checklist Item
                           </label>
-                          <select
+                          <MazeSelect
                             value={evChecklistId}
                             onChange={(e) => setEvChecklistId(e.target.value)}
                             className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white"
@@ -1540,7 +1541,7 @@ export const ComplianceDashboardConsole: React.FC<ComplianceDashboardConsoleProp
                                 {c.title.slice(0, 48)}
                               </option>
                             ))}
-                          </select>
+                          </MazeSelect>
                         </div>
                       </div>
 
@@ -1791,7 +1792,7 @@ export const ComplianceDashboardConsole: React.FC<ComplianceDashboardConsoleProp
                   <div className="grid grid-cols-1 sm:grid-cols-5 gap-2.5">
                     <div>
                       <label className="block font-semibold text-slate-600 mb-1">Due Cadence</label>
-                      <select
+                      <MazeSelect
                         value={verifyCadence}
                         onChange={(e) => setVerifyCadence(e.target.value as ComplianceDueCadence)}
                         className="w-full px-2 py-1.5 rounded-lg border border-slate-200 bg-white"
@@ -1801,7 +1802,7 @@ export const ComplianceDashboardConsole: React.FC<ComplianceDashboardConsoleProp
                             {c.label}
                           </option>
                         ))}
-                      </select>
+                      </MazeSelect>
                     </div>
                     <div>
                       <label className="block font-semibold text-slate-600 mb-1">

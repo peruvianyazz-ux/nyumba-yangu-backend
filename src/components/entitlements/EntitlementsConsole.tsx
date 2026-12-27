@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Award,
@@ -1058,7 +1059,7 @@ export const EntitlementsConsole: React.FC<EntitlementsConsoleProps> = ({
                       className="w-full rounded-[6px] border border-[#E2E8F0] bg-[#FFFFFF] pl-8 pr-2.5 py-2 text-xs font-mono"
                     />
                   </div>
-                  <select
+                  <MazeSelect
                     value={paymentMethod}
                     onChange={(e) => setPaymentMethod(e.target.value)}
                     aria-label="Subscription payment method"
@@ -1068,7 +1069,7 @@ export const EntitlementsConsole: React.FC<EntitlementsConsoleProps> = ({
                     <option value="bank_transfer">Bank Transfer</option>
                     <option value="card">Card / PDQ</option>
                     <option value="cash">Cash Settlement</option>
-                  </select>
+                  </MazeSelect>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 items-center">
@@ -1403,7 +1404,7 @@ export const EntitlementsConsole: React.FC<EntitlementsConsoleProps> = ({
               Effective-Dated Plan Pricing (Minor Units / Cents)
             </p>
             <div className="grid grid-cols-2 gap-2">
-              <select
+              <MazeSelect
                 value={adminPlanCode}
                 onChange={(e) => setAdminPlanCode(e.target.value)}
                 aria-label="Admin select plan to edit"
@@ -1414,7 +1415,7 @@ export const EntitlementsConsole: React.FC<EntitlementsConsoleProps> = ({
                     {p.label} ({p.plan_code})
                   </option>
                 ))}
-              </select>
+              </MazeSelect>
               <input
                 type="number"
                 value={adminSkuCap}
@@ -1562,7 +1563,7 @@ export const EntitlementsConsole: React.FC<EntitlementsConsoleProps> = ({
                 </button>
               </div>
               <div className="grid grid-cols-3 gap-2 pt-1">
-                <select
+                <MazeSelect
                   value={adminRefundInvoiceId}
                   onChange={(e) => setAdminRefundInvoiceId(e.target.value)}
                   aria-label="Invoice to refund"
@@ -1576,7 +1577,7 @@ export const EntitlementsConsole: React.FC<EntitlementsConsoleProps> = ({
                         {i.invoice_no} ({formatMinorKes(i.total_minor - i.refunded_minor)})
                       </option>
                     ))}
-                </select>
+                </MazeSelect>
                 <input
                   type="number"
                   value={adminRefundMinor}

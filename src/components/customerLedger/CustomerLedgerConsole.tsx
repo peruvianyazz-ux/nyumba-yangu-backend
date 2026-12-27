@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { t } from '../../lib/i18n';
@@ -753,7 +754,7 @@ export const CustomerLedgerConsole: React.FC<CustomerLedgerConsoleProps> = ({
               </label>
               <label className="space-y-1">
                 <span className="text-[11px] font-semibold text-slate-600">Receivables GL Account</span>
-                <select
+                <MazeSelect
                   value={custRecAcct}
                   onChange={(e) => setCustRecAcct(e.target.value)}
                   className="w-full px-2.5 py-2 rounded-lg border border-slate-200 bg-white"
@@ -763,11 +764,11 @@ export const CustomerLedgerConsole: React.FC<CustomerLedgerConsoleProps> = ({
                       {a.account_code} - {a.name}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </label>
               <label className="space-y-1">
                 <span className="text-[11px] font-semibold text-slate-600">Account Status</span>
-                <select
+                <MazeSelect
                   value={custStatus}
                   onChange={(e) => setCustStatus(e.target.value as ArCustomerStatus)}
                   className="w-full px-2.5 py-2 rounded-lg border border-slate-200 bg-white"
@@ -775,7 +776,7 @@ export const CustomerLedgerConsole: React.FC<CustomerLedgerConsoleProps> = ({
                   <option value="ACTIVE">ACTIVE</option>
                   <option value="ON_HOLD">ON_HOLD (Blocks POS Credit)</option>
                   <option value="BLOCKED">BLOCKED</option>
-                </select>
+                </MazeSelect>
               </label>
               <label className="sm:col-span-2 flex items-center gap-2 text-slate-700 font-medium">
                 <input
@@ -905,7 +906,7 @@ export const CustomerLedgerConsole: React.FC<CustomerLedgerConsoleProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-xs">
               <label className="sm:col-span-2 space-y-1">
                 <span className="text-[11px] font-semibold text-slate-600">Customer *</span>
-                <select
+                <MazeSelect
                   value={invCustomerId}
                   onChange={(e) => {
                     const id = e.target.value;
@@ -924,7 +925,7 @@ export const CustomerLedgerConsole: React.FC<CustomerLedgerConsoleProps> = ({
                       {c.name} ({c.status})
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </label>
               <label className="space-y-1">
                 <span className="text-[11px] font-semibold text-slate-600">Invoice No</span>
@@ -956,7 +957,7 @@ export const CustomerLedgerConsole: React.FC<CustomerLedgerConsoleProps> = ({
               </label>
               <label className="space-y-1">
                 <span className="text-[11px] font-semibold text-slate-600">Revenue GL</span>
-                <select
+                <MazeSelect
                   value={invRevAcct}
                   onChange={(e) => setInvRevAcct(e.target.value)}
                   className="w-full px-2.5 py-2 rounded-lg border border-slate-200 bg-white"
@@ -966,7 +967,7 @@ export const CustomerLedgerConsole: React.FC<CustomerLedgerConsoleProps> = ({
                       {a.account_code} - {a.name}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </label>
             </div>
 
@@ -1031,7 +1032,7 @@ export const CustomerLedgerConsole: React.FC<CustomerLedgerConsoleProps> = ({
                     }
                     className="col-span-2 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white font-mono"
                   />
-                  <select
+                  <MazeSelect
                     value={ln.tax_ty_cd}
                     onChange={(e) =>
                       setInvLines((prev) =>
@@ -1045,7 +1046,7 @@ export const CustomerLedgerConsole: React.FC<CustomerLedgerConsoleProps> = ({
                     <option value="C">Zero Rated (C)</option>
                     <option value="D">Non-VAT (D)</option>
                     <option value="E">8% Fuel/Spec (E)</option>
-                  </select>
+                  </MazeSelect>
                   <label className="col-span-1 flex items-center gap-1 text-[11px] text-slate-600">
                     <input
                       type="checkbox"
@@ -1165,7 +1166,7 @@ export const CustomerLedgerConsole: React.FC<CustomerLedgerConsoleProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
               <label className="sm:col-span-2 space-y-1">
                 <span className="text-[11px] font-semibold text-slate-600">Customer *</span>
-                <select
+                <MazeSelect
                   value={rcptCustomerId}
                   onChange={(e) => {
                     setRcptCustomerId(e.target.value);
@@ -1179,7 +1180,7 @@ export const CustomerLedgerConsole: React.FC<CustomerLedgerConsoleProps> = ({
                       {c.name} (Open {fmtMinorKes(c.open_balance_minor || 0)})
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </label>
               <label className="space-y-1">
                 <span className="text-[11px] font-semibold text-slate-600">Receipt Date</span>
@@ -1192,7 +1193,7 @@ export const CustomerLedgerConsole: React.FC<CustomerLedgerConsoleProps> = ({
               </label>
               <label className="space-y-1">
                 <span className="text-[11px] font-semibold text-slate-600">Payment Method</span>
-                <select
+                <MazeSelect
                   value={rcptMethod}
                   onChange={(e) =>
                     setRcptMethod(e.target.value as 'mpesa' | 'cash' | 'bank_transfer' | 'card')
@@ -1203,7 +1204,7 @@ export const CustomerLedgerConsole: React.FC<CustomerLedgerConsoleProps> = ({
                   <option value="cash">Cash Drawer (1010)</option>
                   <option value="bank_transfer">Bank Transfer (1030)</option>
                   <option value="card">Card / PDQ (1030)</option>
-                </select>
+                </MazeSelect>
               </label>
               <label className="space-y-1">
                 <span className="text-[11px] font-semibold text-slate-600">Amount Received (KES) *</span>
@@ -1354,7 +1355,7 @@ export const CustomerLedgerConsole: React.FC<CustomerLedgerConsoleProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
               <label className="space-y-1">
                 <span className="text-[11px] font-semibold text-slate-600">Note Type</span>
-                <select
+                <MazeSelect
                   value={noteType}
                   onChange={(e) => {
                     const next = e.target.value as ArNoteType;
@@ -1365,7 +1366,7 @@ export const CustomerLedgerConsole: React.FC<CustomerLedgerConsoleProps> = ({
                 >
                   <option value="CREDIT_NOTE">CREDIT_NOTE (Reduces AR)</option>
                   <option value="DEBIT_NOTE">DEBIT_NOTE (Increases AR)</option>
-                </select>
+                </MazeSelect>
               </label>
               <label className="space-y-1">
                 <span className="text-[11px] font-semibold text-slate-600">Note Date</span>
@@ -1378,7 +1379,7 @@ export const CustomerLedgerConsole: React.FC<CustomerLedgerConsoleProps> = ({
               </label>
               <label className="sm:col-span-2 space-y-1">
                 <span className="text-[11px] font-semibold text-slate-600">Customer *</span>
-                <select
+                <MazeSelect
                   value={noteCustomerId}
                   onChange={(e) => {
                     setNoteCustomerId(e.target.value);
@@ -1392,13 +1393,13 @@ export const CustomerLedgerConsole: React.FC<CustomerLedgerConsoleProps> = ({
                       {c.name}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </label>
               <label className="sm:col-span-2 space-y-1">
                 <span className="text-[11px] font-semibold text-slate-600">
                   Link Invoice (Optional)
                 </span>
-                <select
+                <MazeSelect
                   value={noteInvoiceId}
                   onChange={(e) => setNoteInvoiceId(e.target.value)}
                   className="w-full px-2.5 py-2 rounded-lg border border-slate-200 bg-white"
@@ -1411,7 +1412,7 @@ export const CustomerLedgerConsole: React.FC<CustomerLedgerConsoleProps> = ({
                         {i.invoice_no} (Bal {fmtMinorKes(i.balance_minor)})
                       </option>
                     ))}
-                </select>
+                </MazeSelect>
               </label>
               <label className="space-y-1">
                 <span className="text-[11px] font-semibold text-slate-600">Amount (KES) *</span>
@@ -1426,7 +1427,7 @@ export const CustomerLedgerConsole: React.FC<CustomerLedgerConsoleProps> = ({
               </label>
               <label className="space-y-1">
                 <span className="text-[11px] font-semibold text-slate-600">Tax Code</span>
-                <select
+                <MazeSelect
                   value={noteTaxCd}
                   onChange={(e) => setNoteTaxCd(e.target.value)}
                   className="w-full px-2.5 py-2 rounded-lg border border-slate-200 bg-white"
@@ -1435,11 +1436,11 @@ export const CustomerLedgerConsole: React.FC<CustomerLedgerConsoleProps> = ({
                   <option value="A">Exempt (A)</option>
                   <option value="C">Zero Rated (C)</option>
                   <option value="D">Non-VAT (D)</option>
-                </select>
+                </MazeSelect>
               </label>
               <label className="sm:col-span-2 space-y-1">
                 <span className="text-[11px] font-semibold text-slate-600">Counter Revenue/Contra Account</span>
-                <select
+                <MazeSelect
                   value={noteAcctCode}
                   onChange={(e) => setNoteAcctCode(e.target.value)}
                   className="w-full px-2.5 py-2 rounded-lg border border-slate-200 bg-white"
@@ -1449,7 +1450,7 @@ export const CustomerLedgerConsole: React.FC<CustomerLedgerConsoleProps> = ({
                       {a.account_code} - {a.name}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </label>
               <label className="sm:col-span-2 flex items-center gap-2 text-slate-700">
                 <input
@@ -1535,7 +1536,7 @@ export const CustomerLedgerConsole: React.FC<CustomerLedgerConsoleProps> = ({
             <div className="space-y-2.5 text-xs">
               <label className="block space-y-1">
                 <span className="text-[11px] font-semibold text-slate-600">Open Invoice *</span>
-                <select
+                <MazeSelect
                   value={woInvoiceId}
                   onChange={(e) => {
                     const id = e.target.value;
@@ -1552,7 +1553,7 @@ export const CustomerLedgerConsole: React.FC<CustomerLedgerConsoleProps> = ({
                       {fmtMinorKes(i.balance_minor)})
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </label>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <label className="space-y-1">
@@ -1578,14 +1579,14 @@ export const CustomerLedgerConsole: React.FC<CustomerLedgerConsoleProps> = ({
               </div>
               <label className="block space-y-1">
                 <span className="text-[11px] font-semibold text-slate-600">Debit Account</span>
-                <select
+                <MazeSelect
                   value={woExpAcct}
                   onChange={(e) => setWoExpAcct(e.target.value)}
                   className="w-full px-2.5 py-2 rounded-lg border border-slate-200 bg-white"
                 >
                   <option value="5250">5250 - Bad Debt &amp; ECL Provision Expense</option>
                   <option value="1150">1150 - Allowance for Expected Credit Loss (ECL)</option>
-                </select>
+                </MazeSelect>
               </label>
               <input
                 type="text"
@@ -1789,7 +1790,7 @@ export const CustomerLedgerConsole: React.FC<CustomerLedgerConsoleProps> = ({
                 </h4>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
-                <select
+                <MazeSelect
                   value={dunningFilterCustId}
                   onChange={(e) => setDunningFilterCustId(e.target.value)}
                   className="px-2.5 py-2 rounded-lg border border-slate-200 bg-white"
@@ -1800,15 +1801,15 @@ export const CustomerLedgerConsole: React.FC<CustomerLedgerConsoleProps> = ({
                       {c.name}
                     </option>
                   ))}
-                </select>
-                <select
+                </MazeSelect>
+                <MazeSelect
                   value={dunningChannel}
                   onChange={(e) => setDunningChannel(e.target.value as 'sms' | 'whatsapp_link')}
                   className="px-2.5 py-2 rounded-lg border border-slate-200 bg-white"
                 >
                   <option value="whatsapp_link">WhatsApp Link + Text</option>
                   <option value="sms">SMS Text</option>
-                </select>
+                </MazeSelect>
                 <Allow need="sales.create"><button
                   type="button"
                   disabled={busy || isReadOnlyRole}
@@ -1885,7 +1886,7 @@ export const CustomerLedgerConsole: React.FC<CustomerLedgerConsoleProps> = ({
                   onChange={(e) => setRuleMaxDays(e.target.value)}
                   className="px-2.5 py-1.5 rounded border border-slate-200 font-mono"
                 />
-                <select
+                <MazeSelect
                   value={ruleVerifStatus}
                   onChange={(e) =>
                     setRuleVerifStatus(e.target.value as 'NEEDS_VERIFICATION' | 'VERIFIED')
@@ -1894,8 +1895,8 @@ export const CustomerLedgerConsole: React.FC<CustomerLedgerConsoleProps> = ({
                 >
                   <option value="NEEDS_VERIFICATION">NEEDS_VERIFICATION</option>
                   <option value="VERIFIED">VERIFIED</option>
-                </select>
-                <select
+                </MazeSelect>
+                <MazeSelect
                   value={ruleChannel}
                   onChange={(e) => setRuleChannel(e.target.value as ArDunningChannel)}
                   className="px-2 py-1.5 rounded border border-slate-200"
@@ -1903,7 +1904,7 @@ export const CustomerLedgerConsole: React.FC<CustomerLedgerConsoleProps> = ({
                   <option value="both">both</option>
                   <option value="whatsapp_link">whatsapp_link</option>
                   <option value="sms">sms</option>
-                </select>
+                </MazeSelect>
                 <input
                   type="date"
                   value={ruleEffFrom}
@@ -1958,7 +1959,7 @@ export const CustomerLedgerConsole: React.FC<CustomerLedgerConsoleProps> = ({
           <div className="flex flex-wrap items-end gap-2.5 text-xs">
             <label className="min-w-[200px] flex-1 space-y-1">
               <span className="text-[11px] font-semibold text-slate-600">Customer</span>
-              <select
+              <MazeSelect
                 value={stmtCustomerId}
                 onChange={(e) => setStmtCustomerId(e.target.value)}
                 className="w-full px-2.5 py-2 rounded-lg border border-slate-200 bg-white"
@@ -1969,7 +1970,7 @@ export const CustomerLedgerConsole: React.FC<CustomerLedgerConsoleProps> = ({
                     {c.name}
                   </option>
                 ))}
-              </select>
+              </MazeSelect>
             </label>
             <label className="space-y-1">
               <span className="text-[11px] font-semibold text-slate-600">From</span>

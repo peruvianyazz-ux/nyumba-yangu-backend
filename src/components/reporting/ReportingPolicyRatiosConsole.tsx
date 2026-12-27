@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -525,7 +526,7 @@ export const ReportingPolicyRatiosConsole: React.FC<ReportingPolicyRatiosConsole
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
           <label className="text-[11px] font-medium text-slate-600 flex flex-col gap-1">
             <span>Legal Entity</span>
-            <select
+            <MazeSelect
               value={legalEntityId}
               onChange={(e) => {
                 setLegalEntityId(e.target.value);
@@ -539,12 +540,12 @@ export const ReportingPolicyRatiosConsole: React.FC<ReportingPolicyRatiosConsole
                   {ent.legal_name}
                 </option>
               ))}
-            </select>
+            </MazeSelect>
           </label>
 
           <label className="text-[11px] font-medium text-slate-600 flex flex-col gap-1">
             <span>Branch Filter</span>
-            <select
+            <MazeSelect
               value={branchId}
               onChange={(e) => setBranchId(e.target.value)}
               className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-900"
@@ -555,7 +556,7 @@ export const ReportingPolicyRatiosConsole: React.FC<ReportingPolicyRatiosConsole
                   {br.name} ({br.code})
                 </option>
               ))}
-            </select>
+            </MazeSelect>
           </label>
 
           <label className="text-[11px] font-medium text-slate-600 flex flex-col gap-1">
@@ -580,19 +581,19 @@ export const ReportingPolicyRatiosConsole: React.FC<ReportingPolicyRatiosConsole
 
           <label className="text-[11px] font-medium text-slate-600 flex flex-col gap-1">
             <span>Comparative Basis</span>
-            <select
+            <MazeSelect
               value={compareMode}
               onChange={(e) => setCompareMode(e.target.value as CompareMode)}
               className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-900"
             >
               <option value="PRIOR_PERIOD">Prior Period</option>
               <option value="PRIOR_YEAR">Prior Year Same Span</option>
-            </select>
+            </MazeSelect>
           </label>
 
           <label className="text-[11px] font-medium text-slate-600 flex flex-col gap-1">
             <span>IFRS 18 Presentation</span>
-            <select
+            <MazeSelect
               value={ifrs18Mode}
               onChange={(e) =>
                 setIfrs18Mode(e.target.value as 'AUTO' | 'PREVIEW_ON' | 'STANDARD_OFF')
@@ -602,7 +603,7 @@ export const ReportingPolicyRatiosConsole: React.FC<ReportingPolicyRatiosConsole
               <option value="AUTO">Policy Auto (2027-01-01+)</option>
               <option value="PREVIEW_ON">Force IFRS 18 Preview</option>
               <option value="STANDARD_OFF">Standard Pre-2027 Layout</option>
-            </select>
+            </MazeSelect>
           </label>
         </div>
 
@@ -610,7 +611,7 @@ export const ReportingPolicyRatiosConsole: React.FC<ReportingPolicyRatiosConsole
           <div className="flex flex-wrap items-center gap-3">
             <label className="inline-flex items-center gap-1.5">
               <span>Framework View Override:</span>
-              <select
+              <MazeSelect
                 value={frameworkOverride}
                 onChange={(e) =>
                   setFrameworkOverride(e.target.value as ReportingFramework | '')
@@ -621,7 +622,7 @@ export const ReportingPolicyRatiosConsole: React.FC<ReportingPolicyRatiosConsole
                 <option value="IFRS_SME">IFRS for SMEs</option>
                 <option value="FULL_IFRS">Full IFRS</option>
                 <option value="MANAGEMENT">Simple Management</option>
-              </select>
+              </MazeSelect>
             </label>
             <label className="inline-flex items-center gap-1.5">
               <span>Ratio Period Days:</span>
@@ -1027,7 +1028,7 @@ export const ReportingPolicyRatiosConsole: React.FC<ReportingPolicyRatiosConsole
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                   <label className="flex flex-col gap-1">
                     <span className="font-medium text-slate-600">Legal Entity</span>
-                    <select
+                    <MazeSelect
                       value={polEntityId}
                       onChange={(e) => setPolEntityId(e.target.value)}
                       className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white"
@@ -1037,12 +1038,12 @@ export const ReportingPolicyRatiosConsole: React.FC<ReportingPolicyRatiosConsole
                           {ent.legal_name}
                         </option>
                       ))}
-                    </select>
+                    </MazeSelect>
                   </label>
 
                   <label className="flex flex-col gap-1">
                     <span className="font-medium text-slate-600">Reporting Framework</span>
-                    <select
+                    <MazeSelect
                       value={polFramework}
                       onChange={(e) => setPolFramework(e.target.value as ReportingFramework)}
                       className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white"
@@ -1050,7 +1051,7 @@ export const ReportingPolicyRatiosConsole: React.FC<ReportingPolicyRatiosConsole
                       <option value="IFRS_SME">IFRS for SMEs</option>
                       <option value="FULL_IFRS">Full IFRS</option>
                       <option value="MANAGEMENT">Simple Management Reporting</option>
-                    </select>
+                    </MazeSelect>
                   </label>
 
                   <label className="flex flex-col gap-1">
@@ -1065,14 +1066,14 @@ export const ReportingPolicyRatiosConsole: React.FC<ReportingPolicyRatiosConsole
 
                   <label className="flex flex-col gap-1">
                     <span className="font-medium text-slate-600">Default Cash Flow Method</span>
-                    <select
+                    <MazeSelect
                       value={polCfMethod}
                       onChange={(e) => setPolCfMethod(e.target.value as CashFlowMethod)}
                       className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white"
                     >
                       <option value="INDIRECT">Indirect Method</option>
                       <option value="DIRECT">Direct Method</option>
-                    </select>
+                    </MazeSelect>
                   </label>
 
                   <label className="flex flex-col gap-1">
@@ -1110,14 +1111,14 @@ export const ReportingPolicyRatiosConsole: React.FC<ReportingPolicyRatiosConsole
 
                   <label className="flex flex-col gap-1">
                     <span className="font-medium text-slate-600">Verification Status</span>
-                    <select
+                    <MazeSelect
                       value={polVerification}
                       onChange={(e) => setPolVerification(e.target.value as VerificationStatus)}
                       className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white"
                     >
                       <option value="NEEDS_VERIFICATION">NEEDS_VERIFICATION</option>
                       <option value="VERIFIED">VERIFIED</option>
-                    </select>
+                    </MazeSelect>
                   </label>
                 </div>
 
@@ -1260,14 +1261,14 @@ export const ReportingPolicyRatiosConsole: React.FC<ReportingPolicyRatiosConsole
                       </div>
                     </div>
                     <div className="flex items-center gap-2">
-                      <select
+                      <MazeSelect
                         value={ruleVerif}
                         onChange={(e) => setRuleVerif(e.target.value as VerificationStatus)}
                         className="px-2.5 py-1.5 rounded border border-slate-200 bg-white"
                       >
                         <option value="NEEDS_VERIFICATION">NEEDS_VERIFICATION</option>
                         <option value="VERIFIED">VERIFIED</option>
-                      </select>
+                      </MazeSelect>
                       <input
                         type="text"
                         placeholder="Description / source citation"
@@ -1325,14 +1326,14 @@ export const ReportingPolicyRatiosConsole: React.FC<ReportingPolicyRatiosConsole
               required
             />
             <div className="flex items-center justify-between">
-              <select
+              <MazeSelect
                 value={noteVerif}
                 onChange={(e) => setNoteVerif(e.target.value as VerificationStatus)}
                 className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs bg-white"
               >
                 <option value="NEEDS_VERIFICATION">NEEDS_VERIFICATION</option>
                 <option value="VERIFIED">VERIFIED</option>
-              </select>
+              </MazeSelect>
               <button
                 type="submit"
                 disabled={noteSaving}

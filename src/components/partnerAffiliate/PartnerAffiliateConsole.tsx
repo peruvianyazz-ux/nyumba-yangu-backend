@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import React, { useCallback, useEffect, useState } from 'react';
 import { PasswordInput } from '../ui/PasswordInput.tsx';
 import {
@@ -513,7 +514,7 @@ export const PartnerAffiliateConsole: React.FC<PartnerAffiliateConsoleProps> = (
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <select
+          <MazeSelect
             value={selectedPartnerId}
             onChange={(e) => setSelectedPartnerId(e.target.value)}
             className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-800"
@@ -524,7 +525,7 @@ export const PartnerAffiliateConsole: React.FC<PartnerAffiliateConsoleProps> = (
                 {p.partner_code} — {p.name} ({p.listing_type})
               </option>
             ))}
-          </select>
+          </MazeSelect>
 
           <button
             type="button"
@@ -637,15 +638,15 @@ export const PartnerAffiliateConsole: React.FC<PartnerAffiliateConsoleProps> = (
                 onChange={(e) => setNewName(e.target.value)}
                 className="px-3 py-2 rounded-xl border border-slate-300"
               />
-              <select
+              <MazeSelect
                 value={newListingType}
                 onChange={(e) => setNewListingType(e.target.value as PartnerListingType)}
                 className="px-3 py-2 rounded-xl border border-slate-300"
               >
                 <option value="partner">Partner (Live-TTL Stock)</option>
                 <option value="affiliate">Affiliate (External Referral)</option>
-              </select>
-              <select
+              </MazeSelect>
+              <MazeSelect
                 value={newFeedFormat}
                 onChange={(e) => setNewFeedFormat(e.target.value as PartnerFeedFormat)}
                 className="px-3 py-2 rounded-xl border border-slate-300"
@@ -654,7 +655,7 @@ export const PartnerAffiliateConsole: React.FC<PartnerAffiliateConsoleProps> = (
                 <option value="JSON">JSON Feed</option>
                 <option value="XML">XML Feed</option>
                 <option value="NONE">No Feed (Links Only)</option>
-              </select>
+              </MazeSelect>
               <input
                 placeholder="Feed URL (https://...)"
                 value={newFeedUrl}
@@ -705,7 +706,7 @@ export const PartnerAffiliateConsole: React.FC<PartnerAffiliateConsoleProps> = (
               </label>
               <label className="space-y-1">
                 <span className="text-[11px] text-slate-500">Receipt Channel</span>
-                <select
+                <MazeSelect
                   value={newChannel}
                   onChange={(e) => setNewChannel(e.target.value as PartnerSettlementChannel)}
                   className="w-full px-3 py-1.5 rounded-xl border border-slate-300"
@@ -713,7 +714,7 @@ export const PartnerAffiliateConsole: React.FC<PartnerAffiliateConsoleProps> = (
                   <option value="mpesa">M-Pesa (1020)</option>
                   <option value="bank">Bank (1030)</option>
                   <option value="cash">Cash (1010)</option>
-                </select>
+                </MazeSelect>
               </label>
             </div>
             <button
@@ -768,7 +769,7 @@ export const PartnerAffiliateConsole: React.FC<PartnerAffiliateConsoleProps> = (
             <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2.5">
               <h4 className="text-xs font-bold text-slate-900">Effective-Dated Platform Rules</h4>
               <div className="flex flex-wrap gap-2 text-xs">
-                <select
+                <MazeSelect
                   value={ruleKey}
                   onChange={(e) => setRuleKey(e.target.value as PartnerRuleKey)}
                   className="px-2.5 py-1.5 rounded-xl border border-slate-300"
@@ -778,7 +779,7 @@ export const PartnerAffiliateConsole: React.FC<PartnerAffiliateConsoleProps> = (
                   <option value="PARTNER_COMMISSION_TAX_APPLICABLE">Output VAT Applicable (0/1)</option>
                   <option value="PARTNER_SYNC_MAX_ITEMS_PER_RUN">Max Feed Items/Run</option>
                   <option value="PARTNER_IMAGE_SYNC_MAX_PER_RUN">Max R2 Images/Run</option>
-                </select>
+                </MazeSelect>
                 <input
                   type="number"
                   min={0}
@@ -786,14 +787,14 @@ export const PartnerAffiliateConsole: React.FC<PartnerAffiliateConsoleProps> = (
                   onChange={(e) => setRuleValue(e.target.value)}
                   className="w-20 px-2.5 py-1.5 rounded-xl border border-slate-300"
                 />
-                <select
+                <MazeSelect
                   value={ruleStatus}
                   onChange={(e) => setRuleStatus(e.target.value as 'VERIFIED' | 'NEEDS_VERIFICATION')}
                   className="px-2.5 py-1.5 rounded-xl border border-slate-300"
                 >
                   <option value="VERIFIED">VERIFIED</option>
                   <option value="NEEDS_VERIFICATION">NEEDS_VERIFICATION</option>
-                </select>
+                </MazeSelect>
                 <button
                   type="button"
                   disabled={busy}
@@ -844,7 +845,7 @@ export const PartnerAffiliateConsole: React.FC<PartnerAffiliateConsoleProps> = (
                 Catalogue Feed Import (CSV / JSON / XML) {activePartner ? `· ${activePartner.partner_code}` : ''}
               </h4>
               <div className="flex flex-wrap gap-2 text-xs">
-                <select
+                <MazeSelect
                   value={feedImportFormat}
                   onChange={(e) => setFeedImportFormat(e.target.value as 'CSV' | 'JSON' | 'XML')}
                   className="px-2.5 py-1.5 rounded-xl border border-slate-300"
@@ -852,7 +853,7 @@ export const PartnerAffiliateConsole: React.FC<PartnerAffiliateConsoleProps> = (
                   <option value="CSV">CSV</option>
                   <option value="JSON">JSON</option>
                   <option value="XML">XML</option>
-                </select>
+                </MazeSelect>
                 <button
                   type="button"
                   onClick={() => {
@@ -1025,14 +1026,14 @@ export const PartnerAffiliateConsole: React.FC<PartnerAffiliateConsoleProps> = (
                 onChange={(e) => setSchedFixedMinor(e.target.value)}
                 className="px-3 py-1.5 rounded-xl border border-slate-300"
               />
-              <select
+              <MazeSelect
                 value={schedVerified}
                 onChange={(e) => setSchedVerified(e.target.value as 'VERIFIED' | 'NEEDS_VERIFICATION')}
                 className="px-3 py-1.5 rounded-xl border border-slate-300"
               >
                 <option value="VERIFIED">VERIFIED</option>
                 <option value="NEEDS_VERIFICATION">NEEDS_VERIFICATION</option>
-              </select>
+              </MazeSelect>
               <button
                 type="submit"
                 disabled={busy || !activePartner}
@@ -1162,14 +1163,14 @@ export const PartnerAffiliateConsole: React.FC<PartnerAffiliateConsoleProps> = (
             <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2.5 text-xs">
               <div className="flex items-center justify-between">
                 <h4 className="font-bold text-slate-900">Manual Partner Report Import</h4>
-                <select
+                <MazeSelect
                   value={reportFormat}
                   onChange={(e) => setReportFormat(e.target.value as 'CSV' | 'JSON')}
                   className="px-2.5 py-1 rounded-xl border border-slate-300"
                 >
                   <option value="CSV">CSV</option>
                   <option value="JSON">JSON</option>
-                </select>
+                </MazeSelect>
               </div>
               <textarea
                 rows={3}
@@ -1272,14 +1273,14 @@ export const PartnerAffiliateConsole: React.FC<PartnerAffiliateConsoleProps> = (
                 placeholder="Statement Ref"
                 className="px-3 py-1.5 rounded-xl border border-slate-300"
               />
-              <select
+              <MazeSelect
                 value={reconFormat}
                 onChange={(e) => setReconFormat(e.target.value as 'CSV' | 'JSON')}
                 className="px-3 py-1.5 rounded-xl border border-slate-300"
               >
                 <option value="CSV">CSV</option>
                 <option value="JSON">JSON</option>
-              </select>
+              </MazeSelect>
               <button
                 type="button"
                 disabled={busy || !activePartner || !reconPayload.trim()}
@@ -1302,7 +1303,7 @@ export const PartnerAffiliateConsole: React.FC<PartnerAffiliateConsoleProps> = (
             <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-2.5 text-xs">
               <h4 className="font-bold text-slate-900">Monthly Reconciliations</h4>
               <div className="flex gap-2">
-                <select
+                <MazeSelect
                   value={settleChannel}
                   onChange={(e) => setSettleChannel(e.target.value as PartnerSettlementChannel)}
                   className="px-2.5 py-1 rounded-xl border border-slate-300"
@@ -1310,7 +1311,7 @@ export const PartnerAffiliateConsole: React.FC<PartnerAffiliateConsoleProps> = (
                   <option value="mpesa">M-Pesa (1020)</option>
                   <option value="bank">Bank (1030)</option>
                   <option value="cash">Cash (1010)</option>
-                </select>
+                </MazeSelect>
                 <input
                   placeholder="Receipt Ref (e.g. MPESA_REF)"
                   value={settleRef}

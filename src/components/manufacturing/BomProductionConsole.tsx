@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
@@ -338,7 +339,7 @@ export const BomProductionConsole: React.FC<BomProductionConsoleProps> = ({
             >
               <div className="md:col-span-2">
                 <label className="block text-[11px] font-semibold text-slate-600 mb-1">BOM Recipe</label>
-                <select
+                <MazeSelect
                   value={poBomId}
                   onChange={(e) => setPoBomId(e.target.value)}
                   className="w-full rounded-lg border border-slate-200 px-2.5 py-2 text-xs"
@@ -349,7 +350,7 @@ export const BomProductionConsole: React.FC<BomProductionConsoleProps> = ({
                       {b.bom_code} · {b.name} ({b.finished_sku_name})
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
               <div>
                 <label className="block text-[11px] font-semibold text-slate-600 mb-1">Planned Qty</label>
@@ -513,7 +514,7 @@ export const BomProductionConsole: React.FC<BomProductionConsoleProps> = ({
               </div>
               <div>
                 <label className="block text-[11px] font-semibold text-slate-600 mb-1">Finished SKU</label>
-                <select
+                <MazeSelect
                   value={fgSkuId}
                   onChange={(e) => setFgSkuId(e.target.value)}
                   className="w-full rounded-lg border border-slate-200 px-2.5 py-2 text-xs"
@@ -521,11 +522,11 @@ export const BomProductionConsole: React.FC<BomProductionConsoleProps> = ({
                   {skus.map((s) => (
                     <option key={s.id} value={s.id}>{s.name}</option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
               <div>
                 <label className="block text-[11px] font-semibold text-slate-600 mb-1">Raw Material SKU</label>
-                <select
+                <MazeSelect
                   value={rawSkuId}
                   onChange={(e) => setRawSkuId(e.target.value)}
                   className="w-full rounded-lg border border-slate-200 px-2.5 py-2 text-xs"
@@ -533,7 +534,7 @@ export const BomProductionConsole: React.FC<BomProductionConsoleProps> = ({
                   {skus.map((s) => (
                     <option key={s.id} value={s.id}>{s.name}</option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
               <div>
                 <label className="block text-[11px] font-semibold text-slate-600 mb-1">Qty / Unit</label>
