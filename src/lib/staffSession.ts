@@ -1,4 +1,4 @@
-// Holds the short-lived staff token the server issues after a cashier PIN (or an owner "lock to cashier").
+// Holds the short-lived staff token the server issues after a staff company ID/password sign-in (including the owner).
 // Kept in sessionStorage (this tab only, gone when the tab closes) so a page reload while the till is
 // locked keeps working. The token is bound to the owner's login session on the server and only ever
 // carries that staff member's own permissions.
