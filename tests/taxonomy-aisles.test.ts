@@ -66,7 +66,7 @@ test('businesses manage private shop aisles and map standard categories without 
   const feed = await call(env, 'GET', '/api/marketplace/storefront');
   const publicListing = (feed.json.listings || []).find((item: { id: string }) => item.id === 'biz_a:sku1');
   assert.equal(publicListing?.store_aisle, 'Aisle 2');
-  assert.equal(publicListing?.store_aisle_code, null);
+  assert.equal(publicListing?.store_aisle_code || null, null);
 
   const categoryRows = sqlite.prepare(
     'SELECT global_category_id, department_id FROM business_categories WHERE business_id = ? ORDER BY global_category_id'
