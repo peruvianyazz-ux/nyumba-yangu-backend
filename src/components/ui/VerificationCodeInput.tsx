@@ -1,15 +1,35 @@
-import React, { useRef } from 'react';
+import React, { useEffect, useRef } from 'react';
 export function normalizeVerificationCode(value: string): string {
   return String(value ?? '').replace(/\D+/g, '').slice(0, 6);
 }
 interface VerificationCodeInputProps {
   value: string; onChange: (value: string) => void; label: string;
-  disabled?: boolean; autoFocus?: boolean; inputClassName?: string;
+  disabled?: boolean; autoFocus?: boolean; inputClassName?: string; invalid?: boolean;
 }
 /** Six individually focusable code cells with paste, OTP autofill and keyboard navigation. */
-export function VerificationCodeInput({ value, onChange, label, disabled = false, autoFocus = false, inputClassName = '' }: VerificationCodeInputProps) {
+export function VerificationCodeInput({ value, onChange, label, disabled = false, autoFocus = false, inputClassName = '', invalid = false }: VerificationCodeInputProps) {
   const refs = useRef<Array<HTMLInputElement | null>>([]);
   const code = normalizeVerificationCode(value);
+  const previousCode = useRef(code);
+  const groupRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    for (let i = 0; i < 6; i += 1) {
+      if (code[i] && code[i] !== previousCode.current[i]) {
+        refs.current[i]?.animate(
+          [{ transform: 'scale(1)' }, { transform: 'scale(1.09)' }, { transform: 'scale(1)' }],
+          { duration: 210, easing: 'cubic-bezier(.2,.8,.2,1)' }
+        );
+      }
+    }
+    previousCode.current = code;
+  }, [code]);
+  useEffect(() => {
+    if (!invalid || !groupRef.current) return;
+    groupRef.current.animate(
+      [{ transform: 'translateX(0)' }, { transform: 'translateX(-6px)' }, { transform: 'translateX(6px)' }, { transform: 'translateX(-4px)' }, { transform: 'translateX(4px)' }, { transform: 'translateX(0)' }],
+      { duration: 360, easing: 'ease-in-out' }
+    );
+  }, [invalid]);
   const focusAt = (index: number) => refs.current[Math.max(0, Math.min(5, index))]?.focus();
   const handleChange = (index: number, raw: string) => {
     const digits = normalizeVerificationCode(raw);
@@ -24,7 +44,7 @@ export function VerificationCodeInput({ value, onChange, label, disabled = false
     event.preventDefault(); onChange(pasted); focusAt(Math.min(pasted.length, 5));
   };
   return (
-    <div role="group" aria-label={label} className="grid w-full max-w-[28rem] grid-cols-6 gap-1.5 sm:gap-2">
+    <div ref={groupRef} role="group" aria-label={label} aria-invalid={invalid || undefined} className="grid w-full max-w-[28rem] grid-cols-6 gap-1.5 sm:gap-2">
       {Array.from({ length: 6 }, (_, index) => (
         <input key={index} ref={(element) => { refs.current[index] = element; }}
           type="text" inputMode="numeric" pattern="[0-9]*" maxLength={index === 0 ? 6 : 1}
@@ -37,7 +57,7 @@ export function VerificationCodeInput({ value, onChange, label, disabled = false
             else if (event.key === 'ArrowLeft' && index > 0) { event.preventDefault(); focusAt(index - 1); }
             else if (event.key === 'ArrowRight' && index < 5) { event.preventDefault(); focusAt(index + 1); }
           }}
-          className={`h-12 min-w-0 w-full rounded-xl border text-center font-mono text-xl font-semibold tabular-nums focus:outline-none focus:ring-2 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60 sm:h-14 sm:text-2xl ${inputClassName || 'border-[var(--maze-border)] bg-[var(--maze-surface)] text-[var(--maze-text)] focus-visible:ring-[var(--maze-accent)]'}`}
+          className={`h-12 min-w-0 w-full rounded-xl border border-transparent text-center font-mono text-xl font-semibold tabular-nums outline-none focus:outline-none focus:ring-0 focus-visible:ring-0 focus:border-transparent disabled:cursor-not-allowed disabled:opacity-60 sm:h-14 sm:text-2xl ${invalid ? 'bg-red-500/15 text-red-100' : (inputClassName || 'bg-[var(--maze-surface)] text-[var(--maze-text)]')}`}
         />
       ))}
     </div>
