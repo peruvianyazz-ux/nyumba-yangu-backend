@@ -6,6 +6,7 @@ import { t, UI_VOCABULARY_EN } from '../../lib/i18n.ts';
 import {
   COMPANY_ID_PATTERN,
   companyLoginMessageKey,
+  formatCompanyIdInput,
   shouldLockToCounter,
   validateCompanyLogin,
 } from './roleSignInModel.ts';
@@ -23,6 +24,14 @@ describe('validateCompanyLogin', () => {
     assert.deepEqual(validateCompanyLogin({ companyId: 'CAS-P3', password: 'x' }), { ok: false, messageKey: 'signin.error.company_id' });
     assert.deepEqual(validateCompanyLogin({ companyId: 'CAS-P0O', password: 'x' }), { ok: false, messageKey: 'signin.error.company_id' });
     assert.deepEqual(validateCompanyLogin({ companyId: 'CAS-P34', password: '' }), { ok: false, messageKey: 'signin.error.password' });
+  });
+
+  it('inserts the company ID hyphen while typing or pasting', () => {
+    assert.equal(formatCompanyIdInput('abc'), 'ABC');
+    assert.equal(formatCompanyIdInput('abcd'), 'ABC-D');
+    assert.equal(formatCompanyIdInput('abc-def'), 'ABC-DEF');
+    assert.equal(formatCompanyIdInput('abc d-ef99'), 'ABC-DEF');
+    assert.equal(formatCompanyIdInput('abc-0o1def'), 'ABC-01D');
   });
 
   it('builds the exact company-login body, trimmed and upper-cased, password untouched', () => {
