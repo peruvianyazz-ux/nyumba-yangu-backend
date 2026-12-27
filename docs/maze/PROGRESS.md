@@ -1013,3 +1013,8 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Done: removed Maze-owned Scandinavian-specific UI comments and the obsolete test assertion. Upstream design libraries and their original content remain unchanged; AGENTS.md already permits unrestricted creative use and combination of the imported libraries.
 - Protected: no authentication logic, permissions, routes, API contracts, database schema, migrations, dependencies or deployment configuration changed.
 - CI caught an incorrect relative import in AdminFullConsole; corrected it. Final automated tests, lint/typecheck, production build and Worker dry run are awaiting CI on the updated branch head; responsive browser review NOT RUN in this environment.
+
+## Role-based UI fit (27 Dec 2026, branch fix/role-ui-fit)
+- Done: hid remaining unpermitted shortcuts, quick actions and sale/dispatch/ad/eTIMS/M-Pesa/upgrade controls in BusinessApp; staff on a tab they cannot open move to the first one they can; button rows and the mobile bar now share the freed width (.maze-fit). No font sizes changed.
+- Files: src/components/BusinessApp.tsx, src/index.css, src/shared/orgRbac/uiAccess.ts, tests/ui-access.test.ts.
+- Open: vertical consoles and ERP panel internals not audited; browser check NOT RUN; offline staff still see permission-gated shortcuts hidden (existing fail-closed behaviour).

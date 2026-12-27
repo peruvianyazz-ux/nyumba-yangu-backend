@@ -401,7 +401,7 @@ import type { MazeBusinessTab } from '../lib/globalSearch.ts';
 import { VISUAL_BANNERS } from '../lib/visualAssets.ts';
 import { clearStaffToken, setStaffToken, STAFF_TOKEN_INVALID_EVENT, loadStaffToken } from '../lib/staffSession.ts';
 import { useCan } from '../hooks/useCan.ts';
-import { UI_PERMISSIONS } from '../shared/orgRbac/uiAccess.ts';
+import { QUICK_ACTION_PERMISSIONS, UI_PERMISSIONS } from '../shared/orgRbac/uiAccess.ts';
 
 type BizTab = 'purchases' | 'inventory' | 'sales' | 'market' | 'b2b_inbox' | 'summary' | 'erp' | 'more';
 
@@ -1099,6 +1099,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     summary: 'summary',
     erp: 'erp',
   };
+  // First workspace this person may open; undefined while permissions are still loading.
+  const fallbackTab = (['sales', 'purchases', 'inventory', 'erp', 'summary'] as const).find((id) =>
+    can(UI_PERMISSIONS[id])
+  );
   const isTabPermissionAllowed = (id: BizTab) => {
     const permission = TAB_PERMISSION[id];
     return !permission || can(UI_PERMISSIONS[permission]);
@@ -1355,10 +1359,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       setTab('sales');
     } else if (isReadOnlyFinanceRole && tab !== 'erp' && tab !== 'summary') {
       setTab('erp');
-    } else if ((tab === 'summary' && !canSummary) || (tab === 'market' && !canMarket)) {
-      setTab('inventory');
+    } else if (fallbackTab && tab !== 'more' && !isTabPermissionAllowed(tab)) {
+      setTab(fallbackTab);
     }
-  }, [isCashierLocked, isReadOnlyFinanceRole, tab, canSummary, canMarket]);
+  }, [isCashierLocked, isReadOnlyFinanceRole, tab, fallbackTab, isTabPermissionAllowed]);
 
   const [vendorAds, setVendorAds] = useState<SponsoredAd[]>([]);
   const [pos, setPos] = useState<PosConnectorStatus>({
@@ -1966,6 +1970,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     const base = getBusinessVertical(activeVerticalId);
     return brandPrimary ? { ...base, theme: { ...base.theme, primaryHex: brandPrimary } } : base;
   }, [activeVerticalId, brandPrimary]);
+  const quickActions = (vertical.quickActions ?? []).filter((qa) =>
+    QUICK_ACTION_PERMISSIONS[qa.kind].every(can)
+  );
   const isWholesalerOrSupplier = useMemo(
     () =>
       activeVerticalId === 'Wholesalers & Distributors' ||
@@ -8681,35 +8688,39 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:flex lg:flex-wrap items-stretch lg:items-center gap-2 w-full lg:w-auto shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => selectTab('sales')}
-                    style={{
-                      backgroundColor: tab === 'sales' ? vertical.theme.primaryHex : 'var(--brand-2, #0F5132)',
-                    }}
-                    className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-[8px] text-xs font-semibold text-white hover:opacity-95 min-h-[40px] min-w-0 transition-opacity"
-                  >
-                    <ShoppingBag className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">{navLabels.sales}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => selectTab('purchases')}
-                    className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-[8px] text-xs font-semibold min-h-[40px] min-w-0 border transition-colors ${
-                      tab === 'purchases'
-                        ? 'bg-[#0F5132] border-[#0F5132] text-white'
-                        : 'bg-[#FFFFFF] border-[#E5E7EB] text-[#111827] hover:bg-[#F6F6F4]'
-                    }`}
-                  >
-                    <Receipt className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">{navLabels.purchases}</span>
-                    {(pendingReceiveOrders.length > 0 || shortFollowupOrders.length > 0) && (
-                      <span className="ml-0.5 px-1.5 py-0.5 rounded-[4px] bg-[#E85D04] text-white text-[10px] font-mono font-semibold tabular-nums shrink-0">
-                        {pendingReceiveOrders.length + shortFollowupOrders.length}
-                      </span>
-                    )}
-                  </button>
+                <div className="maze-fit maze-fit-inline items-stretch lg:items-center gap-2 w-full lg:w-auto shrink-0">
+                  {can(UI_PERMISSIONS.sales) && (
+                    <button
+                      type="button"
+                      onClick={() => selectTab('sales')}
+                      style={{
+                        backgroundColor: tab === 'sales' ? vertical.theme.primaryHex : 'var(--brand-2, #0F5132)',
+                      }}
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-[8px] text-xs font-semibold text-white hover:opacity-95 min-h-[40px] min-w-0 transition-opacity"
+                    >
+                      <ShoppingBag className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">{navLabels.sales}</span>
+                    </button>
+                  )}
+                  {can(UI_PERMISSIONS.purchases) && (
+                    <button
+                      type="button"
+                      onClick={() => selectTab('purchases')}
+                      className={`inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-[8px] text-xs font-semibold min-h-[40px] min-w-0 border transition-colors ${
+                        tab === 'purchases'
+                          ? 'bg-[#0F5132] border-[#0F5132] text-white'
+                          : 'bg-[#FFFFFF] border-[#E5E7EB] text-[#111827] hover:bg-[#F6F6F4]'
+                      }`}
+                    >
+                      <Receipt className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">{navLabels.purchases}</span>
+                      {(pendingReceiveOrders.length > 0 || shortFollowupOrders.length > 0) && (
+                        <span className="ml-0.5 px-1.5 py-0.5 rounded-[4px] bg-[#E85D04] text-white text-[10px] font-mono font-semibold tabular-nums shrink-0">
+                          {pendingReceiveOrders.length + shortFollowupOrders.length}
+                        </span>
+                      )}
+                    </button>
+                  )}
                   {canMarket && (
                     <button
                       type="button"
@@ -8720,20 +8731,20 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       <span className="truncate">{navLabels.market}</span>
                     </button>
                   )}
-                  {(isWholesalerOrSupplier || incomingB2bOrders.length > 0) && (
-                    <button
-                      type="button"
-                      onClick={() => selectTab('b2b_inbox')}
-                      className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-[8px] border border-[#E5E7EB] bg-[#FFFFFF] text-[#111827] text-xs font-semibold hover:bg-[#F6F6F4] min-h-[40px] min-w-0 transition-colors"
-                    >
-                      <Inbox className="w-3.5 h-3.5 text-[#0F5132] shrink-0" />
-                      <span className="truncate">Incoming B2B Orders</span>
-                      {incomingB2bUnreadCount > 0 && (
-                        <span className="ml-0.5 px-1.5 py-0.5 rounded-[4px] bg-[#E85D04] text-white text-[10px] font-mono font-semibold tabular-nums shrink-0">
-                          {incomingB2bUnreadCount}
-                        </span>
-                      )}
-                    </button>
+                  {(isWholesalerOrSupplier || incomingB2bOrders.length > 0) && can(UI_PERMISSIONS.b2bInbox) && (
+                      <button
+                        type="button"
+                        onClick={() => selectTab('b2b_inbox')}
+                        className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-[8px] border border-[#E5E7EB] bg-[#FFFFFF] text-[#111827] text-xs font-semibold hover:bg-[#F6F6F4] min-h-[40px] min-w-0 transition-colors"
+                      >
+                        <Inbox className="w-3.5 h-3.5 text-[#0F5132] shrink-0" />
+                        <span className="truncate">Incoming B2B Orders</span>
+                        {incomingB2bUnreadCount > 0 && (
+                          <span className="ml-0.5 px-1.5 py-0.5 rounded-[4px] bg-[#E85D04] text-white text-[10px] font-mono font-semibold tabular-nums shrink-0">
+                            {incomingB2bUnreadCount}
+                          </span>
+                        )}
+                      </button>
                   )}
                 </div>
               </div>
@@ -8742,8 +8753,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
             {/* Category Quick Actions Strip */}
             {!isCashierLocked &&
               (tab === 'inventory' || tab === 'purchases' || tab === 'sales') &&
-              vertical.quickActions &&
-              vertical.quickActions.length > 0 && (
+              quickActions.length > 0 && (
                 <section
                   aria-label="Category quick actions"
                   className="bg-[#FFFFFF] border border-[#E5E7EB] rounded-[8px] p-3 sm:p-4 space-y-2.5"
@@ -8753,8 +8763,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       {vertical.shortLabel} Quick Actions
                     </h3>
                   </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-                    {vertical.quickActions.map((qa) => {
+                  <div className="maze-fit maze-fit-wide gap-2.5">
+                    {quickActions.map((qa) => {
                       const isPrimary = qa.accent === 'primary';
                       const isAmber = qa.accent === 'amber';
                       return (
@@ -10284,15 +10294,17 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                 >
                                   Edit
                                 </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleDeleteDispatch(d.id)}
-                                  disabled={saving}
-                                  aria-label={`Delete dispatch ${d.vehicle_plate}`}
-                                  className="p-1.5 rounded-lg border border-slate-300 bg-white text-slate-400 hover:text-[#D92B2B]"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
+                                {can('purchases.create') && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteDispatch(d.id)}
+                                    disabled={saving}
+                                    aria-label={`Delete dispatch ${d.vehicle_plate}`}
+                                    className="p-1.5 rounded-lg border border-slate-300 bg-white text-slate-400 hover:text-[#D92B2B]"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
                               </div>
                             </div>
                           );
@@ -11180,8 +11192,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     {!effectiveEntitlements.exempt &&
                       (effectiveEntitlements.near_sku_cap ||
                         effectiveEntitlements.at_sku_cap ||
-                        skuQuotaWarning) && (
-                        <button
+                        skuQuotaWarning) && can(UI_PERMISSIONS.subscription) && (
+<button
                           type="button"
                           onClick={() => selectTab('more')}
                           className="px-3 py-1 rounded-lg bg-slate-900 text-white text-[11px] font-bold hover:bg-slate-800 shrink-0"
@@ -11195,13 +11207,15 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-[#D92B2B] flex flex-wrap items-center justify-between gap-2">
                       <span className="font-medium">{skuQuotaWarning}</span>
                       <div className="flex items-center gap-2">
-                        <button
+                        {can(UI_PERMISSIONS.subscription) && (
+<button
                           type="button"
                           onClick={() => selectTab('more')}
                           className="px-2.5 py-1 rounded-lg bg-[#D92B2B] text-white text-[11px] font-bold hover:opacity-90"
                         >
                           View Plans
                         </button>
+)}
                         <button
                           type="button"
                           onClick={() => setSkuQuotaWarning(null)}
@@ -13016,15 +13030,15 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                         >
                           {saleCartSummary.itemCount} queued · 1 Receipt Checkout
                         </span>
-                        {etimsConfig.mode !== 'disabled' && (
-                          <button
-                            type="button"
-                            onClick={() => !isCashierLocked && setShowEtimsModal(true)}
-                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[4px] border border-[#A7F3D0] bg-[#ECFDF5] text-[#0F5132] text-[11px] font-semibold"
-                          >
-                            <QrCode className="w-3 h-3" />
-                            KRA eTIMS {etimsConfig.mode.toUpperCase()}
-                          </button>
+                        {etimsConfig.mode !== 'disabled' && can(UI_PERMISSIONS.etims) && (
+                            <button
+                              type="button"
+                              onClick={() => !isCashierLocked && setShowEtimsModal(true)}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-[4px] border border-[#A7F3D0] bg-[#ECFDF5] text-[#0F5132] text-[11px] font-semibold"
+                            >
+                              <QrCode className="w-3 h-3" />
+                              KRA eTIMS {etimsConfig.mode.toUpperCase()}
+                            </button>
                         )}
                       </div>
                       <p className="text-xs text-slate-500 mt-0.5">
@@ -13032,7 +13046,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       </p>
                     </div>
                     <div className="flex items-center gap-2">
-                      {!isCashierLocked && (
+                      {!isCashierLocked && can(UI_PERMISSIONS.etims) && (
                         <button
                           type="button"
                           onClick={() => setShowEtimsModal(true)}
@@ -13961,13 +13975,15 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                           ? `Shop ${darajaConfig.shortcode_type.toUpperCase()}: ${darajaConfig.shortcode} (Add Daraja API keys for 1-tap STK Push)`
                                           : 'Connect your shop M-Pesa Till / Paybill or Daraja STK'}
                                   </span>
-                                  <button
+                                  {can(UI_PERMISSIONS.mpesa) && (
+<button
                                     type="button"
                                     onClick={() => setDarajaModalOpen(true)}
                                     className="px-2.5 py-1 rounded-lg border border-[#BCE6C6] bg-white text-[#248F3B] font-semibold hover:bg-[#ECF9F0]"
                                   >
                                     {darajaConfig.configured ? 'Daraja Settings' : 'M-Pesa / Daraja Setup'}
                                   </button>
+)}
                                 </div>
 
                                 {effectiveEntitlements.feature_gates?.daraja_stk_push &&
@@ -14479,13 +14495,15 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                         <QrCode className="w-3 h-3" />
                                         {qrLoading ? 'Generating...' : 'Live M-Pesa QR'}
                                       </button>
-                                      <button
+                                      {can(UI_PERMISSIONS.mpesa) && (
+<button
                                         type="button"
                                         onClick={() => setDarajaModalOpen(true)}
                                         className="px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-[11px] font-semibold text-slate-700"
                                       >
                                         M-Pesa QR Setup
                                       </button>
+)}
                                     </div>
                                   </div>
                                 </div>
@@ -15487,14 +15505,14 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                   >
                                     Receipt
                                   </button>
-                                  {!isCashierLocked && s.rcpt_ty_cd !== 'R' && (
-                                    <button
-                                      type="button"
-                                      onClick={() => setCreditNoteTarget(buildReceiptForSale(s))}
-                                      className="px-2.5 py-1.5 rounded-lg border border-amber-300 bg-amber-50 text-xs font-semibold text-amber-900"
-                                    >
-                                      Credit Note
-                                    </button>
+                                  {!isCashierLocked && s.rcpt_ty_cd !== 'R' && can('sales.void') && (
+                                      <button
+                                        type="button"
+                                        onClick={() => setCreditNoteTarget(buildReceiptForSale(s))}
+                                        className="px-2.5 py-1.5 rounded-lg border border-amber-300 bg-amber-50 text-xs font-semibold text-amber-900"
+                                      >
+                                        Credit Note
+                                      </button>
                                   )}
                                   {!isCashierLocked && !isFiscalLocked && (
                                     <>
@@ -15726,14 +15744,14 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                       >
                                         Receipt
                                       </button>
-                                      {!isCashierLocked && s.rcpt_ty_cd !== 'R' && (
-                                        <button
-                                          type="button"
-                                          onClick={() => setCreditNoteTarget(buildReceiptForSale(s))}
-                                          className="px-2 py-1 rounded-xl border border-amber-300 bg-amber-50 text-xs font-semibold text-amber-900 hover:bg-amber-100"
-                                        >
-                                          Credit Note
-                                        </button>
+                                      {!isCashierLocked && s.rcpt_ty_cd !== 'R' && can('sales.void') && (
+                                          <button
+                                            type="button"
+                                            onClick={() => setCreditNoteTarget(buildReceiptForSale(s))}
+                                            className="px-2 py-1 rounded-xl border border-amber-300 bg-amber-50 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+                                          >
+                                            Credit Note
+                                          </button>
                                       )}
                                       {!isCashierLocked && !isFiscalLocked && (
                                         <>
@@ -16450,14 +16468,16 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                   Draft saved — finish on Maze® Web
                                 </span>
                               )}
-                              <button
-                                type="button"
-                                disabled={saving}
-                                onClick={() => handleDeleteVendorAd(ad.id)}
-                                className="px-2.5 py-1 rounded-lg border border-red-200 bg-white text-[#D92B2B] text-[11px] font-semibold hover:bg-red-50 ml-auto"
-                              >
-                                Delete
-                              </button>
+                              {can('purchases.create') && (
+                                <button
+                                  type="button"
+                                  disabled={saving}
+                                  onClick={() => handleDeleteVendorAd(ad.id)}
+                                  className="px-2.5 py-1 rounded-lg border border-red-200 bg-white text-[#D92B2B] text-[11px] font-semibold hover:bg-red-50 ml-auto"
+                                >
+                                  Delete
+                                </button>
+                              )}
                             </div>
                           </div>
                         );
@@ -17079,7 +17099,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                             Unfiscalized: <strong>{bizSummary.tax.unfiscalized_count}</strong>
                           </p>
                         </div>
-                        <button
+                        {can(UI_PERMISSIONS.etims) && (
+<button
                           type="button"
                           onClick={() => setShowEtimsModal(true)}
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50"
@@ -17087,6 +17108,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           <Settings className="w-3.5 h-3.5" />
                           Configure KRA eTIMS
                         </button>
+)}
                       </div>
 
                       <div className="maze-bento-grid">
@@ -18177,7 +18199,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
             )}
 
             {/* ACCOUNTING, IFRS DOUBLE-ENTRY ERP, KRA TAX JAR & AFFILIATE STOREFRONT */}
-            {tab === 'erp' && !isCashierLocked && (
+            {tab === 'erp' && !isCashierLocked && can(UI_PERMISSIONS.staff) && (
               <StaffRolesCard
                 staff={staff}
                 actorRole={actorRole}
@@ -18311,27 +18333,31 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   <h3 className="text-xs font-semibold uppercase tracking-wide text-[#64748B] px-0.5">
                     Quick Shortcuts
                   </h3>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() => selectTab('sales')}
-                      style={{ backgroundColor: vertical.theme.primaryHex }}
-                      className="rounded-[8px] px-3.5 py-3 text-left text-white hover:opacity-95 transition-opacity flex items-center gap-2.5 min-h-[54px]"
-                    >
-                      <ShoppingBag className="w-4 h-4 shrink-0" />
-                      <span className="text-xs font-semibold leading-tight">Quick POS</span>
-                    </button>
+                  <div className="maze-fit gap-2.5">
+                    {can(UI_PERMISSIONS.sales) && (
+                      <button
+                        type="button"
+                        onClick={() => selectTab('sales')}
+                        style={{ backgroundColor: vertical.theme.primaryHex }}
+                        className="rounded-[8px] px-3.5 py-3 text-left text-white hover:opacity-95 transition-opacity flex items-center gap-2.5 min-h-[54px]"
+                      >
+                        <ShoppingBag className="w-4 h-4 shrink-0" />
+                        <span className="text-xs font-semibold leading-tight">Quick POS</span>
+                      </button>
+                    )}
 
-                    <button
-                      type="button"
-                      onClick={() => selectTab('inventory')}
-                      className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] px-3.5 py-3 text-left transition-colors flex items-center gap-2.5 min-h-[54px]"
-                    >
-                      <Package className="w-4 h-4 shrink-0" style={{ color: vertical.theme.primaryHex }} />
-                      <span className="text-xs font-semibold text-[#0F172A] leading-tight">
-                        {vertical.gridLabel} Stock
-                      </span>
-                    </button>
+                    {can(UI_PERMISSIONS.inventory) && (
+                      <button
+                        type="button"
+                        onClick={() => selectTab('inventory')}
+                        className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] px-3.5 py-3 text-left transition-colors flex items-center gap-2.5 min-h-[54px]"
+                      >
+                        <Package className="w-4 h-4 shrink-0" style={{ color: vertical.theme.primaryHex }} />
+                        <span className="text-xs font-semibold text-[#0F172A] leading-tight">
+                          {vertical.gridLabel} Stock
+                        </span>
+                      </button>
+                    )}
 
                     {canMarket && (
                       <button
@@ -18366,24 +18392,24 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       <span className="text-xs font-semibold text-[#0F172A] leading-tight">Categories</span>
                     </button>
 
-                    {(isWholesalerOrSupplier || incomingB2bOrders.length > 0) && (
-                      <button
-                        type="button"
-                        onClick={() => selectTab('b2b_inbox')}
-                        className="rounded-[8px] border border-[#A7F3D0] bg-[#ECFDF5] hover:bg-[#D1FAE5] px-3.5 py-3 text-left transition-colors flex items-center justify-between gap-2 min-h-[54px]"
-                      >
-                        <span className="inline-flex items-center gap-2 min-w-0">
-                          <Inbox className="w-4 h-4 text-[#0F5132] shrink-0" />
-                          <span className="text-xs font-semibold text-[#0F5132] leading-tight truncate">
-                            B2B Orders
+                    {(isWholesalerOrSupplier || incomingB2bOrders.length > 0) && can(UI_PERMISSIONS.b2bInbox) && (
+                        <button
+                          type="button"
+                          onClick={() => selectTab('b2b_inbox')}
+                          className="rounded-[8px] border border-[#A7F3D0] bg-[#ECFDF5] hover:bg-[#D1FAE5] px-3.5 py-3 text-left transition-colors flex items-center justify-between gap-2 min-h-[54px]"
+                        >
+                          <span className="inline-flex items-center gap-2 min-w-0">
+                            <Inbox className="w-4 h-4 text-[#0F5132] shrink-0" />
+                            <span className="text-xs font-semibold text-[#0F5132] leading-tight truncate">
+                              B2B Orders
+                            </span>
                           </span>
-                        </span>
-                        {incomingB2bUnreadCount > 0 && (
-                          <span className="px-1.5 py-0.5 rounded-[4px] bg-[#E85D04] text-white text-[10px] font-mono font-semibold tabular-nums shrink-0">
-                            {incomingB2bUnreadCount}
-                          </span>
-                        )}
-                      </button>
+                          {incomingB2bUnreadCount > 0 && (
+                            <span className="px-1.5 py-0.5 rounded-[4px] bg-[#E85D04] text-white text-[10px] font-mono font-semibold tabular-nums shrink-0">
+                              {incomingB2bUnreadCount}
+                            </span>
+                          )}
+                        </button>
                     )}
 
                     {IS_UNIFIED_FLAVOR && onSwitchToHousehold && (
@@ -18406,25 +18432,27 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   <h3 className="text-xs font-semibold uppercase tracking-wide text-[#64748B] px-0.5">
                     Store Management
                   </h3>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() => selectTab('erp')}
-                      className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] p-3.5 flex flex-col items-start gap-2 text-left transition-colors"
-                    >
-                      <div
-                        className="w-8 h-8 rounded-[6px] border flex items-center justify-center"
-                        style={{
-                          background: vertical.theme.tintBgCss,
-                          borderColor: vertical.theme.tintBorderCss,
-                        }}
+                  <div className="maze-fit gap-2.5">
+                    {can(UI_PERMISSIONS.erp) && (
+                      <button
+                        type="button"
+                        onClick={() => selectTab('erp')}
+                        className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] p-3.5 flex flex-col items-start gap-2 text-left transition-colors"
                       >
-                        <Landmark className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
-                      </div>
-                      <span className="text-xs font-semibold text-[#0F172A] leading-snug">
-                        Accounting &amp; ERP
-                      </span>
-                    </button>
+                        <div
+                          className="w-8 h-8 rounded-[6px] border flex items-center justify-center"
+                          style={{
+                            background: vertical.theme.tintBgCss,
+                            borderColor: vertical.theme.tintBorderCss,
+                          }}
+                        >
+                          <Landmark className="w-4 h-4" style={{ color: vertical.theme.primaryHex }} />
+                        </div>
+                        <span className="text-xs font-semibold text-[#0F172A] leading-snug">
+                          Accounting &amp; ERP
+                        </span>
+                      </button>
+                    )}
 
                     <VerticalMoreGridCard
                       verticalId={vertical.id}
@@ -19402,9 +19430,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       {!isCashierLocked && (
         <nav
           aria-label="Business mobile navigation"
-          className={`lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-[#E2E8F0] px-1.5 pt-1.5 safe-bottom grid shadow-[0_-4px_16px_rgba(15,23,42,0.04)] ${
-            isReadOnlyFinanceRole ? 'grid-cols-2' : 'grid-cols-5'
-          } gap-1`}
+          className={`lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-[#E2E8F0] px-1.5 pt-1.5 safe-bottom flex shadow-[0_-4px_16px_rgba(15,23,42,0.04)] gap-1`}
         >
           {MOBILE_NAV_ITEMS.map((item) => {
             const active = tab === item.id;
@@ -19422,7 +19448,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       }
                     : undefined
                 }
-                className={`relative min-w-0 min-h-[52px] px-0.5 rounded-[8px] flex flex-col items-center justify-center gap-0.5 text-[clamp(8.5px,2.5vw,10.5px)] font-semibold transition-colors overflow-visible ${
+                className={`relative flex-1 basis-0 min-w-0 min-h-[52px] px-0.5 rounded-[8px] flex flex-col items-center justify-center gap-0.5 text-[clamp(8.5px,2.5vw,10.5px)] font-semibold transition-colors overflow-visible ${
                   active ? '' : 'text-[#64748B] hover:text-[#0F172A]'
                 }`}
               >
