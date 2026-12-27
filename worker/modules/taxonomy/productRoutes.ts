@@ -278,6 +278,7 @@ export function registerProductCategoryRoutes(router: ModuleRouter): void {
       throw new GuardError(400, 'UNKNOWN_CATEGORY', 'One or more categories are unavailable for this business type.');
     }
     const now = new Date().toISOString();
+    const categoryJson = JSON.stringify(categoryIds);
     const statements = [
       env.DB.prepare(
         `INSERT INTO business_store_aisles
@@ -288,21 +289,27 @@ export function registerProductCategoryRoutes(router: ModuleRouter): void {
            active = 1, updated_at = excluded.updated_at`
       ).bind(ctx.business_id, aisleId, name, code || null, description || null, now, now),
       env.DB.prepare('DELETE FROM business_category_aisles WHERE business_id = ? AND aisle_id = ?').bind(ctx.business_id, aisleId),
+      env.DB.prepare(
+        `INSERT OR IGNORE INTO business_categories
+           (business_id, business_category_id, global_category_id, department_id, created_at)
+         SELECT ?, 'std:' || r.category_id, r.category_id, COALESCE(g.category_id, p.category_id, r.category_id), ?
+           FROM taxonomy_category_revisions r
+           LEFT JOIN taxonomy_category_revisions p
+             ON p.taxonomy_version_id = r.taxonomy_version_id AND p.category_id = r.parent_category_id
+           LEFT JOIN taxonomy_category_revisions g
+             ON g.taxonomy_version_id = r.taxonomy_version_id AND g.category_id = p.parent_category_id
+          WHERE r.taxonomy_version_id = (${PUBLISHED}) AND r.vertical_id = ? AND r.is_selectable = 1
+            AND r.category_id IN (SELECT value FROM json_each(?))`
+      ).bind(ctx.business_id, now, vertical, categoryJson),
+      env.DB.prepare(
+        `INSERT OR REPLACE INTO business_category_aisles
+           (business_id, business_category_id, aisle_id, created_at)
+         SELECT ?, 'std:' || r.category_id, ?, ?
+           FROM taxonomy_category_revisions r
+          WHERE r.taxonomy_version_id = (${PUBLISHED}) AND r.vertical_id = ? AND r.is_selectable = 1
+            AND r.category_id IN (SELECT value FROM json_each(?))`
+      ).bind(ctx.business_id, aisleId, now, vertical, categoryJson),
     ];
-    for (const category of found.results || []) {
-      const localId = `std:${category.category_id}`;
-      statements.push(
-        env.DB.prepare(
-          `INSERT OR IGNORE INTO business_categories
-             (business_id, business_category_id, global_category_id, department_id, created_at)
-           VALUES (?, ?, ?, ?, ?)`
-        ).bind(ctx.business_id, localId, category.category_id, category.department_id, now),
-        env.DB.prepare(
-          `INSERT OR REPLACE INTO business_category_aisles (business_id, business_category_id, aisle_id, created_at)
-           VALUES (?, ?, ?, ?)`
-        ).bind(ctx.business_id, localId, aisleId, now),
-      );
-    }
     await env.DB.batch!(statements);
     return jsonResponse({ aisle_id: aisleId, saved: true, categories: categoryIds.length });
   });
