@@ -27,7 +27,7 @@ export function VerificationCodeInput({ value, onChange, label, disabled = false
     <div role="group" aria-label={label} className="grid w-full max-w-[28rem] grid-cols-6 gap-1.5 sm:gap-2">
       {Array.from({ length: 6 }, (_, index) => (
         <input key={index} ref={(element) => { refs.current[index] = element; }}
-          type="text" inputMode="numeric" pattern="[0-9]*" maxLength={6}
+          type="text" inputMode="numeric" pattern="[0-9]*" maxLength={index === 0 ? 6 : 1}
           autoComplete={index === 0 ? 'one-time-code' : 'off'} autoFocus={autoFocus && index === 0}
           aria-label={`Digit ${index + 1} of 6`} value={code[index] ?? ''} disabled={disabled}
           onFocus={() => { if (index > code.length && code.length < 6) focusAt(code.length); }}
@@ -37,7 +37,7 @@ export function VerificationCodeInput({ value, onChange, label, disabled = false
             else if (event.key === 'ArrowLeft' && index > 0) { event.preventDefault(); focusAt(index - 1); }
             else if (event.key === 'ArrowRight' && index < 5) { event.preventDefault(); focusAt(index + 1); }
           }}
-          className={`h-12 min-w-0 w-full rounded-xl border text-center font-mono text-xl font-semibold tabular-nums transition-[border-color,box-shadow,background-color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60 sm:h-14 sm:text-2xl ${inputClassName || 'border-[var(--maze-border)] bg-[var(--maze-surface)] text-[var(--maze-text)] focus-visible:ring-[var(--maze-accent)]'}`}
+          className={`h-12 min-w-0 w-full rounded-xl border text-center font-mono text-xl font-semibold tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60 sm:h-14 sm:text-2xl ${inputClassName || 'border-[var(--maze-border)] bg-[var(--maze-surface)] text-[var(--maze-text)] focus-visible:ring-[var(--maze-accent)]'}`}
         />
       ))}
     </div>
