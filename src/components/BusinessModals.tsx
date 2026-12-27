@@ -1,4 +1,5 @@
 import { SearchableSelect } from './SearchableSelect.tsx';
+import { PasswordInput } from './ui/PasswordInput.tsx';
 import { manageableRoles } from '../shared/orgRbac/assignableRoles.ts';
 import type { BlindCloseReceipt } from '../shared/types';
 import React, { useEffect, useMemo, useState } from 'react';
@@ -1750,8 +1751,7 @@ export const PinSwitchModal: React.FC<{
             <label className="block text-xs font-semibold text-slate-700 mb-1">
               Password
             </label>
-            <input
-              type="password"
+            <PasswordInput
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="Enter your password"
@@ -1763,8 +1763,7 @@ export const PinSwitchModal: React.FC<{
             <label className="block text-xs font-semibold text-slate-700 mb-1">
               Shop Owner Account Password
             </label>
-            <input
-              type="password"
+            <PasswordInput
               autoFocus
               value={password}
               onChange={(e) => setPassword(e.target.value)}
@@ -3647,8 +3646,7 @@ export const DarajaSetupWizardModal: React.FC<DarajaSetupWizardModalProps> = ({
                     </span>
                   )}
                 </label>
-                <input
-                  type="password"
+                <PasswordInput
                   autoComplete="off"
                   value={consumerKey}
                   onChange={(e) => setConsumerKey(e.target.value)}
@@ -3668,8 +3666,7 @@ export const DarajaSetupWizardModal: React.FC<DarajaSetupWizardModalProps> = ({
                     <span className="text-[#248F3B] font-mono">(Saved)</span>
                   )}
                 </label>
-                <input
-                  type="password"
+                <PasswordInput
                   autoComplete="off"
                   value={consumerSecret}
                   onChange={(e) => setConsumerSecret(e.target.value)}
@@ -3691,8 +3688,7 @@ export const DarajaSetupWizardModal: React.FC<DarajaSetupWizardModalProps> = ({
                     </span>
                   )}
                 </label>
-                <input
-                  type="password"
+                <PasswordInput
                   autoComplete="off"
                   value={passkey}
                   onChange={(e) => setPasskey(e.target.value)}
@@ -4209,8 +4205,7 @@ export const CardEcrSetupModal: React.FC<CardEcrSetupModalProps> = ({
                     </span>
                   )}
                 </label>
-                <input
-                  type="password"
+                <PasswordInput
                   autoComplete="off"
                   value={apiKey}
                   onChange={(e) => setApiKey(e.target.value)}
@@ -4224,8 +4219,7 @@ export const CardEcrSetupModal: React.FC<CardEcrSetupModalProps> = ({
                   API / Consumer Secret{' '}
                   {config.has_api_secret && <span className="text-[#248F3B] font-mono">(Saved)</span>}
                 </label>
-                <input
-                  type="password"
+                <PasswordInput
                   autoComplete="off"
                   value={apiSecret}
                   onChange={(e) => setApiSecret(e.target.value)}

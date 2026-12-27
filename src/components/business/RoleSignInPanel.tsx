@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { PasswordInput } from '../ui/PasswordInput.tsx';
 import { api, ApiHttpError } from '../../lib/api.ts';
 import { t } from '../../lib/i18n.ts';
 import { setStaffToken } from '../../lib/staffSession.ts';
@@ -46,8 +47,7 @@ export const RoleSignInForm: React.FC<RoleSignInFormProps> = ({
     </label>
     <label className="block text-sm">
       <span className="block mb-1 font-medium">{t('signin.password')}</span>
-      <input
-        type="password"
+      <PasswordInput
         value={password}
         disabled={busy}
         autoComplete="off"

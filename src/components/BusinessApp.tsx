@@ -1,4 +1,5 @@
 import { shouldLockToCounter } from './business/roleSignInModel.ts';
+import { PasswordInput } from './ui/PasswordInput.tsx';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SearchableSelect } from './SearchableSelect';
 import { ActionButton } from './ui/ActionButton';
@@ -7865,7 +7866,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     <div
       data-company-brand={branding?.colors.length ? '' : undefined}
       style={brandCssVars(branding?.colors ?? []) as React.CSSProperties}
-      className="min-h-screen warm-bento-canvas text-[#111827] flex flex-col pb-[calc(5.75rem+env(safe-area-inset-bottom,0px))] lg:pb-8"
+      className="company-dashboard-shell min-h-screen warm-bento-canvas text-[#111827] flex flex-col pb-[calc(5.75rem+env(safe-area-inset-bottom,0px))] lg:pb-8"
     >
       {/* Top Bar: Crisp 3-Zone Floating Navigation */}
       <FloatingNav barClassName="maze-header-shell maze-glass" spacerClassName="h-[70px]">
@@ -8144,7 +8145,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       </div>
 
       {/* Main Content */}
-      <main className="maze-container px-3 sm:px-6 pt-5 flex-1 space-y-5">
+      <main className="maze-container company-dashboard-main px-3 sm:px-6 pt-5 sm:pt-7 flex-1 space-y-6 sm:space-y-7">
         <CompanyBrandBanner branding={branding} />
         {/* Mandatory Shop Location Card (Hidden in Cashier Lock Mode) */}
         {!isCashierLocked && (!locationComplete || editingLocation) && (
@@ -19336,8 +19337,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
                           {backupModalMode && (
                             <div className="rounded-[6px] border border-[#E2E8F0] bg-[#F8FAFC] p-3 flex flex-wrap items-center gap-2 text-xs">
-                              <input
-                                type="password"
+                              <PasswordInput
                                 value={backupPassword}
                                 onChange={(e) => setBackupPassword(e.target.value)}
                                 placeholder={

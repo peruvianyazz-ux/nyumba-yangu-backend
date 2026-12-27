@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { PasswordInput } from '../ui/PasswordInput.tsx';
 import {
   AlertTriangle,
   BarChart3,
@@ -666,8 +667,7 @@ export const PartnerAffiliateConsole: React.FC<PartnerAffiliateConsoleProps> = (
                 onChange={(e) => setNewDeepLinkBase(e.target.value)}
                 className="px-3 py-2 rounded-xl border border-slate-300"
               />
-              <input
-                type="password"
+              <PasswordInput
                 placeholder="Postback Secret (optional)"
                 value={newPostbackSecret}
                 onChange={(e) => setNewPostbackSecret(e.target.value)}

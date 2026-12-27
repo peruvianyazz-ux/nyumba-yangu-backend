@@ -912,7 +912,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
 
   return (
     <div className="space-y-4">
-      {/* Compact Scandinavian Household Overview Bar */}
+      {/* Compact Household Overview Bar */}
       <div className="rounded-3xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#0A0A0A] p-4 sm:p-5">
         <div className="flex flex-col gap-3">
           <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
@@ -1308,7 +1308,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           </section>
         )}
 
-        {/* Scandinavian Minimalist Calendar Card (Light Alabaster Default / Pure-Black Dark Mode) */}
+        {/* Calendar Overview Card */}
         {showCalendarSection && (
           <section
             ref={calendarSectionRef}
