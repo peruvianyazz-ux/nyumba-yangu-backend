@@ -21,6 +21,7 @@ export function StoreAisleManager({ token, businessKey, businessTypeName, onClos
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [formOpen, setFormOpen] = useState(false);
   const [name, setName] = useState('');
   const [code, setCode] = useState('');
   const [description, setDescription] = useState('');
@@ -51,6 +52,7 @@ export function StoreAisleManager({ token, businessKey, businessTypeName, onClos
   }, [data, index, query]);
 
   const startNew = () => {
+    setFormOpen(true);
     setEditingId(null);
     setName('');
     setCode('');
@@ -61,6 +63,7 @@ export function StoreAisleManager({ token, businessKey, businessTypeName, onClos
   };
 
   const edit = (aisle: StoreAisle) => {
+    setFormOpen(true);
     setEditingId(aisle.aisle_id);
     setName(aisle.name);
     setCode(aisle.code || '');
@@ -87,6 +90,7 @@ export function StoreAisleManager({ token, businessKey, businessTypeName, onClos
       });
       await load();
       setEditingId(null);
+      setFormOpen(false);
       setName('');
       setCode('');
       setDescription('');
@@ -117,12 +121,12 @@ export function StoreAisleManager({ token, businessKey, businessTypeName, onClos
         </button>
       </header>
       <div className="tx-main space-y-4 p-3 sm:p-5">
-        {!editingId && (
+        {!formOpen && (
           <button type="button" className="tx-button tx-primary min-h-12 w-full sm:w-auto" onClick={startNew}>
             Add an aisle
           </button>
         )}
-        {editingId === null && !name && aisles.length > 0 && (
+        {!formOpen && aisles.length > 0 && (
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             {aisles.map((aisle) => (
               <article key={aisle.aisle_id} className="rounded-xl border border-[var(--maze-border)] bg-[var(--maze-surface)] p-3">
@@ -140,7 +144,7 @@ export function StoreAisleManager({ token, businessKey, businessTypeName, onClos
             ))}
           </div>
         )}
-        {(editingId !== null || name !== '' || aisles.length === 0) && (
+        {formOpen && (
           <section className="space-y-3 rounded-xl border border-[var(--maze-border)] bg-[var(--maze-surface)] p-3 sm:p-4">
             <div className="flex items-center justify-between gap-3">
               <h2 className="font-semibold">{editingId ? 'Edit aisle' : 'New aisle'}</h2>
@@ -193,7 +197,7 @@ export function StoreAisleManager({ token, businessKey, businessTypeName, onClos
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <button type="button" className="tx-button tx-primary min-h-12" disabled={busy || !data?.published} onClick={() => void save()}>{busy ? 'Saving…' : 'Save aisle'}</button>
-              <button type="button" className="tx-button min-h-12" onClick={() => { setEditingId(null); setName(''); setSelected(new Set()); setMessage(''); }}>Cancel</button>
+              <button type="button" className="tx-button min-h-12" onClick={() => { setFormOpen(false); setEditingId(null); setName(''); setSelected(new Set()); setMessage(''); }}>Cancel</button>
             </div>
           </section>
         )}
