@@ -1,4 +1,5 @@
 import { shouldLockToCounter } from './business/roleSignInModel.ts';
+import { PasswordInput } from './ui/PasswordInput.tsx';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SearchableSelect } from './SearchableSelect';
 import { ActionButton } from './ui/ActionButton';
@@ -19336,8 +19337,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
                           {backupModalMode && (
                             <div className="rounded-[6px] border border-[#E2E8F0] bg-[#F8FAFC] p-3 flex flex-wrap items-center gap-2 text-xs">
-                              <input
-                                type="password"
+                              <PasswordInput
                                 value={backupPassword}
                                 onChange={(e) => setBackupPassword(e.target.value)}
                                 placeholder={
