@@ -113,7 +113,7 @@ export function OwnerCompanySetup({ token, recover = false, onComplete }: { toke
         </div>
       ) : (
       <form className="mt-3 grid gap-3" onSubmit={submit}>
-        <label className="grid gap-1 text-sm">
+        <div className="grid gap-1 text-sm">
           <span>{proof.method === 'email' ? 'Emailed code' : 'Account password'}</span>
           {proof.method === 'email' ? (
             <VerificationCodeInput value={proofValue} onChange={setProofValue} label="6-digit owner verification code" />
@@ -121,7 +121,7 @@ export function OwnerCompanySetup({ token, recover = false, onComplete }: { toke
             <PasswordInput autoComplete="current-password" value={proofValue} onChange={(e) => setProofValue(e.target.value)}
               className="w-full rounded-xl border border-[var(--maze-border)] bg-transparent px-3 py-2" required />
           )}
-        </label>
+        </div>
         <label className="grid gap-1 text-sm">
           <span>Company password</span>
           <PasswordInput autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)}
