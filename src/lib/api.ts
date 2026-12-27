@@ -1,4 +1,5 @@
 import type { AdminTaxonomyState, BrandList, BrandRequest, BusinessBrand, ProductCategory, ProductFieldData, TaxonomyCategoriesResponse } from '../shared/taxonomy/types.ts';
+import type { MallFacet } from '../shared/taxonomy/mallFacets';
 import type {
   ActiveSessionInfo,
   AdTierId,
@@ -2725,6 +2726,9 @@ export const api = {
     county?: string;
     town?: string;
     dealsOnly?: boolean;
+    department?: string;
+    shelf?: string;
+    brand?: string;
   }) => {
     const qs = new URLSearchParams();
     if (filters?.q) qs.set('q', filters.q);
@@ -2732,6 +2736,9 @@ export const api = {
     if (filters?.county) qs.set('county', filters.county);
     if (filters?.town) qs.set('town', filters.town);
     if (filters?.dealsOnly) qs.set('deals_only', '1');
+    if (filters?.department) qs.set('department', filters.department);
+    if (filters?.shelf) qs.set('shelf', filters.shelf);
+    if (filters?.brand) qs.set('brand', filters.brand);
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     return requestJson<{
       ok: boolean;
@@ -2741,6 +2748,7 @@ export const api = {
       ads: SponsoredAd[];
       categories: string[];
       counties: string[];
+      facets?: MallFacet[];
     }>('GET', `/api/marketplace/storefront${suffix}`);
   },
 

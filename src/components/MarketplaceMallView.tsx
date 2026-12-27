@@ -1,5 +1,5 @@
-import { CategoryChips } from './taxonomy/CategoryChips.tsx';
-import { matchesDepartment } from '../shared/taxonomy/browse.ts';
+import { MallShelfFilters } from './taxonomy/MallShelfFilters.tsx';
+import { NO_SHELF_FILTER, facetsFromListings, matchesShelf, type MallFacet, type ShelfFilter } from '../shared/taxonomy/mallFacets.ts';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { validateShopperIdentity } from '../shared/shopperIdentity';
 import { addSavedOrderCodes, loadSavedOrderCodes, type SavedOrderCode } from '../lib/savedOrderCodes';
@@ -353,7 +353,9 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
   const [selectedTown, setSelectedTown] = useState('');
   const [dealsOnly, setDealsOnly] = useState(false);
   const [wishlistOnly, setWishlistOnly] = useState(false);
-  const [mallDepartment, setMallDepartment] = useState('');
+  const [shelf, setShelf] = useState(NO_SHELF_FILTER);
+  const [facets, setFacets] = useState<MallFacet[]>([]);
+  const [storeShelf, setStoreShelf] = useState(NO_SHELF_FILTER);
   const [wishlistIds, setWishlistIds] = useState<string[]>(() => loadWishlistIds());
   const [mallSortBy, setMallSortBy] = useState<
     'recommended' | 'lowest_price' | 'biggest_discount' | 'nearest_store'
@@ -574,7 +576,11 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
         category: selectedCategory !== 'All' ? selectedCategory : undefined,
         county: selectedCounty !== 'All' ? selectedCounty : undefined,
         town: selectedTown.trim() || undefined,
+        department: shelf.department || undefined,
+        shelf: shelf.category || undefined,
+        brand: shelf.brand || undefined,
       });
+      setFacets(res.facets || []);
       setStores(res.stores || []);
       setListings(res.listings || []);
       setFlashDeals(res.flash_deals || []);
@@ -586,9 +592,10 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [query, selectedCategory, selectedCounty, selectedTown]);
+  }, [query, selectedCategory, selectedCounty, selectedTown, shelf]);
 
   const loadStoreMiniPage = useCallback(async (slug: string) => {
+    setStoreShelf(NO_SHELF_FILTER);
     setLoading(true);
     setError('');
     try {
@@ -1012,10 +1019,10 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
   }, [storeDetail]);
 
   const sortMallItems = useCallback(
-    (source: VendorListing[]) => {
+    (source: VendorListing[], filter: ShelfFilter) => {
       const filtered = source.filter(
         (item) =>
-          (!wishlistOnly || wishlistIds.includes(item.id)) && matchesDepartment(item.department, mallDepartment)
+          (!wishlistOnly || wishlistIds.includes(item.id)) && matchesShelf(item, filter)
       );
       if (mallSortBy === 'lowest_price') {
         return [...filtered].sort(
@@ -1050,16 +1057,16 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
       }
       return filtered;
     },
-    [mallSortBy, selectedCounty, selectedTown, wishlistOnly, wishlistIds, mallDepartment]
+    [mallSortBy, selectedCounty, selectedTown, wishlistOnly, wishlistIds]
   );
 
   const sortedListings = useMemo(
-    () => sortMallItems(listings),
-    [listings, sortMallItems]
+    () => sortMallItems(listings, shelf),
+    [listings, shelf, sortMallItems]
   );
   const sortedStoreListings = useMemo(
-    () => sortMallItems(storeListings),
-    [storeListings, sortMallItems]
+    () => sortMallItems(storeListings, storeShelf),
+    [storeListings, storeShelf, sortMallItems]
   );
 
   const filteredVerifiedStores = useMemo(() => {
@@ -1605,11 +1612,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                     </div>
                   </div>
 
-                  <CategoryChips
-                    departments={storeListings.map((l) => l.department)}
-                    value={mallDepartment}
-                    onChange={setMallDepartment}
-                  />
+                  <MallShelfFilters facets={facetsFromListings(storeListings)} value={storeShelf} onChange={setStoreShelf} />
 
                   {sortedStoreListings.length === 0 ? (
                     <div className="rounded-[20px] bg-[#F0F0F2] dark:bg-[#0A0A0A] p-12 text-center text-sm text-[#7A7A7E]">
@@ -1866,7 +1869,8 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                   dealsOnly ||
                   wishlistOnly ||
                   selectedCategory !== 'All' ||
-                  selectedCounty !== 'All') && (
+                  selectedCounty !== 'All' ||
+                  shelf.department) && (
                   <button
                     type="button"
                     onClick={() => {
@@ -1877,7 +1881,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                       setSelectedTown('');
                       setDealsOnly(false);
                       setWishlistOnly(false);
-                      setMallDepartment('');
+                      setShelf(NO_SHELF_FILTER);
                     }}
                     className="text-xs font-medium text-[#7A7A7E] hover:text-[#141414] dark:hover:text-white"
                   >
@@ -1886,11 +1890,7 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                 )}
               </div>
 
-              <CategoryChips
-                departments={listings.map((l) => l.department)}
-                value={mallDepartment}
-                onChange={setMallDepartment}
-              />
+              <MallShelfFilters facets={facets} value={shelf} onChange={setShelf} />
 
               {loading ? (
                 <div className="grid w-full min-w-0 grid-cols-2 gap-2.5 sm:gap-3.5 min-[769px]:grid-cols-[repeat(auto-fill,minmax(min(100%,208px),1fr))] min-[1600px]:mx-auto min-[1600px]:max-w-[1360px]">
