@@ -732,9 +732,9 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                 </div>
               )}
 
+{/* Visibility Toggle Switch */}
 {canManageSensitiveSettings && (
-                            {/* Visibility Toggle Switch */}
-              <div className="p-4 rounded-2xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#0A0A0A] flex items-center justify-between gap-4">
+<div className="p-4 rounded-2xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#0A0A0A] flex items-center justify-between gap-4">
                 <div className="min-w-0">
                   <h4 className="text-sm font-bold text-[#141414] dark:text-white flex items-center gap-1.5">
                     <Eye className="w-4 h-4 text-[#141414] dark:text-white shrink-0" />
@@ -771,9 +771,9 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                             {/* Collapsed Section 1: Appearance & Language */}
               <UiPreferencesPanel />
 
+{/* Collapsed Section 2: Combined Username & Password */}
 {canManageSensitiveSettings && (
-                            {/* Collapsed Section 2: Combined Username & Password */}
-              <details className="rounded-2xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#0A0A0A] group">
+<details className="rounded-2xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#0A0A0A] group">
                 <summary className="flex cursor-pointer list-none items-center justify-between gap-3 p-4 text-sm font-bold text-[#141414] dark:text-white [&::-webkit-details-marker]:hidden">
                   <span className="flex items-center gap-2">
                     <KeyRound className="w-4 h-4 shrink-0" />
@@ -866,9 +866,9 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
 
               )}
 
-              {canManageSensitiveSettings && (
-                            {/* Collapsed Section 3: Signed-in Devices */}
-              <details className="rounded-2xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#0A0A0A] group">
+              {/* Collapsed Section 3: Signed-in Devices */}
+{canManageSensitiveSettings && (
+<details className="rounded-2xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#0A0A0A] group">
                 <summary className="flex cursor-pointer list-none items-center justify-between gap-3 p-4 text-sm font-bold text-[#141414] dark:text-white [&::-webkit-details-marker]:hidden">
                   <span className="flex items-center gap-2">
                     <Laptop className="w-4 h-4 shrink-0" />
@@ -927,9 +927,9 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
 
               )}
 
-              {canManageSensitiveSettings && (
-                            {/* Collapsed Section 4: Encryption & Sync Mode */}
-              <details className="rounded-2xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#0A0A0A] group">
+              {/* Collapsed Section 4: Encryption & Sync Mode */}
+{canManageSensitiveSettings && (
+<details className="rounded-2xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#0A0A0A] group">
                 <summary className="flex cursor-pointer list-none items-center justify-between gap-3 p-4 text-sm font-bold text-[#141414] dark:text-white [&::-webkit-details-marker]:hidden">
                   <span className="flex items-center gap-2">
                     <Lock className="w-4 h-4 shrink-0" />
@@ -1182,9 +1182,9 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
 
               )}
 
-              {canManageSensitiveSettings && (
-                            {/* Danger Zone */}
-              <div className="p-4 rounded-xl border border-red-200 dark:border-[#881337] bg-red-50/40 dark:bg-[#4C0519]/40 space-y-3">
+              {/* Danger Zone */}
+{canManageSensitiveSettings && (
+<div className="p-4 rounded-xl border border-red-200 dark:border-[#881337] bg-red-50/40 dark:bg-[#4C0519]/40 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h4 className="text-sm font-bold text-[#D92B2B] dark:text-[#FDA4AF]">
