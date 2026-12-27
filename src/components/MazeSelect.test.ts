@@ -1,6 +1,8 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { MazeSelect } from './MazeSelect.tsx';
 import { filterMazeSelectOptions, flattenMazeSelectOptions, mazeSelectText } from './MazeSelect.tsx';
 
 describe('MazeSelect option compatibility', () => {
@@ -27,6 +29,16 @@ describe('MazeSelect option compatibility', () => {
     assert.deepEqual(filterMazeSelectOptions(options, 'momb').map((option) => ({ value: option.value, disabled: option.disabled })), [
       { value: 'Mombasa', disabled: true },
     ]);
+  });
+
+  it('renders a custom combobox while retaining the selected form value', () => {
+    const markup = renderToStaticMarkup(React.createElement(MazeSelect, { value: 'ke', 'aria-label': 'Country' }, [
+      React.createElement('option', { key: 'ke', value: 'ke' }, 'Kenya'),
+      React.createElement('option', { key: 'ug', value: 'ug' }, 'Uganda'),
+    ]));
+    assert.match(markup, /role="combobox"/);
+    assert.match(markup, /value="Kenya"/);
+    assert.match(markup, /aria-hidden="true"/);
   });
 
   it('extracts searchable text from nested option content', () => {

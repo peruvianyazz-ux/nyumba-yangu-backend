@@ -76,7 +76,9 @@ export function MazeAutocomplete({ options, onChange, className, onFocus, onBlur
         onChange={(event) => {
           onChange?.(event);
           setOpen(true);
-          setActive(0);
+          const nextQuery = event.target.value.trim().toLocaleLowerCase();
+          const nextMatches = options.filter((option) => !nextQuery || `${option.label ?? option.value} ${option.value}`.toLocaleLowerCase().includes(nextQuery));
+          setActive(Math.max(0, nextMatches.findIndex((option) => !option.disabled)));
         }}
         onFocus={(event) => {
           setOpen(true);
@@ -91,7 +93,7 @@ export function MazeAutocomplete({ options, onChange, className, onFocus, onBlur
         className={className}
       />
       {open && !props.disabled && (
-        <ul id={listId} role="listbox" className="absolute z-[100] mt-1 max-h-56 w-full overflow-auto rounded-lg border border-slate-200 bg-white py-1 text-xs text-slate-800 shadow-xl">
+        <ul id={listId} role="listbox" aria-label="Suggestions" className="absolute z-[100] mt-1 max-h-56 w-full overflow-auto rounded-lg border border-slate-200 bg-white py-1 text-xs text-slate-800 shadow-xl">
           {matches.length === 0 && <li role="status" className="px-3 py-2 text-slate-500">No matching suggestions</li>}
           {matches.map((option, index) => (
             <li key={option.value} id={`${listId}-${index}`} role="option"

@@ -252,7 +252,8 @@ export const MazeSelect = forwardRef<HTMLSelectElement, MazeSelectProps>(functio
           event.currentTarget.setCustomValidity(required ? 'Choose an option from the list.' : '');
           setQuery(event.target.value);
           setOpen(true);
-          setActiveIndex(0);
+          const nextMatches = filterMazeSelectOptions(options, event.target.value);
+          setActiveIndex(Math.max(0, nextMatches.findIndex((option) => !option.disabled)));
         }}
         onBlur={handleBlur}
         onKeyDown={handleKeyDown}
