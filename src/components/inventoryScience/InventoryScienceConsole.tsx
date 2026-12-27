@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -515,7 +516,7 @@ export const InventoryScienceConsole: React.FC<InventoryScienceConsoleProps> = (
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <select
+          <MazeSelect
             value={windowDays}
             onChange={(e) => setWindowDays(Number(e.target.value) || 90)}
             aria-label="Analysis sample window"
@@ -525,7 +526,7 @@ export const InventoryScienceConsole: React.FC<InventoryScienceConsoleProps> = (
             <option value={60}>60-day sample</option>
             <option value={90}>90-day sample</option>
             <option value={180}>180-day sample</option>
-          </select>
+          </MazeSelect>
 
           <Allow need="inventory.adjust"><button
             type="button"
@@ -1322,7 +1323,7 @@ export const InventoryScienceConsole: React.FC<InventoryScienceConsoleProps> = (
                 <CalendarClock className="w-4 h-4 text-emerald-700" />
                 <h4 className="text-sm font-bold text-slate-900">Update / Verify Effective Rule</h4>
               </div>
-              <select
+              <MazeSelect
                 value={ruleKey}
                 onChange={(e) => setRuleKey(e.target.value as InventoryScienceRuleKey)}
                 className="w-full px-2.5 py-2 rounded-lg border border-slate-200 bg-white font-mono"
@@ -1336,7 +1337,7 @@ export const InventoryScienceConsole: React.FC<InventoryScienceConsoleProps> = (
                 <option value="DEFAULT_LEAD_TIME_DAYS">DEFAULT_LEAD_TIME_DAYS (days)</option>
                 <option value="ANALYSIS_WINDOW_DAYS">ANALYSIS_WINDOW_DAYS (days)</option>
                 <option value="MIN_SAMPLE_DAYS">MIN_SAMPLE_DAYS (count)</option>
-              </select>
+              </MazeSelect>
 
               <div className="grid grid-cols-2 gap-2">
                 <input
@@ -1357,7 +1358,7 @@ export const InventoryScienceConsole: React.FC<InventoryScienceConsoleProps> = (
                 />
               </div>
 
-              <select
+              <MazeSelect
                 value={ruleVerification}
                 onChange={(e) =>
                   setRuleVerification(e.target.value as 'VERIFIED' | 'NEEDS_VERIFICATION')
@@ -1366,7 +1367,7 @@ export const InventoryScienceConsole: React.FC<InventoryScienceConsoleProps> = (
               >
                 <option value="VERIFIED">VERIFIED</option>
                 <option value="NEEDS_VERIFICATION">NEEDS_VERIFICATION</option>
-              </select>
+              </MazeSelect>
 
               <input
                 type="text"

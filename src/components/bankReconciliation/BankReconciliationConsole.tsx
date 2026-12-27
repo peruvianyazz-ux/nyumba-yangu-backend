@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import * as XLSX from 'xlsx';
@@ -521,7 +522,7 @@ export const BankReconciliationConsole: React.FC<BankReconciliationConsoleProps>
       {!isReadOnlyRole && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
           <div className="flex flex-wrap items-center gap-2">
-            <select
+            <MazeSelect
               value={formatChoice}
               onChange={(e) => setFormatChoice(e.target.value as StatementFormat | 'AUTO')}
               className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-700"
@@ -531,7 +532,7 @@ export const BankReconciliationConsole: React.FC<BankReconciliationConsoleProps>
               <option value="MPESA_PAYBILL_CSV">M-Pesa Paybill Statement</option>
               <option value="KENYA_BANK_CSV">Kenyan Bank CSV</option>
               <option value="KENYA_BANK_XLSX">Kenyan Bank Excel (.xlsx)</option>
-            </select>
+            </MazeSelect>
 
             <label className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer">
               <FileSpreadsheet className="w-3.5 h-3.5" />
@@ -639,7 +640,7 @@ export const BankReconciliationConsole: React.FC<BankReconciliationConsoleProps>
                   <label className="block font-medium text-slate-700">
                     Match to GL Journal Line ({accountCode})
                   </label>
-                  <select
+                  <MazeSelect
                     value={selectedGlLineId}
                     onChange={(e) => setSelectedGlLineId(e.target.value)}
                     className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white"
@@ -650,7 +651,7 @@ export const BankReconciliationConsole: React.FC<BankReconciliationConsoleProps>
                         {g.entry_date} · {fmtMinorKes(g.amount_minor)} · {g.source_type} · {g.memo.slice(0, 40)}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                   <Allow need="ledger.post"><button
                     type="button"
                     disabled={busy || !selectedGlLineId}
@@ -667,7 +668,7 @@ export const BankReconciliationConsole: React.FC<BankReconciliationConsoleProps>
                     <label className="block font-medium text-slate-700">
                       Or Match to Unclaimed M-Pesa C2B Pool
                     </label>
-                    <select
+                    <MazeSelect
                       value={selectedC2bId}
                       onChange={(e) => setSelectedC2bId(e.target.value)}
                       className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white"
@@ -678,7 +679,7 @@ export const BankReconciliationConsole: React.FC<BankReconciliationConsoleProps>
                           {c.trans_date} · {c.trans_id} · {fmtMinorKes(c.amount_minor)} · {c.payer_name || c.bill_ref || 'Customer'}
                         </option>
                       ))}
-                    </select>
+                    </MazeSelect>
                     <Allow need="ledger.post"><button
                       type="button"
                       disabled={busy || !selectedC2bId}

@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -672,7 +673,7 @@ export const SimulationLabConsole: React.FC<SimulationLabConsoleProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <select
+            <MazeSelect
               aria-label="Simulation Branch Scope"
               value={branchId}
               onChange={(e) => setBranchId(e.target.value)}
@@ -684,9 +685,9 @@ export const SimulationLabConsole: React.FC<SimulationLabConsoleProps> = ({
                   {b.name}
                 </option>
               ))}
-            </select>
+            </MazeSelect>
 
-            <select
+            <MazeSelect
               aria-label="Simulation Horizon Days"
               value={twin.horizon_days}
               onChange={(e) => {
@@ -702,7 +703,7 @@ export const SimulationLabConsole: React.FC<SimulationLabConsoleProps> = ({
               <option value={90}>90 Days (Quarter)</option>
               <option value={180}>180 Days (6 Mo)</option>
               <option value={365}>365 Days (1 Yr)</option>
-            </select>
+            </MazeSelect>
 
             <div className="flex items-center gap-1 rounded-lg border border-[#CBD5E1] bg-[#F8FAFC] px-2 py-1">
               <span className="text-[11px] font-medium text-[#64748B]">Runs</span>
@@ -2612,7 +2613,7 @@ export const SimulationLabConsole: React.FC<SimulationLabConsoleProps> = ({
             <div className="mt-3 space-y-2.5 text-xs">
               <label className="block font-medium text-[#334155]">
                 Rule Key
-                <select
+                <MazeSelect
                   value={ruleKeyEdit}
                   onChange={(e) => setRuleKeyEdit(e.target.value as SimulationRuleKey)}
                   className="mt-1 w-full rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1.5 text-xs"
@@ -2622,7 +2623,7 @@ export const SimulationLabConsole: React.FC<SimulationLabConsoleProps> = ({
                       {RULE_LABELS[k]}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </label>
               <label className="block font-medium text-[#334155]">
                 Integer Value (bps / count / days / minor)
@@ -2644,7 +2645,7 @@ export const SimulationLabConsole: React.FC<SimulationLabConsoleProps> = ({
               </label>
               <label className="block font-medium text-[#334155]">
                 Verification Status
-                <select
+                <MazeSelect
                   value={ruleStatusEdit}
                   onChange={(e) =>
                     setRuleStatusEdit(
@@ -2655,7 +2656,7 @@ export const SimulationLabConsole: React.FC<SimulationLabConsoleProps> = ({
                 >
                   <option value="VERIFIED">VERIFIED</option>
                   <option value="NEEDS_VERIFICATION">NEEDS_VERIFICATION</option>
-                </select>
+                </MazeSelect>
               </label>
               <label className="block font-medium text-[#334155]">
                 Audit Note

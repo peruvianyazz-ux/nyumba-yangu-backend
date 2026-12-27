@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -559,7 +560,7 @@ export const CashRunwayExtensionPanel: React.FC<CashRunwayExtensionPanelProps> =
         <div className="flex flex-wrap items-center gap-2">
           <div className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs">
             <Building2 className="w-3.5 h-3.5 text-slate-500" />
-            <select
+            <MazeSelect
               value={branchScope}
               onChange={(e) => setBranchScope(e.target.value)}
               aria-label="Cash-flow branch scope"
@@ -571,7 +572,7 @@ export const CashRunwayExtensionPanel: React.FC<CashRunwayExtensionPanelProps> =
                   {br.name} ({br.code})
                 </option>
               ))}
-            </select>
+            </MazeSelect>
           </div>
 
           <button
@@ -1041,7 +1042,7 @@ export const CashRunwayExtensionPanel: React.FC<CashRunwayExtensionPanelProps> =
                   onSubmit={handleCreateCommitment}
                   className="rounded-lg border border-slate-200 bg-slate-50 p-3 grid grid-cols-1 sm:grid-cols-3 gap-2.5"
                 >
-                  <select
+                  <MazeSelect
                     value={newCategory}
                     onChange={(e) => setNewCategory(e.target.value as CashFlowCommitmentCategory)}
                     className="rounded border border-slate-300 bg-white px-2 py-1.5 text-xs"
@@ -1051,7 +1052,7 @@ export const CashRunwayExtensionPanel: React.FC<CashRunwayExtensionPanelProps> =
                         {c.label}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                   <input
                     type="text"
                     placeholder="Title (e.g. Shop Rent, KPLC, Equity Loan)"
@@ -1070,7 +1071,7 @@ export const CashRunwayExtensionPanel: React.FC<CashRunwayExtensionPanelProps> =
                     className="rounded border border-slate-300 bg-white px-2 py-1.5 text-xs"
                     required
                   />
-                  <select
+                  <MazeSelect
                     value={newCadence}
                     onChange={(e) => setNewCadence(e.target.value as CashFlowCadence)}
                     className="rounded border border-slate-300 bg-white px-2 py-1.5 text-xs"
@@ -1080,7 +1081,7 @@ export const CashRunwayExtensionPanel: React.FC<CashRunwayExtensionPanelProps> =
                         {c.label}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                   <input
                     type="date"
                     value={newStartDate}

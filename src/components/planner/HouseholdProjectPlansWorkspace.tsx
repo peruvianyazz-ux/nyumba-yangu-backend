@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
@@ -961,7 +962,7 @@ export const HouseholdProjectPlansWorkspace: React.FC<
                       placeholder="Qty"
                       className="sm:col-span-1 px-2 py-2 rounded-lg border border-slate-300 text-xs font-mono tabular-nums"
                     />
-                    <select
+                    <MazeSelect
                       value={newItemDraft.unit}
                       onChange={(e) =>
                         setNewItemDraft((s) => ({ ...s, unit: e.target.value }))
@@ -973,7 +974,7 @@ export const HouseholdProjectPlansWorkspace: React.FC<
                           {u}
                         </option>
                       ))}
-                    </select>
+                    </MazeSelect>
                     <input
                       type="number"
                       min="0"
@@ -1096,7 +1097,7 @@ export const HouseholdProjectPlansWorkspace: React.FC<
                                 placeholder="Actual KES"
                                 className="sm:col-span-2 px-2 py-1.5 rounded border border-slate-300 text-xs font-mono tabular-nums bg-white"
                               />
-                              <select
+                              <MazeSelect
                                 value={editItemDraft.purchase_status}
                                 onChange={(e) =>
                                   setEditItemDraft((s) => ({
@@ -1111,7 +1112,7 @@ export const HouseholdProjectPlansWorkspace: React.FC<
                                     {ITEM_STATUS_LABELS[st]}
                                   </option>
                                 ))}
-                              </select>
+                              </MazeSelect>
                             </div>
                             <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
                               <input
@@ -1209,7 +1210,7 @@ export const HouseholdProjectPlansWorkspace: React.FC<
 
                             {!readOnly ? (
                               <>
-                                <select
+                                <MazeSelect
                                   value={it.purchase_status}
                                   disabled={saving}
                                   onChange={(e) =>
@@ -1227,7 +1228,7 @@ export const HouseholdProjectPlansWorkspace: React.FC<
                                       {ITEM_STATUS_LABELS[st]}
                                     </option>
                                   ))}
-                                </select>
+                                </MazeSelect>
                                 {it.purchase_status !== 'purchased' &&
                                   it.purchase_status !== 'skipped' && (
                                     <button

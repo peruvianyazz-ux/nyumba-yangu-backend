@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -1278,7 +1279,7 @@ export const BusinessHealthConsole: React.FC<BusinessHealthConsoleProps> = ({
                     <span className="font-semibold text-slate-700">
                       Business Vertical Cohort
                     </span>
-                    <select
+                    <MazeSelect
                       disabled={isReadOnlyRole}
                       value={consentVertical}
                       onChange={(e) => setConsentVertical(e.target.value)}
@@ -1292,7 +1293,7 @@ export const BusinessHealthConsole: React.FC<BusinessHealthConsoleProps> = ({
                       {!BUSINESS_VERTICALS.some((v) => v.id === consentVertical) && (
                         <option value={consentVertical}>{consentVertical}</option>
                       )}
-                    </select>
+                    </MazeSelect>
                   </label>
                   <label className="text-xs space-y-1">
                     <span className="font-semibold text-slate-700">
@@ -1412,7 +1413,7 @@ export const BusinessHealthConsole: React.FC<BusinessHealthConsoleProps> = ({
 
             <label className="block text-xs space-y-1">
               <span className="font-semibold text-slate-700">Challenge Type</span>
-              <select
+              <MazeSelect
                 value={challengeType}
                 onChange={(e) =>
                   setChallengeType(e.target.value as HealthChallengeType)
@@ -1423,7 +1424,7 @@ export const BusinessHealthConsole: React.FC<BusinessHealthConsoleProps> = ({
                 <option value="MISSING_DATA">Missing Data Explanation</option>
                 <option value="WEIGHT_CHALLENGE">Pillar Weight Challenge</option>
                 <option value="CALCULATION_REVIEW">Calculation Review</option>
-              </select>
+              </MazeSelect>
             </label>
 
             <label className="block text-xs space-y-1">

@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -680,7 +681,7 @@ export const ModelGovernanceConsole: React.FC<ModelGovernanceConsoleProps> = ({
         <div className="space-y-3">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs font-medium text-slate-600">Filter domain:</span>
-            <select
+            <MazeSelect
               value={domainFilter}
               onChange={(e) => setDomainFilter(e.target.value as ModelDomain | 'all')}
               className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs text-slate-800"
@@ -691,7 +692,7 @@ export const ModelGovernanceConsole: React.FC<ModelGovernanceConsoleProps> = ({
                   {MODEL_DOMAIN_LABELS[d]}
                 </option>
               ))}
-            </select>
+            </MazeSelect>
           </div>
 
           <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
@@ -806,7 +807,7 @@ export const ModelGovernanceConsole: React.FC<ModelGovernanceConsoleProps> = ({
                 </div>
                 <div>
                   <label className="block text-[11px] text-slate-600">Verification Status</label>
-                  <select
+                  <MazeSelect
                     value={ruleVerified}
                     onChange={(e) =>
                       setRuleVerified(e.target.value as 'VERIFIED' | 'NEEDS_VERIFICATION')
@@ -815,7 +816,7 @@ export const ModelGovernanceConsole: React.FC<ModelGovernanceConsoleProps> = ({
                   >
                     <option value="VERIFIED">VERIFIED</option>
                     <option value="NEEDS_VERIFICATION">NEEDS_VERIFICATION</option>
-                  </select>
+                  </MazeSelect>
                 </div>
                 <div>
                   <label className="block text-[11px] text-slate-600">Audit Note</label>
