@@ -12,6 +12,7 @@ import type { Env } from '../../index.ts';
 import {
   GuardError,
   jsonResponse,
+  requireAccountOwner,
   requireBusiness,
   requirePermission,
   requireSessionIdentity,
@@ -186,6 +187,7 @@ export const storageModule: WorkerModule = {
     // 1. E2EE Vault Binary Attachments (/api/vault/files) — R2 with graceful D1 inline fallback
     router.get('/api/vault/files', async ({ request, env }) => {
       const user = await requireAnySession(request, env);
+      await requireAccountOwner(request, env, user);
       const rows = await env.DB.prepare(
         'SELECT file_id, size_bytes, mime_type, created_at FROM encrypted_files WHERE user_id = ? ORDER BY created_at DESC LIMIT 200'
       )
@@ -203,6 +205,7 @@ export const storageModule: WorkerModule = {
         throw new GuardError(400, 'INVALID_FILE_ID', 'Invalid encrypted file ID');
       }
       const user = await requireAnySession(request, env);
+      await requireAccountOwner(request, env, user);
       const existingFile = await env.DB.prepare(
         'SELECT user_id, r2_key FROM encrypted_files WHERE file_id = ? LIMIT 1'
       )
@@ -325,6 +328,7 @@ export const storageModule: WorkerModule = {
         throw new GuardError(400, 'INVALID_FILE_ID', 'Invalid encrypted file ID');
       }
       const user = await requireAnySession(request, env);
+      await requireAccountOwner(request, env, user);
       const meta = await env.DB.prepare(
         'SELECT r2_key, inline_fallback FROM encrypted_files WHERE file_id = ? AND user_id = ? LIMIT 1'
       )
@@ -362,6 +366,7 @@ export const storageModule: WorkerModule = {
         throw new GuardError(400, 'INVALID_FILE_ID', 'Invalid encrypted file ID');
       }
       const user = await requireAnySession(request, env);
+      await requireAccountOwner(request, env, user);
       const meta = await env.DB.prepare(
         'SELECT r2_key FROM encrypted_files WHERE file_id = ? AND user_id = ? LIMIT 1'
       )
