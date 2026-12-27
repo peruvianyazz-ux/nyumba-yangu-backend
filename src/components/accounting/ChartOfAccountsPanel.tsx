@@ -1,4 +1,5 @@
 import { Allow } from '../Allow.tsx';
+import { MazeSelect } from '../MazeSelect.tsx';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Download,
@@ -483,7 +484,7 @@ export const ChartOfAccountsPanel: React.FC<ChartOfAccountsPanelProps> = ({
 
         {!effectiveReadOnly && (
           <div className="flex flex-wrap items-center gap-2 text-xs">
-            <select
+            <MazeSelect
               value={selectedVertical}
               onChange={(e) => setSelectedVertical(e.target.value)}
               aria-label="Vertical COA Template"
@@ -494,7 +495,7 @@ export const ChartOfAccountsPanel: React.FC<ChartOfAccountsPanelProps> = ({
                   {v.shortLabel}
                 </option>
               ))}
-            </select>
+            </MazeSelect>
             <label className="inline-flex items-center gap-1.5 text-slate-600 cursor-pointer">
               <input
                 type="checkbox"
@@ -534,7 +535,7 @@ export const ChartOfAccountsPanel: React.FC<ChartOfAccountsPanelProps> = ({
                 className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-slate-200 text-xs"
               />
             </div>
-            <select
+            <MazeSelect
               value={typeFilter}
               onChange={(e) => setTypeFilter(e.target.value as 'ALL' | ErpAccountType)}
               className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs bg-white"
@@ -544,7 +545,7 @@ export const ChartOfAccountsPanel: React.FC<ChartOfAccountsPanelProps> = ({
                   {t === 'ALL' ? 'All Types' : t}
                 </option>
               ))}
-            </select>
+            </MazeSelect>
             <label className="inline-flex items-center gap-1.5 text-xs text-slate-600 cursor-pointer">
               <input
                 type="checkbox"
@@ -744,7 +745,7 @@ export const ChartOfAccountsPanel: React.FC<ChartOfAccountsPanelProps> = ({
                       </td>
                       <td className="py-2 px-3 font-mono text-slate-600">{def.account_type}</td>
                       <td className="py-2 px-3 min-w-[230px]">
-                        <select
+                        <MazeSelect
                           disabled={effectiveReadOnly || busy}
                           value={currentValue}
                           onChange={(e) =>
@@ -760,7 +761,7 @@ export const ChartOfAccountsPanel: React.FC<ChartOfAccountsPanelProps> = ({
                               {acct.account_code} · {acct.name}
                             </option>
                           ))}
-                        </select>
+                        </MazeSelect>
                       </td>
                       <td className="py-2 px-3 text-slate-600">{def.description}</td>
                     </tr>
@@ -801,7 +802,7 @@ export const ChartOfAccountsPanel: React.FC<ChartOfAccountsPanelProps> = ({
                 </div>
                 <div>
                   <label className="block font-medium text-slate-600 mb-1">Parent Header</label>
-                  <select
+                  <MazeSelect
                     value={newParentCode}
                     onChange={(e) => setNewParentCode(e.target.value)}
                     className="w-full px-2.5 py-2 rounded-lg border border-slate-200 bg-white"
@@ -812,7 +813,7 @@ export const ChartOfAccountsPanel: React.FC<ChartOfAccountsPanelProps> = ({
                         {p.account_code} · {p.name}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </div>
               </div>
 
@@ -831,7 +832,7 @@ export const ChartOfAccountsPanel: React.FC<ChartOfAccountsPanelProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-medium text-slate-600 mb-1">Account Type</label>
-                  <select
+                  <MazeSelect
                     value={newType}
                     onChange={(e) => {
                       const next = e.target.value as ErpAccountType;
@@ -847,25 +848,25 @@ export const ChartOfAccountsPanel: React.FC<ChartOfAccountsPanelProps> = ({
                         </option>
                       )
                     )}
-                  </select>
+                  </MazeSelect>
                 </div>
                 <div>
                   <label className="block font-medium text-slate-600 mb-1">Normal Balance</label>
-                  <select
+                  <MazeSelect
                     value={newNormal}
                     onChange={(e) => setNewNormal(e.target.value as ErpNormalSide)}
                     className="w-full px-2.5 py-2 rounded-lg border border-slate-200 bg-white"
                   >
                     <option value="DEBIT">DEBIT</option>
                     <option value="CREDIT">CREDIT</option>
-                  </select>
+                  </MazeSelect>
                 </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-medium text-slate-600 mb-1">System Role (Optional)</label>
-                  <select
+                  <MazeSelect
                     value={newSystemRole}
                     onChange={(e) => setNewSystemRole(e.target.value)}
                     className="w-full px-2.5 py-2 rounded-lg border border-slate-200 bg-white"
@@ -876,7 +877,7 @@ export const ChartOfAccountsPanel: React.FC<ChartOfAccountsPanelProps> = ({
                         {d.label} ({d.key})
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </div>
                 <div className="flex items-end pb-2">
                   <label className="inline-flex items-center gap-2 text-slate-700 cursor-pointer">
@@ -953,7 +954,7 @@ export const ChartOfAccountsPanel: React.FC<ChartOfAccountsPanelProps> = ({
 
               <div>
                 <label className="block font-medium text-slate-600 mb-1">Parent Account</label>
-                <select
+                <MazeSelect
                   value={editParentCode}
                   onChange={(e) => setEditParentCode(e.target.value)}
                   className="w-full px-2.5 py-2 rounded-lg border border-slate-200 bg-white"
@@ -966,7 +967,7 @@ export const ChartOfAccountsPanel: React.FC<ChartOfAccountsPanelProps> = ({
                         {p.account_code} · {p.name}
                       </option>
                     ))}
-                </select>
+                </MazeSelect>
               </div>
 
               <div>

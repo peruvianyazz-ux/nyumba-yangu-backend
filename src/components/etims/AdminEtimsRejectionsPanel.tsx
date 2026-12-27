@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import React, { useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, RefreshCw, RotateCcw, ShieldAlert, XCircle } from 'lucide-react';
 import { etimsApi, type AdminEtimsRejectionRow } from '../../lib/etimsApi.ts';
@@ -85,7 +86,7 @@ export const AdminEtimsRejectionsPanel: React.FC<AdminEtimsRejectionsPanelProps>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <select
+          <MazeSelect
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
             className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold"
@@ -93,8 +94,8 @@ export const AdminEtimsRejectionsPanel: React.FC<AdminEtimsRejectionsPanelProps>
             <option value="">Rejected + Retrying</option>
             <option value="rejected">Rejected Only</option>
             <option value="retrying">Retrying Only</option>
-          </select>
-          <select
+          </MazeSelect>
+          <MazeSelect
             value={resolutionFilter}
             onChange={(e) => setResolutionFilter(e.target.value)}
             className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold"
@@ -103,7 +104,7 @@ export const AdminEtimsRejectionsPanel: React.FC<AdminEtimsRejectionsPanelProps>
             <option value="OPEN">Open</option>
             <option value="RESOLVED">Resolved</option>
             <option value="IGNORED">Ignored</option>
-          </select>
+          </MazeSelect>
           <button
             type="button"
             onClick={() => void loadRejections()}

@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -817,7 +818,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                 />
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                <select
+                <MazeSelect
                   value={llPayoutMethod}
                   onChange={(e) => setLlPayoutMethod(e.target.value as RealEstatePaymentMethod)}
                   className="px-2 py-2 rounded-lg border border-slate-300"
@@ -825,7 +826,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                   <option value="bank">Bank</option>
                   <option value="mpesa">M-Pesa</option>
                   <option value="cash">Cash</option>
-                </select>
+                </MazeSelect>
                 <input
                   type="text"
                   placeholder="Payout Account / Till"
@@ -869,7 +870,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                 className="w-full px-2.5 py-2 rounded-lg border border-slate-300"
               />
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <select
+                <MazeSelect
                   value={propType}
                   onChange={(e) => setPropType(e.target.value as RealEstatePropertyType)}
                   className="px-2 py-2 rounded-lg border border-slate-300"
@@ -877,8 +878,8 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                   {PROPERTY_TYPE_OPTIONS.map((t) => (
                     <option key={t} value={t}>{t}</option>
                   ))}
-                </select>
-                <select
+                </MazeSelect>
+                <MazeSelect
                   value={propMode}
                   onChange={(e) => setPropMode(e.target.value as RealEstateListingMode)}
                   className="px-2 py-2 rounded-lg border border-slate-300"
@@ -886,10 +887,10 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                   <option value="MANAGED_RENTAL">Managed Rental</option>
                   <option value="MIXED">Mixed (Rental + Listing)</option>
                   <option value="SALE_LISTING_ONLY">For Sale (Listings Only)</option>
-                </select>
+                </MazeSelect>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <select
+                <MazeSelect
                   value={propLandlordId}
                   onChange={(e) => setPropLandlordId(e.target.value)}
                   className="px-2 py-2 rounded-lg border border-slate-300"
@@ -898,7 +899,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                   {(data?.landlords || []).map((l) => (
                     <option key={l.id} value={l.id}>{l.full_name}</option>
                   ))}
-                </select>
+                </MazeSelect>
                 <input
                   type="text"
                   placeholder="LR / Title Ref"
@@ -961,7 +962,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
               {propMode !== 'MANAGED_RENTAL' && (
                 <div className="flex items-center justify-between gap-2 text-[11px] text-indigo-800 bg-indigo-50 border border-indigo-200 rounded-lg px-2.5 py-1.5">
                   <span>Listings-only mode: no sales ledger journals posted.</span>
-                  <select
+                  <MazeSelect
                     value={propListingStatus}
                     onChange={(e) => setPropListingStatus(e.target.value as RealEstateListingStatus)}
                     className="px-1.5 py-0.5 rounded border border-indigo-300 bg-white font-semibold"
@@ -970,7 +971,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                     <option value="UNDER_OFFER">UNDER_OFFER</option>
                     <option value="SOLD_OFFLINE">SOLD_OFFLINE</option>
                     <option value="WITHDRAWN">WITHDRAWN</option>
-                  </select>
+                  </MazeSelect>
                 </div>
               )}
               <button
@@ -988,7 +989,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                 <Home className="w-4 h-4 text-[#0F5132]" />
                 Add Unit / Space to Property
               </h3>
-              <select
+              <MazeSelect
                 required
                 value={unitPropId}
                 onChange={(e) => setUnitPropId(e.target.value)}
@@ -1000,7 +1001,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                     {p.name} ({p.listing_mode})
                   </option>
                 ))}
-              </select>
+              </MazeSelect>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <input
                   type="text"
@@ -1010,7 +1011,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                   onChange={(e) => setUnitName(e.target.value)}
                   className="px-2.5 py-2 rounded-lg border border-slate-300"
                 />
-                <select
+                <MazeSelect
                   value={unitType}
                   onChange={(e) => setUnitType(e.target.value as RealEstateUnitType)}
                   className="px-2 py-2 rounded-lg border border-slate-300"
@@ -1018,7 +1019,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                   {UNIT_TYPE_OPTIONS.map((t) => (
                     <option key={t} value={t}>{t}</option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <input
@@ -1366,7 +1367,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                 <KeyRound className="w-4 h-4 text-[#0F5132]" />
                 Activate Lease Agreement
               </h3>
-              <select
+              <MazeSelect
                 required
                 value={leaseUnitId}
                 onChange={(e) => {
@@ -1389,8 +1390,8 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                       {propsById.get(u.property_id)?.name} — {u.unit_name} ({fmtKes(u.monthly_rent_minor)})
                     </option>
                   ))}
-              </select>
-              <select
+              </MazeSelect>
+              <MazeSelect
                 required
                 value={leaseTenantId}
                 onChange={(e) => setLeaseTenantId(e.target.value)}
@@ -1402,7 +1403,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                     {t.full_name} {t.phone ? `(${t.phone})` : ''}
                   </option>
                 ))}
-              </select>
+              </MazeSelect>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <input
                   type="date"
@@ -1457,7 +1458,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                 />
               </div>
               <div className="flex items-center gap-2">
-                <select
+                <MazeSelect
                   value={leaseDepMethod}
                   onChange={(e) => setLeaseDepMethod(e.target.value as RealEstatePaymentMethod)}
                   className="px-2.5 py-2 rounded-lg border border-slate-300"
@@ -1465,7 +1466,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                   <option value="mpesa">M-Pesa Deposit</option>
                   <option value="bank">Bank Deposit</option>
                   <option value="cash">Cash Deposit</option>
-                </select>
+                </MazeSelect>
                 <button
                   type="submit"
                   disabled={saving || !leaseUnitId || !leaseTenantId}
@@ -1482,7 +1483,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                 <Wallet className="w-4 h-4 text-[#0F5132]" />
                 Security Deposits Held (Liability 2310)
               </h3>
-              <select
+              <MazeSelect
                 required
                 value={depLeaseId}
                 onChange={(e) => setDepLeaseId(e.target.value)}
@@ -1494,9 +1495,9 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                     {l.lease_no} · {tenantsById.get(l.tenant_id)?.full_name} (Held: {fmtKes(l.deposit_held_minor)})
                   </option>
                 ))}
-              </select>
+              </MazeSelect>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <select
+                <MazeSelect
                   value={depType}
                   onChange={(e) => setDepType(e.target.value as RealEstateDepositMovementType)}
                   className="px-2 py-2 rounded-lg border border-slate-300"
@@ -1505,8 +1506,8 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                   <option value="APPLY_TO_INVOICE">Apply to Invoice Arrears</option>
                   <option value="APPLY_TO_DAMAGE">Apply to Damage Recovery</option>
                   <option value="REFUND">Refund Deposit (-2310)</option>
-                </select>
-                <select
+                </MazeSelect>
+                <MazeSelect
                   value={depMethod}
                   onChange={(e) => setDepMethod(e.target.value as RealEstatePaymentMethod)}
                   className="px-2 py-2 rounded-lg border border-slate-300"
@@ -1514,10 +1515,10 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                   <option value="mpesa">M-Pesa</option>
                   <option value="bank">Bank</option>
                   <option value="cash">Cash</option>
-                </select>
+                </MazeSelect>
               </div>
               {depType === 'APPLY_TO_INVOICE' && (
-                <select
+                <MazeSelect
                   required
                   value={depInvoiceId}
                   onChange={(e) => setDepInvoiceId(e.target.value)}
@@ -1531,7 +1532,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                         {i.invoice_no} · Bal {fmtKes(i.balance_minor)}
                       </option>
                     ))}
-                </select>
+                </MazeSelect>
               )}
               <input
                 type="number"
@@ -1753,7 +1754,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                 <Receipt className="w-4 h-4 text-[#0F5132]" />
                 Collect Rent / Utility Payment
               </h3>
-              <select
+              <MazeSelect
                 required
                 value={payInvoiceId}
                 onChange={(e) => {
@@ -1770,7 +1771,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                     {i.invoice_no} · {tenantsById.get(i.tenant_id)?.full_name} · Bal {fmtKes(i.balance_minor)}
                   </option>
                 ))}
-              </select>
+              </MazeSelect>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <input
                   type="number"
@@ -1782,7 +1783,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                   onChange={(e) => setPayAmountKes(e.target.value)}
                   className="px-2.5 py-2 rounded-lg border border-slate-300 font-mono"
                 />
-                <select
+                <MazeSelect
                   value={payMethod}
                   onChange={(e) => setPayMethod(e.target.value as RealEstatePaymentMethod)}
                   className="px-2 py-2 rounded-lg border border-slate-300"
@@ -1790,7 +1791,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                   <option value="mpesa">M-Pesa</option>
                   <option value="bank">Bank</option>
                   <option value="cash">Cash</option>
-                </select>
+                </MazeSelect>
               </div>
               <input
                 type="text"
@@ -1815,7 +1816,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                 Utility Billing from Meter Readings
               </h3>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <select
+                <MazeSelect
                   required
                   value={mtrUnitId}
                   onChange={(e) => setMtrUnitId(e.target.value)}
@@ -1827,8 +1828,8 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                       {propsById.get(u.property_id)?.name} · {u.unit_name}
                     </option>
                   ))}
-                </select>
-                <select
+                </MazeSelect>
+                <MazeSelect
                   value={mtrType}
                   onChange={(e) => setMtrType(e.target.value as RealEstateUtilityType)}
                   className="px-2 py-2 rounded-lg border border-slate-300"
@@ -1837,7 +1838,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                   <option value="ELECTRICITY">ELECTRICITY</option>
                   <option value="GAS">GAS</option>
                   <option value="OTHER">OTHER</option>
-                </select>
+                </MazeSelect>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <input
@@ -1889,7 +1890,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                 <Sliders className="w-4 h-4 text-[#0F5132]" />
                 Service Charge Pool Allocation
               </h3>
-              <select
+              <MazeSelect
                 required
                 value={scPropId}
                 onChange={(e) => setScPropId(e.target.value)}
@@ -1901,7 +1902,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                   .map((p) => (
                     <option key={p.id} value={p.id}>{p.name}</option>
                   ))}
-              </select>
+              </MazeSelect>
               <input
                 type="text"
                 required
@@ -1911,7 +1912,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                 className="w-full px-2.5 py-2 rounded-lg border border-slate-300"
               />
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <select
+                <MazeSelect
                   value={scMethod}
                   onChange={(e) => setScMethod(e.target.value as ServiceChargeAllocationMethod)}
                   className="px-2 py-2 rounded-lg border border-slate-300"
@@ -1919,7 +1920,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                   <option value="AREA_SQFT">Pro-Rata by Sq Ft</option>
                   <option value="EQUAL">Equal Split Across Units</option>
                   <option value="FIXED_UNIT">Weighted by Unit Svc Chg</option>
-                </select>
+                </MazeSelect>
                 <input
                   type="number"
                   required
@@ -2137,7 +2138,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                 Log / Complete Property Maintenance Request
               </h3>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <select
+                <MazeSelect
                   required
                   value={mntPropId}
                   onChange={(e) => setMntPropId(e.target.value)}
@@ -2147,8 +2148,8 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                   {(data?.properties || []).map((p) => (
                     <option key={p.id} value={p.id}>{p.name}</option>
                   ))}
-                </select>
-                <select
+                </MazeSelect>
+                <MazeSelect
                   value={mntUnitId}
                   onChange={(e) => setMntUnitId(e.target.value)}
                   className="px-2 py-2 rounded-lg border border-slate-300"
@@ -2159,7 +2160,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                     .map((u) => (
                       <option key={u.id} value={u.id}>{u.unit_name}</option>
                     ))}
-                </select>
+                </MazeSelect>
               </div>
               <input
                 type="text"
@@ -2170,7 +2171,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                 className="w-full px-2.5 py-2 rounded-lg border border-slate-300"
               />
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                <select
+                <MazeSelect
                   value={mntCat}
                   onChange={(e) => setMntCat(e.target.value as MaintenanceCategory)}
                   className="px-2 py-2 rounded-lg border border-slate-300"
@@ -2183,8 +2184,8 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                   <option value="CLEANING">CLEANING</option>
                   <option value="APPLIANCE">APPLIANCE</option>
                   <option value="OTHER">OTHER</option>
-                </select>
-                <select
+                </MazeSelect>
+                <MazeSelect
                   value={mntPrio}
                   onChange={(e) => setMntPrio(e.target.value as MaintenancePriority)}
                   className="px-2 py-2 rounded-lg border border-slate-300"
@@ -2193,8 +2194,8 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                   <option value="MEDIUM">MEDIUM</option>
                   <option value="HIGH">HIGH</option>
                   <option value="URGENT">URGENT</option>
-                </select>
-                <select
+                </MazeSelect>
+                <MazeSelect
                   value={mntChargeTo}
                   onChange={(e) => setMntChargeTo(e.target.value as MaintenanceChargeTo)}
                   className="px-2 py-2 rounded-lg border border-slate-300"
@@ -2202,7 +2203,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                   <option value="LANDLORD">Deduct from Landlord</option>
                   <option value="TENANT">Recover from Tenant</option>
                   <option value="MANAGEMENT">Management Opex</option>
-                </select>
+                </MazeSelect>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <input
@@ -2220,7 +2221,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                   onChange={(e) => setMntCostKes(e.target.value)}
                   className="px-2.5 py-2 rounded-lg border border-slate-300 font-mono"
                 />
-                <select
+                <MazeSelect
                   value={mntPayMethod}
                   onChange={(e) => setMntPayMethod(e.target.value as RealEstateMaintenancePaymentMethod)}
                   className="px-2 py-2 rounded-lg border border-slate-300"
@@ -2229,7 +2230,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                   <option value="bank">Bank</option>
                   <option value="cash">Cash</option>
                   <option value="credit">Vendor Payable (AP)</option>
-                </select>
+                </MazeSelect>
               </div>
               <label className="flex items-center gap-2 text-slate-700">
                 <input
@@ -2254,7 +2255,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                 <FileText className="w-4 h-4 text-[#0F5132]" />
                 Generate Landlord Statement &amp; Agent Commission ({periodYm})
               </h3>
-              <select
+              <MazeSelect
                 required
                 value={lsPropId}
                 onChange={(e) => setLsPropId(e.target.value)}
@@ -2268,7 +2269,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                       {p.name} ({landlordsById.get(p.landlord_id!)?.full_name || 'Landlord'})
                     </option>
                   ))}
-              </select>
+              </MazeSelect>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <input
                   type="text"
@@ -2581,7 +2582,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                 <Sliders className="w-4 h-4 text-[#0F5132]" />
                 Effective-Dated Policy &amp; Tax Rules (DB Rows)
               </h3>
-              <select
+              <MazeSelect
                 value={polKey}
                 onChange={(e) => {
                   const k = e.target.value as RealEstatePolicyRuleKey;
@@ -2600,7 +2601,7 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                     {POLICY_LABELS[k].label} ({POLICY_LABELS[k].unit}) [{data?.policy.rule_statuses[k] || 'NEEDS_VERIFICATION'}]
                   </option>
                 ))}
-              </select>
+              </MazeSelect>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 {POLICY_LABELS[polKey].isText ? (
                   <input
@@ -2626,14 +2627,14 @@ export const RealEstateConsole: React.FC<RealEstateConsoleProps> = ({
                   onChange={(e) => setPolEffectiveFrom(e.target.value)}
                   className="px-2 py-2 rounded-lg border border-slate-300"
                 />
-                <select
+                <MazeSelect
                   value={polVerStatus}
                   onChange={(e) => setPolVerStatus(e.target.value as RealEstatePolicyVerificationStatus)}
                   className="px-2 py-2 rounded-lg border border-slate-300 font-semibold"
                 >
                   <option value="VERIFIED">VERIFIED</option>
                   <option value="NEEDS_VERIFICATION">NEEDS_VERIFICATION</option>
-                </select>
+                </MazeSelect>
               </div>
               <input
                 type="text"

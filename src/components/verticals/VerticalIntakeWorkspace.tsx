@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { t } from '../../lib/i18n';
 import {
@@ -1307,7 +1308,7 @@ export const VerticalIntakeWorkspace: React.FC<VerticalIntakeWorkspaceProps> = (
                 <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                   Asset / Vehicle Type *
                 </label>
-                <select
+                <MazeSelect
                   value={presetKey}
                   onChange={(e) => handlePresetChange(e.target.value)}
                   className="w-full px-2.5 py-2 rounded-lg border border-slate-300 bg-white font-medium text-slate-900"
@@ -1317,7 +1318,7 @@ export const VerticalIntakeWorkspace: React.FC<VerticalIntakeWorkspaceProps> = (
                       {p.label}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
               <div>
                 <label className="block text-[11px] font-semibold text-slate-600 mb-1">
@@ -1360,7 +1361,7 @@ export const VerticalIntakeWorkspace: React.FC<VerticalIntakeWorkspaceProps> = (
                 </div>
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-600 mb-1">Fuel</label>
-                  <select
+                  <MazeSelect
                     value={fuelType}
                     onChange={(e) => setFuelType(e.target.value as FleetFuelType)}
                     className="w-full px-2 py-2 rounded-lg border border-slate-300 bg-white"
@@ -1369,7 +1370,7 @@ export const VerticalIntakeWorkspace: React.FC<VerticalIntakeWorkspaceProps> = (
                     <option value="DIESEL">Diesel</option>
                     <option value="HYBRID">Hybrid</option>
                     <option value="ELECTRIC">Electric</option>
-                  </select>
+                  </MazeSelect>
                 </div>
               </div>
               <div>
@@ -2121,7 +2122,7 @@ export const VerticalIntakeWorkspace: React.FC<VerticalIntakeWorkspaceProps> = (
                 placeholder="Town / Estate"
                 className="px-2.5 py-2 rounded-lg border border-stone-300 bg-white"
               />
-              <select
+              <MazeSelect
                 value={qPropType}
                 onChange={(e) => setQPropType(e.target.value as RealEstatePropertyType)}
                 className="px-2.5 py-2 rounded-lg border border-stone-300 bg-white"
@@ -2131,8 +2132,8 @@ export const VerticalIntakeWorkspace: React.FC<VerticalIntakeWorkspaceProps> = (
                 <option value="MIXED_USE">Mixed Use</option>
                 <option value="LAND">Land / Plot</option>
                 <option value="SHORT_STAY">Short Stay</option>
-              </select>
-              <select
+              </MazeSelect>
+              <MazeSelect
                 value={qPropMode}
                 onChange={(e) => setQPropMode(e.target.value as RealEstateListingMode)}
                 className="px-2.5 py-2 rounded-lg border border-stone-300 bg-white"
@@ -2140,7 +2141,7 @@ export const VerticalIntakeWorkspace: React.FC<VerticalIntakeWorkspaceProps> = (
                 <option value="MANAGED_RENTAL">Managed Rental</option>
                 <option value="SALE_LISTING_ONLY">Sale Listing Only</option>
                 <option value="MIXED">Mixed Rental + Listing</option>
-              </select>
+              </MazeSelect>
               <div className="flex gap-1.5">
                 <input
                   type="number"
@@ -2406,7 +2407,7 @@ export const VerticalIntakeWorkspace: React.FC<VerticalIntakeWorkspaceProps> = (
                 placeholder="Serial No *"
                 className="px-2.5 py-2 rounded-lg border border-stone-300 bg-white font-mono uppercase"
               />
-              <select
+              <MazeSelect
                 value={qToolCategory}
                 onChange={(e) => setQToolCategory(e.target.value)}
                 className="px-2.5 py-2 rounded-lg border border-stone-300 bg-white"
@@ -2416,7 +2417,7 @@ export const VerticalIntakeWorkspace: React.FC<VerticalIntakeWorkspaceProps> = (
                 <option value="Compressors & Welding">Compressors &amp; Welding</option>
                 <option value="Concrete & Compaction">Concrete &amp; Compaction</option>
                 <option value="Scaffolding & Ladders">Scaffolding &amp; Ladders</option>
-              </select>
+              </MazeSelect>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                 <input
                   type="number"
@@ -2498,7 +2499,7 @@ export const VerticalIntakeWorkspace: React.FC<VerticalIntakeWorkspaceProps> = (
             <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
               <span className="font-bold text-slate-800">Active Item Model:</span>
               {skus.length > 0 ? (
-                <select
+                <MazeSelect
                   aria-label="Select catalog item for item model tools"
                   value={selectedSkuId}
                   onChange={(e) => setSelectedSkuId(e.target.value)}
@@ -2509,7 +2510,7 @@ export const VerticalIntakeWorkspace: React.FC<VerticalIntakeWorkspaceProps> = (
                       {s.name} ({s.sku_code || s.id.slice(0, 6)})
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               ) : (
                 <span className="text-slate-500">Add a catalog item first to configure variants, batches, or serials.</span>
               )}

@@ -1,3 +1,4 @@
+import { MazeSelect } from './MazeSelect.tsx';
 import React, { useMemo, useState } from 'react';
 import {
   CheckCircle2,
@@ -270,7 +271,7 @@ export const BarcodeComparisonSheet: React.FC<BarcodeComparisonSheetProps> = ({
           {onAddToTrip && (
             <div className="flex items-center gap-2 flex-wrap">
               {trips.length > 0 && (
-                <select
+                <MazeSelect
                   value={effectiveTripId}
                   onChange={(e) => setSelectedTripId(e.target.value)}
                   aria-label="Select shopping trip"
@@ -281,7 +282,7 @@ export const BarcodeComparisonSheet: React.FC<BarcodeComparisonSheetProps> = ({
                       {t.title} ({t.date})
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               )}
               <button
                 type="button"

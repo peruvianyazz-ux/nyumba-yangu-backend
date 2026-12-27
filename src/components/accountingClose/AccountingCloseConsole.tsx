@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
@@ -804,18 +805,18 @@ export const AccountingCloseConsole: React.FC<AccountingCloseConsoleProps> = ({
               </div>
               <div>
                 <label className="block text-slate-600 mb-1">Type</label>
-                <select
+                <MazeSelect
                   value={ppaType}
                   onChange={(e) => setPpaType(e.target.value as PriorPeriodAdjustmentType)}
                   className="w-full px-2.5 py-2 rounded-lg border border-slate-200 bg-white"
                 >
                   <option value="RETAINED_EARNINGS_RESTATEMENT">Retained Earnings Restatement (3020)</option>
                   <option value="PRIOR_PERIOD_CORRECTION">Prior-Period Correction</option>
-                </select>
+                </MazeSelect>
               </div>
               <div>
                 <label className="block text-slate-600 mb-1">Debit Account</label>
-                <select
+                <MazeSelect
                   value={ppaDebit}
                   onChange={(e) => setPpaDebit(e.target.value)}
                   className="w-full px-2.5 py-2 rounded-lg border border-slate-200 bg-white"
@@ -825,11 +826,11 @@ export const AccountingCloseConsole: React.FC<AccountingCloseConsoleProps> = ({
                       {c.account_code} · {c.name}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
               <div>
                 <label className="block text-slate-600 mb-1">Credit Account</label>
-                <select
+                <MazeSelect
                   value={ppaCredit}
                   onChange={(e) => setPpaCredit(e.target.value)}
                   className="w-full px-2.5 py-2 rounded-lg border border-slate-200 bg-white"
@@ -839,7 +840,7 @@ export const AccountingCloseConsole: React.FC<AccountingCloseConsoleProps> = ({
                       {c.account_code} · {c.name}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
               <div>
                 <label className="block text-slate-600 mb-1">Amount (KES)</label>
@@ -930,7 +931,7 @@ export const AccountingCloseConsole: React.FC<AccountingCloseConsoleProps> = ({
             <Allow need="ledger.post"><form onSubmit={handleCreateSchedule} className="grid grid-cols-1 md:grid-cols-5 gap-3 rounded-lg border border-slate-200 p-4 text-xs">
               <div>
                 <label className="block text-slate-600 mb-1">Schedule Type</label>
-                <select
+                <MazeSelect
                   value={schType}
                   onChange={(e) => handleScheduleTypeChange(e.target.value as ScheduleType)}
                   className="w-full px-2.5 py-2 rounded-lg border border-slate-200 bg-white"
@@ -938,7 +939,7 @@ export const AccountingCloseConsole: React.FC<AccountingCloseConsoleProps> = ({
                   <option value="PREPAYMENT">Prepayment (1360 → Expense)</option>
                   <option value="ACCRUAL">Accrual (Expense → 2250)</option>
                   <option value="DEFERRED_REVENUE">Deferred Revenue (2300 → Revenue)</option>
-                </select>
+                </MazeSelect>
               </div>
               <div className="md:col-span-2">
                 <label className="block text-slate-600 mb-1">Title *</label>
@@ -1012,14 +1013,14 @@ export const AccountingCloseConsole: React.FC<AccountingCloseConsoleProps> = ({
               </div>
               <div>
                 <label className="block text-slate-600 mb-1">Cadence</label>
-                <select
+                <MazeSelect
                   value={schCadence}
                   onChange={(e) => setSchCadence(e.target.value as ScheduleCadence)}
                   className="w-full px-2.5 py-2 rounded-lg border border-slate-200 bg-white"
                 >
                   <option value="monthly">Monthly</option>
                   <option value="quarterly">Quarterly</option>
-                </select>
+                </MazeSelect>
               </div>
               <div className="flex items-end">
                 <button
@@ -1090,7 +1091,7 @@ export const AccountingCloseConsole: React.FC<AccountingCloseConsoleProps> = ({
             <Allow need="ledger.post"><form onSubmit={handleCreateProvision} className="grid grid-cols-1 md:grid-cols-6 gap-3 rounded-lg border border-slate-200 p-4 text-xs">
               <div>
                 <label className="block text-slate-600 mb-1">Classification</label>
-                <select
+                <MazeSelect
                   value={provKind}
                   onChange={(e) => setProvKind(e.target.value as ProvisionKind)}
                   className="w-full px-2.5 py-2 rounded-lg border border-slate-200 bg-white"
@@ -1098,7 +1099,7 @@ export const AccountingCloseConsole: React.FC<AccountingCloseConsoleProps> = ({
                   <option value="PROVISION">Provision (Recognized &gt;50%)</option>
                   <option value="CONTINGENT_LIABILITY">Contingent Liability (Disclosure)</option>
                   <option value="CONTINGENT_ASSET">Contingent Asset (Disclosure)</option>
-                </select>
+                </MazeSelect>
               </div>
               <div className="md:col-span-2">
                 <label className="block text-slate-600 mb-1">Title *</label>
@@ -1173,7 +1174,7 @@ export const AccountingCloseConsole: React.FC<AccountingCloseConsoleProps> = ({
                     Cancel
                   </button>
                 </div>
-                <select
+                <MazeSelect
                   value={moveType}
                   onChange={(e) => {
                     const next = e.target.value as 'UTILISE' | 'RELEASE';
@@ -1184,7 +1185,7 @@ export const AccountingCloseConsole: React.FC<AccountingCloseConsoleProps> = ({
                 >
                   <option value="UTILISE">Utilise (Settle Obligation)</option>
                   <option value="RELEASE">Release (Unused to P&amp;L)</option>
-                </select>
+                </MazeSelect>
                 <input
                   type="number"
                   step="0.01"
@@ -1285,7 +1286,7 @@ export const AccountingCloseConsole: React.FC<AccountingCloseConsoleProps> = ({
             <Allow need="ledger.post"><form onSubmit={handlePostEquity} className="grid grid-cols-1 md:grid-cols-6 gap-3 rounded-lg border border-slate-200 p-4 text-xs">
               <div>
                 <label className="block text-slate-600 mb-1">Equity Action</label>
-                <select
+                <MazeSelect
                   value={eqTxType}
                   onChange={(e) => {
                     const next = e.target.value as EquityTxType;
@@ -1300,7 +1301,7 @@ export const AccountingCloseConsole: React.FC<AccountingCloseConsoleProps> = ({
                   <option value="OWNER_DRAWING">Owner Drawings (3100)</option>
                   <option value="RESERVE_TRANSFER">Transfer to Reserves (3030)</option>
                   <option value="RESERVE_RELEASE">Release from Reserves (3030)</option>
-                </select>
+                </MazeSelect>
               </div>
               <div>
                 <label className="block text-slate-600 mb-1">Stakeholder</label>
@@ -1397,14 +1398,14 @@ export const AccountingCloseConsole: React.FC<AccountingCloseConsoleProps> = ({
             <Allow need="ledger.post"><form onSubmit={handleParkSuspense} className="grid grid-cols-1 md:grid-cols-6 gap-3 rounded-lg border border-slate-200 p-4 text-xs">
               <div>
                 <label className="block text-slate-600 mb-1">Direction</label>
-                <select
+                <MazeSelect
                   value={parkDirection}
                   onChange={(e) => setParkDirection(e.target.value as 'INFLOW' | 'OUTFLOW')}
                   className="w-full px-2.5 py-2 rounded-lg border border-slate-200 bg-white"
                 >
                   <option value="INFLOW">Unclassified Receipt (Cr 2990)</option>
                   <option value="OUTFLOW">Unclassified Payment (Dr 2990)</option>
-                </select>
+                </MazeSelect>
               </div>
               <div>
                 <label className="block text-slate-600 mb-1">Bank / Cash / M-Pesa</label>
@@ -1497,7 +1498,7 @@ export const AccountingCloseConsole: React.FC<AccountingCloseConsoleProps> = ({
                 </div>
                 {clearAllocs.map((alloc, idx) => (
                   <div key={idx} className="grid grid-cols-12 gap-2">
-                    <select
+                    <MazeSelect
                       value={alloc.account_code}
                       onChange={(e) =>
                         setClearAllocs((prev) =>
@@ -1511,7 +1512,7 @@ export const AccountingCloseConsole: React.FC<AccountingCloseConsoleProps> = ({
                           {c.account_code} · {c.name}
                         </option>
                       ))}
-                    </select>
+                    </MazeSelect>
                     <input
                       type="number"
                       step="0.01"

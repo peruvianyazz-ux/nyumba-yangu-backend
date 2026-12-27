@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -733,7 +734,7 @@ export const FraudAnomalyConsole: React.FC<FraudAnomalyConsoleProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <select
+            <MazeSelect
               aria-label="Fraud scan lookback window"
               value={lookbackDays}
               onChange={(e) => setLookbackDays(Number(e.target.value))}
@@ -744,7 +745,7 @@ export const FraudAnomalyConsole: React.FC<FraudAnomalyConsoleProps> = ({
               <option value={30}>Last 30 days</option>
               <option value={60}>Last 60 days</option>
               <option value={90}>Last 90 days</option>
-            </select>
+            </MazeSelect>
 
             <input
               type="text"
@@ -940,7 +941,7 @@ export const FraudAnomalyConsole: React.FC<FraudAnomalyConsoleProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <div className="flex items-center gap-1.5">
                 <Filter className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                <select
+                <MazeSelect
                   aria-label="Filter by severity"
                   value={severityFilter}
                   onChange={(e) => setSeverityFilter(e.target.value as FraudSeverity | '')}
@@ -951,9 +952,9 @@ export const FraudAnomalyConsole: React.FC<FraudAnomalyConsoleProps> = ({
                   <option value="HIGH">HIGH</option>
                   <option value="MEDIUM">MEDIUM</option>
                   <option value="LOW">LOW</option>
-                </select>
+                </MazeSelect>
               </div>
-              <select
+              <MazeSelect
                 aria-label="Filter by detector"
                 value={detectorFilter}
                 onChange={(e) => setDetectorFilter(e.target.value as FraudDetectorKey | '')}
@@ -965,7 +966,7 @@ export const FraudAnomalyConsole: React.FC<FraudAnomalyConsoleProps> = ({
                     {FRAUD_DETECTOR_LABELS[key]}
                   </option>
                 ))}
-              </select>
+              </MazeSelect>
             </div>
 
             {visibleAlerts.length === 0 ? (

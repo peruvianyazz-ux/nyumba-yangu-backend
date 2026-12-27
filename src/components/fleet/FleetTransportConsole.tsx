@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -869,7 +870,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                 </span>
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2 text-xs">
-                <select
+                <MazeSelect
                   value={trpRouteId}
                   onChange={(e) => setTrpRouteId(e.target.value)}
                   className="col-span-2 px-2.5 py-2 rounded-lg border border-slate-200 bg-white"
@@ -881,8 +882,8 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                       {r.route_code} · {r.name}
                     </option>
                   ))}
-                </select>
-                <select
+                </MazeSelect>
+                <MazeSelect
                   value={trpVehicleId}
                   onChange={(e) => setTrpVehicleId(e.target.value)}
                   className="col-span-2 px-2.5 py-2 rounded-lg border border-slate-200 bg-white"
@@ -896,8 +897,8 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                         {v.reg_plate} ({v.seat_capacity} seats)
                       </option>
                     ))}
-                </select>
-                <select
+                </MazeSelect>
+                <MazeSelect
                   value={trpDriverId}
                   onChange={(e) => setTrpDriverId(e.target.value)}
                   className="px-2.5 py-2 rounded-lg border border-slate-200 bg-white"
@@ -910,7 +911,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                         {d.full_name}
                       </option>
                     ))}
-                </select>
+                </MazeSelect>
                 <input
                   type="date"
                   value={trpDate}
@@ -924,7 +925,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                   className="px-2.5 py-2 rounded-lg border border-slate-200 font-mono"
                 />
                 <div className="flex gap-1">
-                  <select
+                  <MazeSelect
                     value={trpBand}
                     onChange={(e) => setTrpBand(e.target.value as FleetFareBand)}
                     className="w-full px-2 py-2 rounded-lg border border-slate-200 bg-white"
@@ -934,7 +935,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                         {b}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                   <button
                     type="submit"
                     disabled={busy}
@@ -946,14 +947,14 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                 </div>
               </div>
               <div className="flex flex-wrap gap-2 text-xs">
-                <select
+                <MazeSelect
                   value={trpDir}
                   onChange={(e) => setTrpDir(e.target.value as FleetTripDirection)}
                   className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white"
                 >
                   <option value="OUTBOUND">OUTBOUND</option>
                   <option value="RETURN">RETURN</option>
-                </select>
+                </MazeSelect>
                 <input
                   type="number"
                   min="0"
@@ -972,7 +973,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
             <div className="lg:col-span-5 rounded-xl border border-slate-200 bg-white p-4 space-y-3">
               <div className="space-y-2">
                 <label className="block text-xs font-bold text-slate-700">Active Trip</label>
-                <select
+                <MazeSelect
                   value={activeTrip?.id || ''}
                   onChange={(e) => {
                     setSelectedTripId(e.target.value);
@@ -991,7 +992,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                       </option>
                     );
                   })}
-                </select>
+                </MazeSelect>
               </div>
 
               {activeTrip && (
@@ -1169,7 +1170,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
                 <div>
                   <label className="block text-slate-600 font-medium mb-1">Boarding Stage</label>
-                  <select
+                  <MazeSelect
                     value={tktOriginStopId}
                     onChange={(e) => setTktOriginStopId(e.target.value)}
                     className="w-full px-2.5 py-2 rounded-lg border border-slate-200 bg-white"
@@ -1180,11 +1181,11 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                         {s.stop_order}. {s.stage_name} ({s.distance_from_origin_km} km)
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </div>
                 <div>
                   <label className="block text-slate-600 font-medium mb-1">Alighting Stage</label>
-                  <select
+                  <MazeSelect
                     value={tktDestStopId}
                     onChange={(e) => setTktDestStopId(e.target.value)}
                     className="w-full px-2.5 py-2 rounded-lg border border-slate-200 bg-white"
@@ -1195,11 +1196,11 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                         {s.stop_order}. {s.stage_name} ({s.distance_from_origin_km} km)
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </div>
                 <div>
                   <label className="block text-slate-600 font-medium mb-1">Fare Band</label>
-                  <select
+                  <MazeSelect
                     value={tktFareBand}
                     onChange={(e) => setTktFareBand(e.target.value as FleetFareBand)}
                     className="w-full px-2.5 py-2 rounded-lg border border-slate-200 bg-white"
@@ -1209,7 +1210,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                         {b}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </div>
               </div>
 
@@ -1276,7 +1277,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                 </div>
                 <div>
                   <label className="block text-slate-600 font-medium mb-1">Payment Method</label>
-                  <select
+                  <MazeSelect
                     value={tktPayMethod}
                     onChange={(e) => setTktPayMethod(e.target.value as FleetPaymentMethod)}
                     className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white"
@@ -1285,7 +1286,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                     <option value="cash">Cash</option>
                     <option value="bank">Bank / Card</option>
                     <option value="credit">Corporate Credit</option>
-                  </select>
+                  </MazeSelect>
                 </div>
                 <div>
                   <label className="block text-slate-600 font-medium mb-1">M-Pesa / Ref Code</label>
@@ -1762,7 +1763,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                   Variable Effective-Dated Fare Table
                 </h3>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <select
+                  <MazeSelect
                     value={ftRouteId}
                     onChange={(e) => setFtRouteId(e.target.value)}
                     className="sm:col-span-2 px-3 py-2 rounded-lg border border-slate-200 bg-white"
@@ -1774,8 +1775,8 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                         {r.name}
                       </option>
                     ))}
-                  </select>
-                  <select
+                  </MazeSelect>
+                  <MazeSelect
                     value={ftOrigStopId}
                     onChange={(e) => setFtOrigStopId(e.target.value)}
                     className="px-3 py-2 rounded-lg border border-slate-200 bg-white"
@@ -1788,8 +1789,8 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                           {s.stop_order}. {s.stage_name}
                         </option>
                       ))}
-                  </select>
-                  <select
+                  </MazeSelect>
+                  <MazeSelect
                     value={ftDestStopId}
                     onChange={(e) => setFtDestStopId(e.target.value)}
                     className="px-3 py-2 rounded-lg border border-slate-200 bg-white"
@@ -1802,8 +1803,8 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                           {s.stop_order}. {s.stage_name}
                         </option>
                       ))}
-                  </select>
-                  <select
+                  </MazeSelect>
+                  <MazeSelect
                     value={ftVehClass}
                     onChange={(e) => setFtVehClass(e.target.value)}
                     className="px-3 py-2 rounded-lg border border-slate-200 bg-white"
@@ -1814,8 +1815,8 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                         {c.label}
                       </option>
                     ))}
-                  </select>
-                  <select
+                  </MazeSelect>
+                  <MazeSelect
                     value={ftBand}
                     onChange={(e) => setFtBand(e.target.value as FleetFareBand)}
                     className="px-3 py-2 rounded-lg border border-slate-200 bg-white"
@@ -1825,7 +1826,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                         {b}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                   <input
                     type="number"
                     min="0"
@@ -1973,7 +1974,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                     onChange={(e) => setVehPlate(e.target.value)}
                     className="px-3 py-2 rounded-lg border border-slate-200 font-mono uppercase"
                   />
-                  <select
+                  <MazeSelect
                     value={selectedPresetKey}
                     onChange={(e) => {
                       const key = e.target.value;
@@ -1991,7 +1992,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                         {c.label}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                   <input
                     type="text"
                     required
@@ -2021,7 +2022,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                       className="px-2.5 py-2 rounded-lg border border-slate-200 font-mono"
                     />
                   </div>
-                  <select
+                  <MazeSelect
                     value={vehFuel}
                     onChange={(e) => setVehFuel(e.target.value as FleetFuelType)}
                     className="px-3 py-2 rounded-lg border border-slate-200 bg-white"
@@ -2030,7 +2031,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                     <option value="PETROL">PETROL</option>
                     <option value="ELECTRIC">ELECTRIC</option>
                     <option value="HYBRID">HYBRID</option>
-                  </select>
+                  </MazeSelect>
                   <input
                     type="text"
                     placeholder="Insurance Provider"
@@ -2194,7 +2195,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                     onChange={(e) => setDrvPsvNo(e.target.value)}
                     className="px-3 py-2 rounded-lg border border-slate-200 font-mono"
                   />
-                  <select
+                  <MazeSelect
                     value={drvVehId}
                     onChange={(e) => setDrvVehId(e.target.value)}
                     className="px-3 py-2 rounded-lg border border-slate-200 bg-white"
@@ -2205,7 +2206,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                         {v.reg_plate}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </div>
                 <button
                   type="submit"
@@ -2339,7 +2340,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                   <Fuel className="w-4 h-4 text-emerald-700" />
                   Record Fuel Fill
                 </h3>
-                <select
+                <MazeSelect
                   value={fuelVehId}
                   onChange={(e) => setFuelVehId(e.target.value)}
                   className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white"
@@ -2350,7 +2351,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                       {v.reg_plate} ({v.current_odometer_km} km)
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <input
                     type="date"
@@ -2390,7 +2391,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                     onChange={(e) => setFuelStation(e.target.value)}
                     className="px-2.5 py-2 rounded-lg border border-slate-200"
                   />
-                  <select
+                  <MazeSelect
                     value={fuelPayMethod}
                     onChange={(e) => setFuelPayMethod(e.target.value as FleetPaymentMethod)}
                     className="px-2.5 py-2 rounded-lg border border-slate-200 bg-white"
@@ -2399,7 +2400,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                     <option value="cash">Cash</option>
                     <option value="bank">Bank / Card</option>
                     <option value="credit">Fuel Card / AP</option>
-                  </select>
+                  </MazeSelect>
                 </div>
                 <div className="flex items-center gap-4 text-[11px]">
                   <label className="inline-flex items-center gap-1.5">
@@ -2463,7 +2464,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                   <Wrench className="w-4 h-4 text-slate-700" />
                   Record Maintenance Service
                 </h3>
-                <select
+                <MazeSelect
                   value={svcVehId}
                   onChange={(e) => setSvcVehId(e.target.value)}
                   className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white"
@@ -2474,9 +2475,9 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                       {v.reg_plate}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <select
+                  <MazeSelect
                     value={svcSchedId}
                     onChange={(e) => setSvcSchedId(e.target.value)}
                     className="sm:col-span-2 px-2.5 py-2 rounded-lg border border-slate-200 bg-white"
@@ -2489,7 +2490,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                           {s.service_type} (due {s.next_due_km} km)
                         </option>
                       ))}
-                  </select>
+                  </MazeSelect>
                   <input
                     type="text"
                     required
@@ -2532,7 +2533,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                     onChange={(e) => setSvcVendor(e.target.value)}
                     className="px-2.5 py-2 rounded-lg border border-slate-200"
                   />
-                  <select
+                  <MazeSelect
                     value={svcPayMethod}
                     onChange={(e) => setSvcPayMethod(e.target.value as FleetPaymentMethod)}
                     className="px-2.5 py-2 rounded-lg border border-slate-200 bg-white"
@@ -2541,7 +2542,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                     <option value="mpesa">M-Pesa</option>
                     <option value="bank">Bank</option>
                     <option value="credit">Garage Credit (AP)</option>
-                  </select>
+                  </MazeSelect>
                 </div>
                 <button
                   type="submit"
@@ -2591,7 +2592,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                   <Gauge className="w-4 h-4 text-slate-700" />
                   Track Tyre Fitment
                 </h3>
-                <select
+                <MazeSelect
                   value={tyrVehId}
                   onChange={(e) => setTyrVehId(e.target.value)}
                   className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white"
@@ -2602,7 +2603,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                       {v.reg_plate}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <input
                     type="text"
@@ -2620,7 +2621,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                     onChange={(e) => setTyrBrandSize(e.target.value)}
                     className="px-2.5 py-2 rounded-lg border border-slate-200"
                   />
-                  <select
+                  <MazeSelect
                     value={tyrPos}
                     onChange={(e) => setTyrPos(e.target.value)}
                     className="px-2.5 py-2 rounded-lg border border-slate-200 bg-white"
@@ -2630,7 +2631,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                         {p}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                   <input
                     type="number"
                     placeholder="Install Odo km"
@@ -2660,7 +2661,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                     onChange={(e) => setTyrCostKes(e.target.value)}
                     className="px-2.5 py-2 rounded-lg border border-slate-200 font-mono"
                   />
-                  <select
+                  <MazeSelect
                     value={tyrPayMethod}
                     onChange={(e) => setTyrPayMethod(e.target.value as FleetPaymentMethod)}
                     className="px-2.5 py-2 rounded-lg border border-slate-200 bg-white"
@@ -2669,7 +2670,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                     <option value="mpesa">M-Pesa</option>
                     <option value="cash">Cash</option>
                     <option value="credit">AP Credit</option>
-                  </select>
+                  </MazeSelect>
                 </div>
                 <button
                   type="submit"
@@ -2708,7 +2709,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
               className="rounded-xl border border-slate-200 bg-white p-3 flex flex-wrap items-center gap-2"
             >
               <span className="font-bold text-slate-900 mr-2">New Service Schedule:</span>
-              <select
+              <MazeSelect
                 value={mschVehId}
                 onChange={(e) => setMschVehId(e.target.value)}
                 className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white"
@@ -2718,7 +2719,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                     {v.reg_plate}
                   </option>
                 ))}
-              </select>
+              </MazeSelect>
               <input
                 type="text"
                 value={mschType}
@@ -3048,7 +3049,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                   <UserCheck className="w-4 h-4 text-slate-700" />
                   Driver Commission Payouts
                 </h3>
-                <select
+                <MazeSelect
                   value={payoutMethod}
                   onChange={(e) => setPayoutMethod(e.target.value as FleetPayoutMethod)}
                   className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white"
@@ -3056,7 +3057,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                   <option value="mpesa">Pay via M-Pesa</option>
                   <option value="cash">Pay via Cash</option>
                   <option value="bank">Pay via Bank</option>
-                </select>
+                </MazeSelect>
               </div>
               <div className="space-y-2">
                 {accruedByDriver.map((d) => (
@@ -3143,7 +3144,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                   }}
                   className="pt-2 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 gap-2"
                 >
-                  <select
+                  <MazeSelect
                     value={crDriverId}
                     onChange={(e) => setCrDriverId(e.target.value)}
                     className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white"
@@ -3154,8 +3155,8 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                         {d.full_name}
                       </option>
                     ))}
-                  </select>
-                  <select
+                  </MazeSelect>
+                  <MazeSelect
                     value={crRouteId}
                     onChange={(e) => setCrRouteId(e.target.value)}
                     className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white"
@@ -3166,8 +3167,8 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                         {r.name}
                       </option>
                     ))}
-                  </select>
-                  <select
+                  </MazeSelect>
+                  <MazeSelect
                     value={crType}
                     onChange={(e) => setCrType(e.target.value as FleetCommissionType)}
                     className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white"
@@ -3175,7 +3176,7 @@ export const FleetTransportConsole: React.FC<FleetTransportConsoleProps> = ({
                     <option value="PERCENT_BPS">Percent (% of fare)</option>
                     <option value="FLAT_PER_SEAT_MINOR">Flat KES / Seat</option>
                     <option value="FLAT_PER_TRIP_MINOR">Flat KES / Trip</option>
-                  </select>
+                  </MazeSelect>
                   <div className="flex gap-1">
                     <input
                       type="number"

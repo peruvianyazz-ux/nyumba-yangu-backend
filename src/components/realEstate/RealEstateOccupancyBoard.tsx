@@ -1,4 +1,5 @@
 import { Allow } from '../Allow.tsx';
+import { MazeSelect } from '../MazeSelect.tsx';
 import React, { useMemo, useState } from 'react';
 import {
   Building2,
@@ -140,7 +141,7 @@ export const RealEstateOccupancyBoard: React.FC<RealEstateOccupancyBoardProps> =
               className="w-full pl-8 pr-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
             />
           </div>
-          <select
+          <MazeSelect
             value={selectedPropertyId}
             onChange={(e) => setSelectedPropertyId(e.target.value)}
             aria-label="Filter by Property"
@@ -152,7 +153,7 @@ export const RealEstateOccupancyBoard: React.FC<RealEstateOccupancyBoardProps> =
                 {p.name}
               </option>
             ))}
-          </select>
+          </MazeSelect>
         </div>
 
         <div className="flex flex-wrap items-center gap-1">

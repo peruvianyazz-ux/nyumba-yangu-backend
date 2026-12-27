@@ -1,4 +1,5 @@
 import { Allow } from '../Allow.tsx';
+import { MazeSelect } from '../MazeSelect.tsx';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -1195,7 +1196,7 @@ export const PricingCustomerAnalyticsPanel: React.FC<PricingCustomerAnalyticsPan
                 Tracks repeat cadence, contract renewals, overdue AR balances, and predicted 12-month margin CLV.
               </p>
             </div>
-            <select
+            <MazeSelect
               value={segmentFilter}
               onChange={(e) => setSegmentFilter(e.target.value as 'ALL' | CustomerSegment)}
               className="px-2.5 py-1.5 rounded-[7px] border border-[#CBD5E1] bg-white text-xs text-[#0F172A]"
@@ -1206,7 +1207,7 @@ export const PricingCustomerAnalyticsPanel: React.FC<PricingCustomerAnalyticsPan
                   {seg} ({suite.summary.segment_counts[seg]})
                 </option>
               ))}
-            </select>
+            </MazeSelect>
           </div>
 
           <div className="overflow-x-auto">
@@ -1485,7 +1486,7 @@ export const PricingCustomerAnalyticsPanel: React.FC<PricingCustomerAnalyticsPan
             {canManageRules && (
               <Allow need="branches.manage"><form onSubmit={handleSaveRule} className="rounded-[8px] border border-[#E2E8F0] bg-[#F8FAFC] p-3 space-y-2 text-xs">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <select
+                  <MazeSelect
                     value={editRuleKey}
                     onChange={(e) => setEditRuleKey(e.target.value as PricingAnalyticsRuleKey)}
                     className="rounded-[7px] border border-[#CBD5E1] bg-white px-2.5 py-1.5 text-xs font-mono"
@@ -1495,7 +1496,7 @@ export const PricingCustomerAnalyticsPanel: React.FC<PricingCustomerAnalyticsPan
                         {r.rule_key}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                   <input
                     type="number"
                     min={0}
@@ -1506,7 +1507,7 @@ export const PricingCustomerAnalyticsPanel: React.FC<PricingCustomerAnalyticsPan
                   />
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <select
+                  <MazeSelect
                     value={editRuleVerify}
                     onChange={(e) =>
                       setEditRuleVerify(e.target.value as 'VERIFIED' | 'NEEDS_VERIFICATION')
@@ -1515,7 +1516,7 @@ export const PricingCustomerAnalyticsPanel: React.FC<PricingCustomerAnalyticsPan
                   >
                     <option value="VERIFIED">VERIFIED</option>
                     <option value="NEEDS_VERIFICATION">NEEDS_VERIFICATION</option>
-                  </select>
+                  </MazeSelect>
                   <button
                     type="submit"
                     disabled={savingRule}

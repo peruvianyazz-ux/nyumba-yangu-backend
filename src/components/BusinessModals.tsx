@@ -1,3 +1,4 @@
+import { MazeSelect } from './MazeSelect.tsx';
 import { SearchableSelect } from './SearchableSelect.tsx';
 import { PasswordInput } from './ui/PasswordInput.tsx';
 import { manageableRoles } from '../shared/orgRbac/assignableRoles.ts';
@@ -1122,7 +1123,7 @@ export const CreditNoteModal: React.FC<CreditNoteModalProps> = ({
               <label className="block font-semibold text-slate-700 mb-1">
                 KRA Refund Reason Code (rfdRsnCd) *
               </label>
-              <select
+              <MazeSelect
                 value={rfdRsnCd}
                 onChange={(e) => setRfdRsnCd(normalizeKraRefundReasonCode(e.target.value))}
                 className="w-full min-h-[38px] rounded-xl border border-slate-300 bg-white px-3 font-semibold text-slate-900"
@@ -1132,7 +1133,7 @@ export const CreditNoteModal: React.FC<CreditNoteModalProps> = ({
                     {r.label}
                   </option>
                 ))}
-              </select>
+              </MazeSelect>
               <p className="text-[10px] text-slate-500 mt-1">{reasonSpec.description}</p>
             </div>
 
@@ -1140,7 +1141,7 @@ export const CreditNoteModal: React.FC<CreditNoteModalProps> = ({
               <label className="block font-semibold text-slate-700 mb-1">
                 Refund Payout Method
               </label>
-              <select
+              <MazeSelect
                 value={refundMethod}
                 onChange={(e) => setRefundMethod(e.target.value as SalePaymentMethod)}
                 className="w-full min-h-[38px] rounded-xl border border-slate-300 bg-white px-3 font-semibold text-slate-900"
@@ -1149,7 +1150,7 @@ export const CreditNoteModal: React.FC<CreditNoteModalProps> = ({
                 <option value="mpesa">M-Pesa (05)</option>
                 <option value="bank_transfer">Bank Transfer (06)</option>
                 <option value="card">Bank Card Reversal (04)</option>
-              </select>
+              </MazeSelect>
             </div>
           </div>
 
@@ -1975,7 +1976,7 @@ export const EditSaleModal: React.FC<{
           </div>
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1">Payment</label>
-            <select
+            <MazeSelect
               disabled={isFiscalLocked}
               value={paymentMethod}
               onChange={(e) => setPaymentMethod(e.target.value as SalePaymentMethod)}
@@ -1988,7 +1989,7 @@ export const EditSaleModal: React.FC<{
               <option value="bank_transfer">Bank Transfer / PesaLink</option>
               <option value="split">Split / Mixed Tender</option>
               <option value="credit">Credit</option>
-            </select>
+            </MazeSelect>
           </div>
         </div>
 
@@ -2032,7 +2033,7 @@ export const EditSaleModal: React.FC<{
               <label className="block text-xs font-semibold text-slate-700 mb-1">
                 Transfer Rail
               </label>
-              <select
+              <MazeSelect
                 disabled={isFiscalLocked}
                 value={bankRail}
                 onChange={(e) => setBankRail(e.target.value as BankTransferRail)}
@@ -2042,13 +2043,13 @@ export const EditSaleModal: React.FC<{
                 <option value="Internal Transfer">Internal Bank Transfer</option>
                 <option value="EFT">EFT</option>
                 <option value="RTGS">RTGS</option>
-              </select>
+              </MazeSelect>
             </div>
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
                 Settlement Status
               </label>
-              <select
+              <MazeSelect
                 disabled={isFiscalLocked}
                 value={settlementStatus}
                 onChange={(e) => setSettlementStatus(e.target.value as BankSettlementStatus)}
@@ -2056,7 +2057,7 @@ export const EditSaleModal: React.FC<{
               >
                 <option value="verified">Verified Received</option>
                 <option value="pending_clearance">Pending Clearance</option>
-              </select>
+              </MazeSelect>
             </div>
           </div>
         )}
@@ -2272,14 +2273,14 @@ export const EditRestockModal: React.FC<{
             <label className="block text-xs font-semibold text-slate-700 mb-1">
               Payment Status
             </label>
-            <select
+            <MazeSelect
               value={payStatus}
               onChange={(e) => setPayStatus(e.target.value as 'paid' | 'credit')}
               className="w-full min-h-[40px] rounded-xl border border-slate-300 px-3 text-xs bg-white"
             >
               <option value="paid">Paid</option>
               <option value="credit">Supplier Credit</option>
-            </select>
+            </MazeSelect>
           </div>
         </div>
 
@@ -2696,7 +2697,7 @@ export const EtimsSettingsModal: React.FC<{
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             <div className="sm:col-span-2">
               <label className="block font-semibold text-slate-700 mb-1">Business Tax Regime</label>
-              <select
+              <MazeSelect
                 value={taxRegime}
                 onChange={(e) => {
                   const nextReg = e.target.value as BusinessTaxRegime;
@@ -2710,7 +2711,7 @@ export const EtimsSettingsModal: React.FC<{
                 <option value="vat_registered">VAT Registered (16% / 8% / 0% / Exempt)</option>
                 <option value="turnover_tax">Turnover Tax (TOT 1.5% on Gross Sales)</option>
                 <option value="non_vat">Non-VAT / Small Micro Business (0% VAT)</option>
-              </select>
+              </MazeSelect>
             </div>
             <div>
               <label className="block font-semibold text-slate-700 mb-1">KRA PIN (TIN)</label>
@@ -2749,20 +2750,20 @@ export const EtimsSettingsModal: React.FC<{
             </div>
             <div>
               <label className="block font-semibold text-slate-700 mb-1">KRA Environment</label>
-              <select
+              <MazeSelect
                 value={env}
                 onChange={(e) => setEnv(e.target.value as 'sandbox' | 'production')}
                 className="w-full min-h-[38px] rounded-xl border border-slate-300 bg-white px-3"
               >
                 <option value="sandbox">KRA Sandbox (Testing)</option>
                 <option value="production">KRA Production (Live)</option>
-              </select>
+              </MazeSelect>
             </div>
             <div>
               <label className="block font-semibold text-slate-700 mb-1">
                 Default SKU Tax Code
               </label>
-              <select
+              <MazeSelect
                 value={isNonVatOrTot ? 'D' : defaultTaxTyCd}
                 disabled={isNonVatOrTot}
                 onChange={(e) => setDefaultTaxTyCd(e.target.value as KraTaxTypeCode)}
@@ -2773,7 +2774,7 @@ export const EtimsSettingsModal: React.FC<{
                     {t.label}
                   </option>
                 ))}
-              </select>
+              </MazeSelect>
               {isNonVatOrTot && (
                 <p className="text-[10px] text-slate-500 mt-0.5">
                   Locked to D (Non-VAT) for Non-VAT / TOT regime.
@@ -3033,7 +3034,7 @@ export const EtimsSettingsModal: React.FC<{
                   placeholder="Category (e.g. Animal Feed & Minerals)"
                   className="sm:col-span-5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
                 />
-                <select
+                <MazeSelect
                   value={newCatTaxCd}
                   onChange={(e) => setNewCatTaxCd(e.target.value as KraTaxTypeCode)}
                   className="sm:col-span-3 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs"
@@ -3043,7 +3044,7 @@ export const EtimsSettingsModal: React.FC<{
                       {t.label}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
                 <input
                   type="text"
                   value={newCatNote}
@@ -3091,7 +3092,7 @@ export const EtimsSettingsModal: React.FC<{
                           <p className="text-[11px] text-slate-500 truncate">{rule.note}</p>
                         )}
                       </div>
-                      <select
+                      <MazeSelect
                         value={rule.tax_ty_cd}
                         onChange={(e) =>
                           setCategoryRules((prev) => ({
@@ -3110,7 +3111,7 @@ export const EtimsSettingsModal: React.FC<{
                             {t.label}
                           </option>
                         ))}
-                      </select>
+                      </MazeSelect>
                       <button
                         type="button"
                         onClick={() =>
@@ -3164,7 +3165,7 @@ export const EtimsSettingsModal: React.FC<{
                   placeholder="Category (blank = all)"
                   className="sm:col-span-2 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs"
                 />
-                <select
+                <MazeSelect
                   value={newSchedTaxCd}
                   onChange={(e) => setNewSchedTaxCd(e.target.value as KraTaxTypeCode)}
                   className="sm:col-span-2 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs"
@@ -3174,7 +3175,7 @@ export const EtimsSettingsModal: React.FC<{
                       Band {t.code} ({t.ratePct}%)
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
                 <button
                   type="button"
                   onClick={() => {
@@ -3463,7 +3464,7 @@ export const DarajaSetupWizardModal: React.FC<DarajaSetupWizardModalProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">Channel Type</label>
-                <select
+                <MazeSelect
                   value={shortcodeType}
                   onChange={(e) => setShortcodeType(e.target.value as DarajaShortcodeType)}
                   className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-semibold"
@@ -3471,7 +3472,7 @@ export const DarajaSetupWizardModal: React.FC<DarajaSetupWizardModalProps> = ({
                   <option value="till">Buy Goods (Till)</option>
                   <option value="paybill">Paybill</option>
                   <option value="pochi">Pochi la Biashara</option>
-                </select>
+                </MazeSelect>
               </div>
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">
@@ -3627,14 +3628,14 @@ export const DarajaSetupWizardModal: React.FC<DarajaSetupWizardModalProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">Daraja Environment</label>
-                <select
+                <MazeSelect
                   value={env}
                   onChange={(e) => setEnv(e.target.value as DarajaEnv)}
                   className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-semibold"
                 >
                   <option value="sandbox">Sandbox (Testing)</option>
                   <option value="production">Production (Live Go-Live)</option>
-                </select>
+                </MazeSelect>
               </div>
 
               <div>
@@ -4041,7 +4042,7 @@ export const CardEcrSetupModal: React.FC<CardEcrSetupModalProps> = ({
                         <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
                           Integration Mode
                         </label>
-                        <select
+                        <MazeSelect
                           value={term.mode}
                           onChange={(e) =>
                             updateTerminal(term.id, { mode: e.target.value as CardTerminalMode })
@@ -4051,14 +4052,14 @@ export const CardEcrSetupModal: React.FC<CardEcrSetupModalProps> = ({
                           <option value="manual">Mode A — Standalone PDQ</option>
                           <option value="ecr_cloud">Mode B — Cloud-Push ECR</option>
                           <option value="ecr_local">Mode C — Local LAN / USB</option>
-                        </select>
+                        </MazeSelect>
                       </div>
 
                       <div>
                         <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
                           Acquirer / Bank
                         </label>
-                        <select
+                        <MazeSelect
                           value={term.acquirer_bank}
                           onChange={(e) =>
                             updateTerminal(term.id, { acquirer_bank: e.target.value })
@@ -4070,14 +4071,14 @@ export const CardEcrSetupModal: React.FC<CardEcrSetupModalProps> = ({
                               {bank}
                             </option>
                           ))}
-                        </select>
+                        </MazeSelect>
                       </div>
 
                       <div>
                         <label className="block text-[10px] font-semibold text-slate-500 mb-0.5">
                           Default Scheme
                         </label>
-                        <select
+                        <MazeSelect
                           value={term.default_scheme || 'Visa'}
                           onChange={(e) =>
                             updateTerminal(term.id, { default_scheme: e.target.value })
@@ -4089,7 +4090,7 @@ export const CardEcrSetupModal: React.FC<CardEcrSetupModalProps> = ({
                               {scheme}
                             </option>
                           ))}
-                        </select>
+                        </MazeSelect>
                       </div>
                     </div>
 
@@ -4156,7 +4157,7 @@ export const CardEcrSetupModal: React.FC<CardEcrSetupModalProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">Cloud ECR Provider</label>
-                <select
+                <MazeSelect
                   value={cloudProvider}
                   onChange={(e) => setCloudProvider(e.target.value as CloudEcrProviderId)}
                   className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-semibold"
@@ -4165,19 +4166,19 @@ export const CardEcrSetupModal: React.FC<CardEcrSetupModalProps> = ({
                   <option value="dpo_pay">DPO Pay / Custom Gateway</option>
                   <option value="cellulant">Cellulant Tingg</option>
                   <option value="custom_cloud_ecr">Custom HTTPS Cloud ECR Middleware</option>
-                </select>
+                </MazeSelect>
               </div>
 
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">Cloud ECR Environment</label>
-                <select
+                <MazeSelect
                   value={cloudEnv}
                   onChange={(e) => setCloudEnv(e.target.value as DarajaEnv)}
                   className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-semibold"
                 >
                   <option value="sandbox">Sandbox (Includes Test Simulator Tap)</option>
                   <option value="production">Production (Live PDQ)</option>
-                </select>
+                </MazeSelect>
               </div>
 
               <div className="sm:col-span-2">
@@ -4796,7 +4797,7 @@ export const ShiftControlModal: React.FC<ShiftControlModalProps> = ({
                     <label className="block font-semibold text-slate-700 mb-1">
                       Movement Type
                     </label>
-                    <select
+                    <MazeSelect
                       value={moveType}
                       onChange={(e) => setMoveType(e.target.value as ShiftCashMovementType)}
                       className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold"
@@ -4804,7 +4805,7 @@ export const ShiftControlModal: React.FC<ShiftControlModalProps> = ({
                       <option value="PAYOUT_EXPENSE">Cash Payout / Expense (-)</option>
                       <option value="SAFE_DROP">Safe Drop to Manager (-)</option>
                       <option value="FLOAT_TOPUP">Float Top-Up / Change (+)</option>
-                    </select>
+                    </MazeSelect>
                   </div>
                   <div>
                     <label className="block font-semibold text-slate-700 mb-1">

@@ -1,3 +1,4 @@
+import { MazeSelect } from './MazeSelect.tsx';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertCircle,
@@ -367,7 +368,7 @@ export const AdminSaasErpPanel: React.FC<AdminSaasErpPanelProps> = ({
               <label className="block text-xs font-semibold text-slate-700 mb-1">
                 Expense Account
               </label>
-              <select
+              <MazeSelect
                 value={categoryCode}
                 onChange={(e) => setCategoryCode(e.target.value as '5210' | '5220' | '5230')}
                 className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900"
@@ -375,7 +376,7 @@ export const AdminSaasErpPanel: React.FC<AdminSaasErpPanelProps> = ({
                 <option value="5210">{EXPENSE_ACCOUNT_LABELS['5210']}</option>
                 <option value="5220">{EXPENSE_ACCOUNT_LABELS['5220']}</option>
                 <option value="5230">{EXPENSE_ACCOUNT_LABELS['5230']}</option>
-              </select>
+              </MazeSelect>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -437,7 +438,7 @@ export const AdminSaasErpPanel: React.FC<AdminSaasErpPanelProps> = ({
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Method
                 </label>
-                <select
+                <MazeSelect
                   value={paymentMethod}
                   onChange={(e) => setPaymentMethod(e.target.value)}
                   className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900"
@@ -446,7 +447,7 @@ export const AdminSaasErpPanel: React.FC<AdminSaasErpPanelProps> = ({
                   <option value="bank_eft">Bank EFT / RTGS</option>
                   <option value="card">Corporate Card</option>
                   <option value="cash">Petty Cash</option>
-                </select>
+                </MazeSelect>
               </div>
             </div>
 

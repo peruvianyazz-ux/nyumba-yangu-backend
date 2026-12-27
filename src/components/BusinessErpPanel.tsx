@@ -1,3 +1,4 @@
+import { MazeSelect } from './MazeSelect.tsx';
 import React, { useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { Allow, PermissionContext } from './Allow.tsx';
 import { ERP_MODULE_VIEW } from '../shared/orgRbac/uiAccess.ts';
@@ -1631,7 +1632,7 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
               onChange={(e) => setPeriodYm(e.target.value)}
               className="px-2.5 py-1.5 rounded-[7px] border border-[var(--maze-border)] text-xs font-sans font-semibold bg-[var(--maze-surface-muted)] text-[var(--maze-text)] min-h-[38px] min-w-[176px] sm:min-w-[162px] flex-1 sm:flex-initial focus:outline-none focus:border-[#0F5132]"
             />
-            <select
+            <MazeSelect
               aria-label="Display Currency"
               value={currency}
               onChange={(e) => setCurrency(e.target.value as ErpCurrencyCode)}
@@ -1642,7 +1643,7 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
                   {c}
                 </option>
               ))}
-            </select>
+            </MazeSelect>
             <button
               type="button"
               onClick={() => void loadErp(true)}
@@ -1668,7 +1669,7 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
         {/* Always-Visible Role Filter + Mobile Drawer Trigger & Category Switcher */}
         <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-[var(--maze-border)]">
           <div className="flex flex-wrap items-center gap-2 min-w-0 w-full sm:w-auto">
-            <select
+            <MazeSelect
               aria-label="ERP Role View"
               value={roleView}
               disabled={isReadOnlyRole}
@@ -1680,7 +1681,7 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
                   Role: {preset.shortLabel}
                 </option>
               ))}
-            </select>
+            </MazeSelect>
 
             <button
               type="button"
@@ -3892,7 +3893,7 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-600 mb-1">Type</label>
-                  <select
+                  <MazeSelect
                     value={jSource}
                     onChange={(e) =>
                       setJSource(e.target.value as 'MANUAL' | 'PAYROLL' | 'EXPENSE' | 'FX_REVAL')
@@ -3903,11 +3904,11 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
                     <option value="PAYROLL">Payroll &amp; Staff Wages</option>
                     <option value="EXPENSE">Operating Expense (Rent / Utilities)</option>
                     <option value="FX_REVAL">FX Revaluation</option>
-                  </select>
+                  </MazeSelect>
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-600 mb-1">Currency</label>
-                  <select
+                  <MazeSelect
                     value={jCurrency}
                     onChange={(e) => setJCurrency(e.target.value as ErpCurrencyCode)}
                     className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs bg-white"
@@ -3917,7 +3918,7 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
                         {c} (1 = {DEFAULT_FX_RATES_TO_KES[c]} KES)
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </div>
               </div>
 
@@ -3936,7 +3937,7 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
               <div className="space-y-2 max-h-60 overflow-y-auto">
                 {jLines.map((line, idx) => (
                   <div key={idx} className="grid grid-cols-12 gap-2 items-center">
-                    <select
+                    <MazeSelect
                       value={line.account_code}
                       onChange={(e) =>
                         setJLines((prev) =>
@@ -3954,7 +3955,7 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
                             {acct.account_code} · {acct.name}
                           </option>
                         ))}
-                    </select>
+                    </MazeSelect>
                     <input
                       type="number"
                       min="0"
@@ -4113,7 +4114,7 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
               </div>
               <div>
                 <label className="block font-medium text-slate-600 mb-1">Funding Source</label>
-                <select
+                <MazeSelect
                   value={aFunding}
                   onChange={(e) => setAFunding(e.target.value as '1010' | '1030' | '3010')}
                   className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white"
@@ -4121,7 +4122,7 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
                   <option value="1030">Bank / PDQ Settlement (1030)</option>
                   <option value="1010">Cash in Till (1010)</option>
                   <option value="3010">Owner Capital Contribution (3010)</option>
-                </select>
+                </MazeSelect>
               </div>
               <div className="flex justify-end gap-2 pt-2">
                 <button

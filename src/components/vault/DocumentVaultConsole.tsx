@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
@@ -289,7 +290,7 @@ export const DocumentVaultConsole: React.FC<DocumentVaultConsoleProps> = ({
               className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs"
               required
             />
-            <select
+            <MazeSelect
               value={category}
               onChange={(e) => setCategory(e.target.value as VaultCategory)}
               className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs bg-white"
@@ -299,7 +300,7 @@ export const DocumentVaultConsole: React.FC<DocumentVaultConsoleProps> = ({
                   {c.replace(/_/g, ' ')}
                 </option>
               ))}
-            </select>
+            </MazeSelect>
             <input
               type="text"
               placeholder="Counterparty / Authority (e.g. KRA, Landlord)"
@@ -374,7 +375,7 @@ export const DocumentVaultConsole: React.FC<DocumentVaultConsoleProps> = ({
                 className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-slate-200 text-xs"
               />
             </div>
-            <select
+            <MazeSelect
               value={categoryFilter}
               onChange={(e) => setCategoryFilter(e.target.value)}
               className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs bg-white"
@@ -385,8 +386,8 @@ export const DocumentVaultConsole: React.FC<DocumentVaultConsoleProps> = ({
                   {c.replace(/_/g, ' ')}
                 </option>
               ))}
-            </select>
-            <select
+            </MazeSelect>
+            <MazeSelect
               value={alertFilter}
               onChange={(e) => setAlertFilter(e.target.value)}
               className="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs bg-white"
@@ -395,7 +396,7 @@ export const DocumentVaultConsole: React.FC<DocumentVaultConsoleProps> = ({
               <option value="EXPIRED">Expired</option>
               <option value="DUE_SOON">Due Soon</option>
               <option value="ACTIVE">Active</option>
-            </select>
+            </MazeSelect>
           </div>
 
           {documents.length === 0 ? (

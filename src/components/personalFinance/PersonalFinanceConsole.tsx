@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -760,7 +761,7 @@ export const PersonalFinanceConsole: React.FC<Props> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <select
+            <MazeSelect
               aria-label="Active household"
               value={snapshot.household.id}
               onChange={(e) => void reloadWorkspace(e.target.value)}
@@ -771,7 +772,7 @@ export const PersonalFinanceConsole: React.FC<Props> = ({
                   {hh.name} ({hh.my_role || 'owner'})
                 </option>
               ))}
-            </select>
+            </MazeSelect>
 
             <button
               type="button"
@@ -1263,7 +1264,7 @@ export const PersonalFinanceConsole: React.FC<Props> = ({
                       required
                       className="px-2.5 py-1.5 rounded border border-slate-300 text-slate-900"
                     />
-                    <select
+                    <MazeSelect
                       value={walletType}
                       onChange={(e) => setWalletType(e.target.value as WalletType)}
                       className="px-2.5 py-1.5 rounded border border-slate-300 bg-white text-slate-900"
@@ -1272,7 +1273,7 @@ export const PersonalFinanceConsole: React.FC<Props> = ({
                       <option value="mpesa">M-Pesa</option>
                       <option value="bank">Bank Account</option>
                       <option value="sacco">SACCO / Chama</option>
-                    </select>
+                    </MazeSelect>
                     <input
                       type="text"
                       value={walletProvider}
@@ -1344,7 +1345,7 @@ export const PersonalFinanceConsole: React.FC<Props> = ({
                     <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                       {txKind === 'transfer' ? 'From Wallet' : 'Wallet'}
                     </label>
-                    <select
+                    <MazeSelect
                       value={txWalletId}
                       onChange={(e) => setTxWalletId(e.target.value)}
                       required
@@ -1355,7 +1356,7 @@ export const PersonalFinanceConsole: React.FC<Props> = ({
                           {w.name} ({fmtMoney(w.current_balance_minor, currency)})
                         </option>
                       ))}
-                    </select>
+                    </MazeSelect>
                   </div>
 
                   {txKind === 'transfer' ? (
@@ -1363,7 +1364,7 @@ export const PersonalFinanceConsole: React.FC<Props> = ({
                       <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                         Destination Wallet
                       </label>
-                      <select
+                      <MazeSelect
                         value={txDestWalletId}
                         onChange={(e) => setTxDestWalletId(e.target.value)}
                         required
@@ -1374,7 +1375,7 @@ export const PersonalFinanceConsole: React.FC<Props> = ({
                             {w.name} ({WALLET_LABELS[w.wallet_type]})
                           </option>
                         ))}
-                      </select>
+                      </MazeSelect>
                     </div>
                   ) : (
                     <div>
@@ -1437,7 +1438,7 @@ export const PersonalFinanceConsole: React.FC<Props> = ({
                           </span>
                         )}
                       </div>
-                      <select
+                      <MazeSelect
                         value={txCategory}
                         onChange={(e) => setTxCategory(e.target.value)}
                         className="w-full px-2.5 py-1.5 rounded border border-slate-300 bg-white text-slate-900"
@@ -1453,7 +1454,7 @@ export const PersonalFinanceConsole: React.FC<Props> = ({
                             {cat}
                           </option>
                         ))}
-                      </select>
+                      </MazeSelect>
                     </div>
                   )}
 
@@ -1554,7 +1555,7 @@ export const PersonalFinanceConsole: React.FC<Props> = ({
                     className="pl-7 pr-2.5 py-1 rounded border border-slate-300 text-xs text-slate-900"
                   />
                 </div>
-                <select
+                <MazeSelect
                   value={txKindFilter}
                   onChange={(e) => setTxKindFilter(e.target.value as 'all' | PersonalTransactionKind)}
                   className="px-2.5 py-1 rounded border border-slate-300 bg-white text-xs text-slate-800"
@@ -1565,7 +1566,7 @@ export const PersonalFinanceConsole: React.FC<Props> = ({
                   <option value="transfer">Transfer</option>
                   <option value="bill_payment">Bill Payment</option>
                   <option value="debt_payment">Debt Payment</option>
-                </select>
+                </MazeSelect>
               </div>
             </div>
 
@@ -1651,7 +1652,7 @@ export const PersonalFinanceConsole: React.FC<Props> = ({
                   Set Shared Monthly Budget
                 </h2>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-                  <select
+                  <MazeSelect
                     value={budgetCategory}
                     onChange={(e) => setBudgetCategory(e.target.value)}
                     className="px-2.5 py-1.5 rounded border border-slate-300 bg-white text-slate-900"
@@ -1661,7 +1662,7 @@ export const PersonalFinanceConsole: React.FC<Props> = ({
                         {c}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                   <input
                     type="month"
                     value={budgetPeriodYm}
@@ -1768,7 +1769,7 @@ export const PersonalFinanceConsole: React.FC<Props> = ({
                       required
                       className="flex-1 min-w-[140px] px-2.5 py-1.5 rounded border border-slate-300 text-slate-900"
                     />
-                    <select
+                    <MazeSelect
                       value={memberRole}
                       onChange={(e) => setMemberRole(e.target.value as HouseholdRole)}
                       className="px-2.5 py-1.5 rounded border border-slate-300 bg-white text-slate-900"
@@ -1777,7 +1778,7 @@ export const PersonalFinanceConsole: React.FC<Props> = ({
                       <option value="contributor">contributor</option>
                       <option value="editor">editor</option>
                       <option value="admin">admin</option>
-                    </select>
+                    </MazeSelect>
                   </div>
                   <button
                     type="submit"
@@ -1814,7 +1815,7 @@ export const PersonalFinanceConsole: React.FC<Props> = ({
                     required
                     className="sm:col-span-2 px-2.5 py-1.5 rounded border border-slate-300 text-slate-900"
                   />
-                  <select
+                  <MazeSelect
                     value={billKind}
                     onChange={(e) => setBillKind(e.target.value as 'bill' | 'subscription' | 'income')}
                     className="px-2.5 py-1.5 rounded border border-slate-300 bg-white text-slate-900"
@@ -1822,8 +1823,8 @@ export const PersonalFinanceConsole: React.FC<Props> = ({
                     <option value="bill">Recurring Bill</option>
                     <option value="subscription">Subscription</option>
                     <option value="income">Recurring Income</option>
-                  </select>
-                  <select
+                  </MazeSelect>
+                  <MazeSelect
                     value={billCadence}
                     onChange={(e) => setBillCadence(e.target.value as BillCadence)}
                     className="px-2.5 py-1.5 rounded border border-slate-300 bg-white text-slate-900"
@@ -1833,8 +1834,8 @@ export const PersonalFinanceConsole: React.FC<Props> = ({
                     <option value="MONTHLY">Monthly</option>
                     <option value="QUARTERLY">Quarterly</option>
                     <option value="YEARLY">Yearly</option>
-                  </select>
-                  <select
+                  </MazeSelect>
+                  <MazeSelect
                     value={billCategory}
                     onChange={(e) => setBillCategory(e.target.value)}
                     className="px-2.5 py-1.5 rounded border border-slate-300 bg-white text-slate-900"
@@ -1847,7 +1848,7 @@ export const PersonalFinanceConsole: React.FC<Props> = ({
                         {c}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                   <input
                     type="number"
                     min="1"
@@ -1881,7 +1882,7 @@ export const PersonalFinanceConsole: React.FC<Props> = ({
                     placeholder="Merchant / Payee"
                     className="px-2.5 py-1.5 rounded border border-slate-300 text-slate-900"
                   />
-                  <select
+                  <MazeSelect
                     value={billWalletId}
                     onChange={(e) => setBillWalletId(e.target.value)}
                     className="px-2.5 py-1.5 rounded border border-slate-300 bg-white text-slate-900"
@@ -1891,7 +1892,7 @@ export const PersonalFinanceConsole: React.FC<Props> = ({
                         {w.name}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </div>
                 <button
                   type="submit"
@@ -1985,7 +1986,7 @@ export const PersonalFinanceConsole: React.FC<Props> = ({
 
                         {isPaying && (
                           <div className="flex flex-wrap items-center gap-2 pt-1">
-                            <select
+                            <MazeSelect
                               value={payBillWalletId}
                               onChange={(e) => setPayBillWalletId(e.target.value)}
                               className="px-2.5 py-1 rounded border border-slate-300 bg-white text-xs text-slate-900"
@@ -1995,7 +1996,7 @@ export const PersonalFinanceConsole: React.FC<Props> = ({
                                   {w.name} ({fmtMoney(w.current_balance_minor, currency)})
                                 </option>
                               ))}
-                            </select>
+                            </MazeSelect>
                             <button
                               type="button"
                               disabled={busyAction}
@@ -2068,7 +2069,7 @@ export const PersonalFinanceConsole: React.FC<Props> = ({
                 >
                   <p className="font-semibold text-slate-800">Transfer To / From Savings Goal</p>
                   <div className="grid grid-cols-2 gap-2">
-                    <select
+                    <MazeSelect
                       value={contribGoalId}
                       onChange={(e) => setContribGoalId(e.target.value)}
                       className="px-2.5 py-1.5 rounded border border-slate-300 bg-white text-slate-900"
@@ -2078,8 +2079,8 @@ export const PersonalFinanceConsole: React.FC<Props> = ({
                           {g.title}
                         </option>
                       ))}
-                    </select>
-                    <select
+                    </MazeSelect>
+                    <MazeSelect
                       value={contribWalletId}
                       onChange={(e) => setContribWalletId(e.target.value)}
                       className="px-2.5 py-1.5 rounded border border-slate-300 bg-white text-slate-900"
@@ -2089,7 +2090,7 @@ export const PersonalFinanceConsole: React.FC<Props> = ({
                           {w.name}
                         </option>
                       ))}
-                    </select>
+                    </MazeSelect>
                     <input
                       type="number"
                       min="1"
@@ -2100,7 +2101,7 @@ export const PersonalFinanceConsole: React.FC<Props> = ({
                       required
                       className="px-2.5 py-1.5 rounded border border-slate-300 text-slate-900 tabular-nums"
                     />
-                    <select
+                    <MazeSelect
                       value={contribDirection}
                       onChange={(e) =>
                         setContribDirection(e.target.value as 'CONTRIBUTE' | 'WITHDRAW')
@@ -2109,7 +2110,7 @@ export const PersonalFinanceConsole: React.FC<Props> = ({
                     >
                       <option value="CONTRIBUTE">Contribute</option>
                       <option value="WITHDRAW">Withdraw</option>
-                    </select>
+                    </MazeSelect>
                   </div>
                   <button
                     type="submit"
@@ -2279,7 +2280,7 @@ export const PersonalFinanceConsole: React.FC<Props> = ({
                 >
                   <p className="font-semibold text-slate-800">Record Debt Payment</p>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                    <select
+                    <MazeSelect
                       value={payDebtId}
                       onChange={(e) => setPayDebtId(e.target.value)}
                       className="px-2.5 py-1.5 rounded border border-slate-300 bg-white text-slate-900"
@@ -2291,8 +2292,8 @@ export const PersonalFinanceConsole: React.FC<Props> = ({
                             {d.lender} · {d.title}
                           </option>
                         ))}
-                    </select>
-                    <select
+                    </MazeSelect>
+                    <MazeSelect
                       value={payDebtWalletId}
                       onChange={(e) => setPayDebtWalletId(e.target.value)}
                       className="px-2.5 py-1.5 rounded border border-slate-300 bg-white text-slate-900"
@@ -2302,7 +2303,7 @@ export const PersonalFinanceConsole: React.FC<Props> = ({
                           {w.name}
                         </option>
                       ))}
-                    </select>
+                    </MazeSelect>
                     <input
                       type="number"
                       min="1"
@@ -2348,7 +2349,7 @@ export const PersonalFinanceConsole: React.FC<Props> = ({
                     required
                     className="px-2.5 py-1.5 rounded border border-slate-300 text-slate-900"
                   />
-                  <select
+                  <MazeSelect
                     value={debtType}
                     onChange={(e) => setDebtType(e.target.value as DebtType)}
                     className="px-2.5 py-1.5 rounded border border-slate-300 bg-white text-slate-900"
@@ -2358,7 +2359,7 @@ export const PersonalFinanceConsole: React.FC<Props> = ({
                         {label}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                   <input
                     type="number"
                     min="1"
@@ -2547,7 +2548,7 @@ export const PersonalFinanceConsole: React.FC<Props> = ({
                       required
                       className="px-2.5 py-1.5 rounded border border-slate-300 text-slate-900"
                     />
-                    <select
+                    <MazeSelect
                       value={ruleCategory}
                       onChange={(e) => setRuleCategory(e.target.value)}
                       className="px-2.5 py-1.5 rounded border border-slate-300 bg-white text-slate-900"
@@ -2559,8 +2560,8 @@ export const PersonalFinanceConsole: React.FC<Props> = ({
                           </option>
                         )
                       )}
-                    </select>
-                    <select
+                    </MazeSelect>
+                    <MazeSelect
                       value={ruleMatchType}
                       onChange={(e) => setRuleMatchType(e.target.value as CategoryRuleMatchType)}
                       className="px-2.5 py-1.5 rounded border border-slate-300 bg-white text-slate-900"
@@ -2568,8 +2569,8 @@ export const PersonalFinanceConsole: React.FC<Props> = ({
                       <option value="contains">contains</option>
                       <option value="starts_with">starts_with</option>
                       <option value="exact">exact</option>
-                    </select>
-                    <select
+                    </MazeSelect>
+                    <MazeSelect
                       value={ruleKind}
                       onChange={(e) => setRuleKind(e.target.value as 'expense' | 'income' | 'any')}
                       className="px-2.5 py-1.5 rounded border border-slate-300 bg-white text-slate-900"
@@ -2577,7 +2578,7 @@ export const PersonalFinanceConsole: React.FC<Props> = ({
                       <option value="expense">expense</option>
                       <option value="income">income</option>
                       <option value="any">any</option>
-                    </select>
+                    </MazeSelect>
                     <button
                       type="submit"
                       disabled={busyAction}
@@ -2635,7 +2636,7 @@ export const PersonalFinanceConsole: React.FC<Props> = ({
                     onSubmit={handleSaveEffectiveRule}
                     className="pt-3 border-t border-slate-200 grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs"
                   >
-                    <select
+                    <MazeSelect
                       value={effRuleKey}
                       onChange={(e) => setEffRuleKey(e.target.value as PersonalFinanceRuleKey)}
                       className="sm:col-span-2 px-2.5 py-1.5 rounded border border-slate-300 bg-white text-slate-900 font-mono"
@@ -2646,7 +2647,7 @@ export const PersonalFinanceConsole: React.FC<Props> = ({
                       <option value="FORECAST_LOOKBACK_DAYS">FORECAST_LOOKBACK_DAYS</option>
                       <option value="BUDGET_ALERT_DEFAULT_BPS">BUDGET_ALERT_DEFAULT_BPS</option>
                       <option value="INFLATION_MIN_SPAN_DAYS">INFLATION_MIN_SPAN_DAYS</option>
-                    </select>
+                    </MazeSelect>
                     <input
                       type="number"
                       min="1"
@@ -2663,7 +2664,7 @@ export const PersonalFinanceConsole: React.FC<Props> = ({
                       required
                       className="px-2.5 py-1.5 rounded border border-slate-300 text-slate-900"
                     />
-                    <select
+                    <MazeSelect
                       value={effRuleStatus}
                       onChange={(e) =>
                         setEffRuleStatus(e.target.value as 'VERIFIED' | 'NEEDS_VERIFICATION')
@@ -2672,7 +2673,7 @@ export const PersonalFinanceConsole: React.FC<Props> = ({
                     >
                       <option value="VERIFIED">VERIFIED</option>
                       <option value="NEEDS_VERIFICATION">NEEDS_VERIFICATION</option>
-                    </select>
+                    </MazeSelect>
                     <input
                       type="text"
                       value={effRuleNotes}

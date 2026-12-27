@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -1218,7 +1219,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div>
                   <label className="block font-semibold text-stone-700 mb-1">Category</label>
-                  <select
+                  <MazeSelect
                     value={eqCategory}
                     onChange={(e) => setEqCategory(e.target.value)}
                     className="w-full px-2.5 py-2 rounded-lg border border-stone-300 bg-white text-xs"
@@ -1228,7 +1229,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                         {c}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </div>
                 <div>
                   <label className="block font-semibold text-stone-700 mb-1">Brand / Model</label>
@@ -1295,7 +1296,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                   </div>
                   <div>
                     <label className="block text-[10px] font-semibold text-stone-600 mb-0.5">Tax Code</label>
-                    <select
+                    <MazeSelect
                       value={eqTaxTy}
                       onChange={(e) => setEqTaxTy(e.target.value)}
                       className="w-full px-2 py-1.5 rounded border border-stone-300 bg-white font-mono"
@@ -1303,7 +1304,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                       <option value="B">B (16% VAT)</option>
                       <option value="A">A (Zero-Rated)</option>
                       <option value="C">C (Exempt)</option>
-                    </select>
+                    </MazeSelect>
                   </div>
                 </div>
               </div>
@@ -1311,7 +1312,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div>
                   <label className="block font-semibold text-stone-700 mb-1">Meter Unit</label>
-                  <select
+                  <MazeSelect
                     value={eqMeterUnit}
                     onChange={(e) => setEqMeterUnit(e.target.value as RentalMeterUnit)}
                     className="w-full px-2.5 py-2 rounded-lg border border-stone-300 bg-white"
@@ -1320,7 +1321,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                     <option value="CYCLES">Work Cycles</option>
                     <option value="KM">Distance (km)</option>
                     <option value="DAYS">Rental Days</option>
-                  </select>
+                  </MazeSelect>
                 </div>
                 <div>
                   <label className="block font-semibold text-stone-700 mb-1">Current Meter</label>
@@ -1358,7 +1359,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                 </div>
                 <div>
                   <label className="block text-[11px] font-semibold text-stone-700 mb-1">Condition</label>
-                  <select
+                  <MazeSelect
                     value={eqCondition}
                     onChange={(e) => setEqCondition(e.target.value as RentalConditionGrade)}
                     className="w-full px-2 py-1.5 rounded-lg border border-stone-300 bg-white"
@@ -1367,7 +1368,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                     <option value="GOOD">GOOD</option>
                     <option value="FAIR">FAIR</option>
                     <option value="NEEDS_REPAIR">NEEDS_REPAIR</option>
-                  </select>
+                  </MazeSelect>
                 </div>
               </div>
 
@@ -1407,7 +1408,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                     </label>
                     {eqCreateFa && (
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        <select
+                        <MazeSelect
                           value={eqDepMethod}
                           onChange={(e) => setEqDepMethod(e.target.value as typeof eqDepMethod)}
                           className="px-2 py-1.5 rounded border border-stone-300 bg-white text-[11px]"
@@ -1415,8 +1416,8 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                           <option value="STRAIGHT_LINE">Straight-Line</option>
                           <option value="REDUCING_BALANCE">Reducing Balance</option>
                           <option value="UNITS_OF_PRODUCTION">Units of Production</option>
-                        </select>
-                        <select
+                        </MazeSelect>
+                        <MazeSelect
                           value={eqFundingAcct}
                           onChange={(e) => setEqFundingAcct(e.target.value)}
                           className="px-2 py-1.5 rounded border border-stone-300 bg-white text-[11px]"
@@ -1424,7 +1425,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                           <option value="1030">Bank (1030)</option>
                           <option value="1010">Cash Till (1010)</option>
                           <option value="3010">Owner Capital (3010)</option>
-                        </select>
+                        </MazeSelect>
                       </div>
                     )}
                   </>
@@ -1674,7 +1675,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2 text-xs">
-              <select
+              <MazeSelect
                 aria-label="Filter calendar by category"
                 value={calCategory}
                 onChange={(e) => setCalCategory(e.target.value)}
@@ -1686,7 +1687,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                     {c}
                   </option>
                 ))}
-              </select>
+              </MazeSelect>
               <button
                 type="button"
                 onClick={() => setCalStartDate(addDaysIso(calStartDate, -7))}
@@ -1859,7 +1860,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
             <div className="space-y-2.5">
               <div>
                 <label className="block font-semibold text-stone-700 mb-1">Serialized Equipment Unit *</label>
-                <select
+                <MazeSelect
                   required
                   value={cntEqId}
                   onChange={(e) => handleSelectEquipmentForContract(e.target.value)}
@@ -1871,7 +1872,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                       [{eq.serial_no}] {eq.name} ({eq.status})
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
 
               {liveContractConflicts.length > 0 && (
@@ -1884,18 +1885,18 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div>
                   <label className="block font-semibold text-stone-700 mb-1">Contract Mode</label>
-                  <select
+                  <MazeSelect
                     value={cntMode}
                     onChange={(e) => setCntMode(e.target.value as 'ACTIVE_OUT' | 'RESERVED')}
                     className="w-full px-2.5 py-2 rounded-lg border border-stone-300 bg-white"
                   >
                     <option value="ACTIVE_OUT">Checkout Now (ACTIVE OUT)</option>
                     <option value="RESERVED">Future Booking (RESERVED)</option>
-                  </select>
+                  </MazeSelect>
                 </div>
                 <div>
                   <label className="block font-semibold text-stone-700 mb-1">Rate Basis</label>
-                  <select
+                  <MazeSelect
                     value={cntRateUnit}
                     onChange={(e) => setCntRateUnit(e.target.value as RentalRateUnit)}
                     className="w-full px-2.5 py-2 rounded-lg border border-stone-300 bg-white"
@@ -1909,7 +1910,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                     <option value="WEEK">
                       Weekly ({selectedContractEquipment ? fmtKes(selectedContractEquipment.weekly_rate_minor) : '—'})
                     </option>
-                  </select>
+                  </MazeSelect>
                 </div>
               </div>
 
@@ -2000,7 +2001,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                 </div>
                 <div>
                   <label className="block font-semibold text-stone-700 mb-1">Deposit Method</label>
-                  <select
+                  <MazeSelect
                     value={cntDepositMethod}
                     onChange={(e) => setCntDepositMethod(e.target.value as RentalPaymentMethod)}
                     className="w-full px-2 py-2 rounded-lg border border-stone-300 bg-white"
@@ -2008,7 +2009,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                     <option value="mpesa">M-Pesa (1020)</option>
                     <option value="cash">Cash (1010)</option>
                     <option value="bank">Bank (1030)</option>
-                  </select>
+                  </MazeSelect>
                 </div>
                 <div>
                   <label className="block font-semibold text-stone-700 mb-1">Out Meter</label>
@@ -2030,7 +2031,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                   Consumables Sold Alongside (Blades, Bits, Fuel, PPE)
                 </p>
                 <div className="grid grid-cols-1 gap-1.5">
-                  <select
+                  <MazeSelect
                     value={conPickSkuId}
                     onChange={(e) => setConPickSkuId(e.target.value)}
                     className="w-full px-2 py-1.5 rounded border border-stone-300 bg-white text-[11px]"
@@ -2041,7 +2042,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                         {s.name} · {fmtKes(s.sell_price_minor)} ({s.stock_qty} in stock)
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                   {!conPickSkuId && (
                     <input
                       type="text"
@@ -2367,7 +2368,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div className="sm:col-span-2">
                   <label className="block font-semibold text-stone-700 mb-1">Equipment Unit *</label>
-                  <select
+                  <MazeSelect
                     value={mntEqId}
                     onChange={(e) => {
                       setMntEqId(e.target.value);
@@ -2381,11 +2382,11 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                         [{eq.serial_no}] {eq.name}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </div>
                 <div>
                   <label className="block font-semibold text-stone-700 mb-1">Service Type</label>
-                  <select
+                  <MazeSelect
                     value={mntType}
                     onChange={(e) => setMntType(e.target.value as RentalMaintenanceType)}
                     className="w-full px-2.5 py-2 rounded-lg border border-stone-300 bg-white"
@@ -2394,11 +2395,11 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                     <option value="REPAIR">REPAIR</option>
                     <option value="CALIBRATION">CALIBRATION</option>
                     <option value="INSPECTION">INSPECTION</option>
-                  </select>
+                  </MazeSelect>
                 </div>
                 <div>
                   <label className="block font-semibold text-stone-700 mb-1">Work Order Status</label>
-                  <select
+                  <MazeSelect
                     value={mntStatus}
                     onChange={(e) => setMntStatus(e.target.value as RentalMaintenanceStatus)}
                     className="w-full px-2.5 py-2 rounded-lg border border-stone-300 bg-white"
@@ -2406,7 +2407,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                     <option value="COMPLETED">COMPLETED (Post GL 5235)</option>
                     <option value="IN_PROGRESS">IN PROGRESS (Workshop Hold)</option>
                     <option value="SCHEDULED">SCHEDULED</option>
-                  </select>
+                  </MazeSelect>
                 </div>
               </div>
               <div>
@@ -2465,7 +2466,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                 </div>
                 <div>
                   <label className="block font-semibold text-stone-700 mb-1">Payment</label>
-                  <select
+                  <MazeSelect
                     value={mntPayMethod}
                     onChange={(e) => setMntPayMethod(e.target.value as RentalPaymentMethod)}
                     className="w-full px-2 py-2 rounded-lg border border-stone-300 bg-white"
@@ -2474,7 +2475,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                     <option value="mpesa">M-Pesa (1020)</option>
                     <option value="bank">Bank (1030)</option>
                     <option value="credit">Vendor Payable (2010)</option>
-                  </select>
+                  </MazeSelect>
                 </div>
                 <div>
                   <label className="block font-semibold text-stone-700 mb-1">Service Date</label>
@@ -2503,7 +2504,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
               >
                 <h3 className="text-sm font-bold text-stone-900">Quick Meter Reading Check</h3>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  <select
+                  <MazeSelect
                     value={mtrEqId}
                     onChange={(e) => {
                       setMtrEqId(e.target.value);
@@ -2517,7 +2518,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                         {eq.name} ({eq.serial_no})
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                   <input
                     type="number"
                     min="0"
@@ -2819,7 +2820,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                           className="w-24 px-2 py-1 rounded border border-stone-300 font-mono"
                         />
                       )}
-                      <select
+                      <MazeSelect
                         value={edit.verification_status}
                         onChange={(e) =>
                           setPolEdits((prev) => ({
@@ -2834,7 +2835,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                       >
                         <option value="NEEDS_VERIFICATION">NEEDS_VERIFICATION</option>
                         <option value="VERIFIED">VERIFIED</option>
-                      </select>
+                      </MazeSelect>
                       {!isReadOnlyRole && (
                         <Allow need="branches.manage"><button
                           type="button"
@@ -2949,7 +2950,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 <div>
                   <label className="block font-semibold text-stone-700 mb-1">Grade</label>
-                  <select
+                  <MazeSelect
                     value={retCondition}
                     onChange={(e) => {
                       const val = e.target.value as RentalConditionGrade;
@@ -2962,7 +2963,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                     <option value="GOOD">GOOD</option>
                     <option value="FAIR">FAIR</option>
                     <option value="NEEDS_REPAIR">NEEDS_REPAIR</option>
-                  </select>
+                  </MazeSelect>
                 </div>
                 <div>
                   <label className="block font-semibold text-stone-700 mb-1">Damage Fee (KES)</label>
@@ -3004,7 +3005,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                   placeholder="Damage / missing accessory notes (optional)"
                   className="w-full px-2.5 py-2 rounded-lg border border-stone-300"
                 />
-                <select
+                <MazeSelect
                   value={retSettleMethod}
                   onChange={(e) => setRetSettleMethod(e.target.value as RentalPaymentMethod)}
                   className="w-full px-2.5 py-2 rounded-lg border border-stone-300 bg-white"
@@ -3013,7 +3014,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                   <option value="cash">Settle / Refund via Cash (1010)</option>
                   <option value="bank">Settle / Refund via Bank (1030)</option>
                   <option value="credit">Balance to Customer AR (1100)</option>
-                </select>
+                </MazeSelect>
               </div>
 
               <label className="flex items-center gap-2 font-semibold text-rose-800 cursor-pointer">
@@ -3090,7 +3091,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
               </button>
             </div>
             <Allow need="sales.create"><form onSubmit={handleAddConsumableToContract} className="p-4 space-y-3 text-xs">
-              <select
+              <MazeSelect
                 value={addConSkuId}
                 onChange={(e) => setAddConSkuId(e.target.value)}
                 className="w-full px-2.5 py-2 rounded-lg border border-stone-300 bg-white"
@@ -3101,7 +3102,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                     {s.name} · {fmtKes(s.sell_price_minor)} ({s.stock_qty} avail)
                   </option>
                 ))}
-              </select>
+              </MazeSelect>
               {!addConSkuId && (
                 <input
                   type="text"
@@ -3174,7 +3175,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                 <label className="block font-semibold text-stone-700 mb-1">
                   Link Existing Fixed Asset (or leave blank to capitalize new)
                 </label>
-                <select
+                <MazeSelect
                   value={linkExistingFaId}
                   onChange={(e) => setLinkExistingFaId(e.target.value)}
                   className="w-full px-2.5 py-2 rounded-lg border border-stone-300 bg-white"
@@ -3185,7 +3186,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                       {fa.asset_code || fa.id} · {fa.name} (NBV {fmtKes(fa.carrying_amount_minor)})
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
               {!linkExistingFaId && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">

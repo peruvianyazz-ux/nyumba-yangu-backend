@@ -1,3 +1,4 @@
+import { MazeSelect } from './MazeSelect.tsx';
 import React, { useMemo, useState } from 'react';
 import {
   CalendarClock,
@@ -229,7 +230,7 @@ export const PromotionsOffersPanel: React.FC<PromotionsOffersPanelProps> = ({
             )}
           </div>
 
-          <select
+          <MazeSelect
             value={deptFilter}
             onChange={(e) => setDeptFilter(e.target.value)}
             aria-label="Filter promotions by category"
@@ -241,9 +242,9 @@ export const PromotionsOffersPanel: React.FC<PromotionsOffersPanelProps> = ({
                 {v.shortLabel}
               </option>
             ))}
-          </select>
+          </MazeSelect>
 
-          <select
+          <MazeSelect
             value={countyFilter}
             onChange={(e) => {
               setCountyFilter(e.target.value);
@@ -258,7 +259,7 @@ export const PromotionsOffersPanel: React.FC<PromotionsOffersPanelProps> = ({
                 {c.name} County
               </option>
             ))}
-          </select>
+          </MazeSelect>
         </div>
 
         {/* 1-Tap Business Type Filter Bar (Defaults to All) */}

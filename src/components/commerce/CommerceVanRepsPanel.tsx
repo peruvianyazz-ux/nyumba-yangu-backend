@@ -1,4 +1,5 @@
 import { Allow } from '../Allow.tsx';
+import { MazeSelect } from '../MazeSelect.tsx';
 import React, { useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, MapPin, Plus, RefreshCw, Truck, Users } from 'lucide-react';
 import {
@@ -416,7 +417,7 @@ export const CommerceVanRepsPanel: React.FC<CommerceVanRepsPanelProps> = ({
                 required
                 className="rounded border border-slate-300 px-2.5 py-1.5 text-xs"
               />
-              <select
+              <MazeSelect
                 value={repTerritoryId}
                 onChange={(e) => setRepTerritoryId(e.target.value)}
                 className="rounded border border-slate-300 px-2 py-1.5 text-xs bg-white"
@@ -427,7 +428,7 @@ export const CommerceVanRepsPanel: React.FC<CommerceVanRepsPanelProps> = ({
                     {t.name}
                   </option>
                 ))}
-              </select>
+              </MazeSelect>
               <div className="flex gap-1.5">
                 <input
                   value={repPhone}
@@ -476,7 +477,7 @@ export const CommerceVanRepsPanel: React.FC<CommerceVanRepsPanelProps> = ({
                 required
                 className="rounded border border-slate-300 px-2.5 py-1 text-xs"
               />
-              <select
+              <MazeSelect
                 value={ruleRepId}
                 onChange={(e) => setRuleRepId(e.target.value)}
                 className="rounded border border-slate-300 px-2 py-1 text-xs bg-white"
@@ -487,15 +488,15 @@ export const CommerceVanRepsPanel: React.FC<CommerceVanRepsPanelProps> = ({
                     {r.full_name}
                   </option>
                 ))}
-              </select>
-              <select
+              </MazeSelect>
+              <MazeSelect
                 value={ruleBasis}
                 onChange={(e) => setRuleBasis(e.target.value as CommissionBasis)}
                 className="rounded border border-slate-300 px-2 py-1 text-xs bg-white"
               >
                 <option value="NET_SALES">Net Sales</option>
                 <option value="GROSS_MARGIN">Gross Margin</option>
-              </select>
+              </MazeSelect>
               <input
                 type="number"
                 step="0.1"
@@ -608,7 +609,7 @@ export const CommerceVanRepsPanel: React.FC<CommerceVanRepsPanelProps> = ({
                   placeholder="Vehicle Plate (KDA 123A)"
                   className="rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
                 />
-                <select
+                <MazeSelect
                   value={routeRepId}
                   onChange={(e) => setRouteRepId(e.target.value)}
                   className="rounded border border-slate-300 bg-white px-2 py-1.5 text-xs"
@@ -619,7 +620,7 @@ export const CommerceVanRepsPanel: React.FC<CommerceVanRepsPanelProps> = ({
                       {r.full_name}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
               <button
                 type="submit"
@@ -633,7 +634,7 @@ export const CommerceVanRepsPanel: React.FC<CommerceVanRepsPanelProps> = ({
             <Allow need="sales.create"><form onSubmit={handleCreateVanLoad} className="space-y-2">
               <div className="text-xs font-medium text-slate-700">Dispatch New Van Load</div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <select
+                <MazeSelect
                   value={loadRouteId}
                   onChange={(e) => setLoadRouteId(e.target.value)}
                   required
@@ -645,8 +646,8 @@ export const CommerceVanRepsPanel: React.FC<CommerceVanRepsPanelProps> = ({
                       {rt.route_code} — {rt.name}
                     </option>
                   ))}
-                </select>
-                <select
+                </MazeSelect>
+                <MazeSelect
                   value={loadRepId}
                   onChange={(e) => setLoadRepId(e.target.value)}
                   required
@@ -658,8 +659,8 @@ export const CommerceVanRepsPanel: React.FC<CommerceVanRepsPanelProps> = ({
                       {r.full_name}
                     </option>
                   ))}
-                </select>
-                <select
+                </MazeSelect>
+                <MazeSelect
                   value={loadSkuId}
                   onChange={(e) => setLoadSkuId(e.target.value)}
                   required
@@ -671,7 +672,7 @@ export const CommerceVanRepsPanel: React.FC<CommerceVanRepsPanelProps> = ({
                       {s.name} (Stock: {s.units_remaining})
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
                 <input
                   type="number"
                   min="1"
@@ -739,7 +740,7 @@ export const CommerceVanRepsPanel: React.FC<CommerceVanRepsPanelProps> = ({
                           }
                           className="w-16 rounded border border-slate-300 px-2 py-1 text-xs tabular-nums"
                         />
-                        <select
+                        <MazeSelect
                           value={sellMethodByLoad[ld.id] ?? 'cash'}
                           onChange={(e) =>
                             setSellMethodByLoad((prev) => ({ ...prev, [ld.id]: e.target.value }))
@@ -749,7 +750,7 @@ export const CommerceVanRepsPanel: React.FC<CommerceVanRepsPanelProps> = ({
                           <option value="cash">Cash</option>
                           <option value="mpesa">M-Pesa</option>
                           <option value="credit">Credit (AR)</option>
-                        </select>
+                        </MazeSelect>
                         <Allow need="sales.create"><button
                           type="button"
                           disabled={busy}

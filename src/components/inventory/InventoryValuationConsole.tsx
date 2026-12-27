@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
@@ -316,7 +317,7 @@ export const InventoryValuationConsole: React.FC<InventoryValuationConsoleProps>
               </h4>
             </div>
             <div className="flex items-center gap-2">
-              <select
+              <MazeSelect
                 value={selectedSkuId}
                 onChange={(e) => void inspectSku(e.target.value)}
                 className="flex-1 px-3 py-2 rounded-lg border border-slate-200 text-xs bg-white"
@@ -334,7 +335,7 @@ export const InventoryValuationConsole: React.FC<InventoryValuationConsoleProps>
                       {sum.sku_id} ({sum.category})
                     </option>
                   ))}
-              </select>
+              </MazeSelect>
             </div>
             {summaries.length === 0 ? (
               <p className="text-xs text-slate-500 py-4">
@@ -519,7 +520,7 @@ export const InventoryValuationConsole: React.FC<InventoryValuationConsoleProps>
                 </div>
                 <div>
                   <label className="block font-medium text-slate-600 mb-1">Method</label>
-                  <select
+                  <MazeSelect
                     value={polMethod}
                     onChange={(e) => setPolMethod(e.target.value as InventoryValuationMethod)}
                     disabled={isReadOnlyRole}
@@ -530,7 +531,7 @@ export const InventoryValuationConsole: React.FC<InventoryValuationConsoleProps>
                         {m}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </div>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -634,7 +635,7 @@ export const InventoryValuationConsole: React.FC<InventoryValuationConsoleProps>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-medium text-slate-600 mb-1">SKU</label>
-                  <select
+                  <MazeSelect
                     value={stdSkuId}
                     onChange={(e) => setStdSkuId(e.target.value)}
                     disabled={isReadOnlyRole}
@@ -646,7 +647,7 @@ export const InventoryValuationConsole: React.FC<InventoryValuationConsoleProps>
                         {s.name} ({s.sku_code})
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </div>
                 <div>
                   <label className="block font-medium text-slate-600 mb-1">
@@ -731,7 +732,7 @@ export const InventoryValuationConsole: React.FC<InventoryValuationConsoleProps>
           <div className="rounded-xl border border-slate-200 bg-white p-4 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
             <div>
               <label className="block font-medium text-slate-600 mb-1">Target SKU</label>
-              <select
+              <MazeSelect
                 value={opSkuId}
                 onChange={(e) => setOpSkuId(e.target.value)}
                 className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white"
@@ -742,7 +743,7 @@ export const InventoryValuationConsole: React.FC<InventoryValuationConsoleProps>
                     {s.name} ({s.sku_code})
                   </option>
                 ))}
-              </select>
+              </MazeSelect>
             </div>
             <div>
               <label className="block font-medium text-slate-600 mb-1">Posting Date</label>
@@ -934,7 +935,7 @@ export const InventoryValuationConsole: React.FC<InventoryValuationConsoleProps>
               >
                 <div>
                   <label className="block font-medium text-slate-600 mb-1">Basis</label>
-                  <select
+                  <MazeSelect
                     value={landedBasis}
                     onChange={(e) => setLandedBasis(e.target.value as LandedCostBasis)}
                     disabled={isReadOnlyRole}
@@ -944,7 +945,7 @@ export const InventoryValuationConsole: React.FC<InventoryValuationConsoleProps>
                     <option value="QTY">QTY</option>
                     <option value="WEIGHT">WEIGHT</option>
                     <option value="EQUAL">EQUAL</option>
-                  </select>
+                  </MazeSelect>
                 </div>
                 <div>
                   <label className="block font-medium text-slate-600 mb-1">Line Qty</label>
@@ -1057,7 +1058,7 @@ export const InventoryValuationConsole: React.FC<InventoryValuationConsoleProps>
                 </div>
                 <div>
                   <label className="block font-medium text-slate-600 mb-1">Reason Code</label>
-                  <select
+                  <MazeSelect
                     value={adjReasonCode}
                     onChange={(e) => setAdjReasonCode(e.target.value as StockAdjustmentReasonCode)}
                     disabled={isReadOnlyRole}
@@ -1068,7 +1069,7 @@ export const InventoryValuationConsole: React.FC<InventoryValuationConsoleProps>
                         {r}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </div>
                 <div>
                   <label className="block font-medium text-slate-600 mb-1">Reason Note</label>
@@ -1193,7 +1194,7 @@ export const InventoryValuationConsole: React.FC<InventoryValuationConsoleProps>
             >
               <div>
                 <label className="block font-medium text-slate-600 mb-1">SKU</label>
-                <select
+                <MazeSelect
                   value={opSkuId}
                   onChange={(e) => setOpSkuId(e.target.value)}
                   disabled={isReadOnlyRole}
@@ -1205,7 +1206,7 @@ export const InventoryValuationConsole: React.FC<InventoryValuationConsoleProps>
                       {s.name} ({s.sku_code})
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
               <div>
                 <label className="block font-medium text-slate-600 mb-1">Supplier Name *</label>
@@ -1358,7 +1359,7 @@ export const InventoryValuationConsole: React.FC<InventoryValuationConsoleProps>
             >
               <div>
                 <label className="block font-medium text-slate-600 mb-1">Action</label>
-                <select
+                <MazeSelect
                   value={cnsAction}
                   onChange={(e) => setCnsAction(e.target.value as typeof cnsAction)}
                   disabled={isReadOnlyRole}
@@ -1370,11 +1371,11 @@ export const InventoryValuationConsole: React.FC<InventoryValuationConsoleProps>
                   <option value="IN_RECEIPT">IN_RECEIPT (Memo stock received)</option>
                   <option value="IN_SALE">IN_SALE (Sold consignor stock)</option>
                   <option value="IN_RETURN">IN_RETURN (Returned to consignor)</option>
-                </select>
+                </MazeSelect>
               </div>
               <div>
                 <label className="block font-medium text-slate-600 mb-1">SKU</label>
-                <select
+                <MazeSelect
                   value={opSkuId}
                   onChange={(e) => setOpSkuId(e.target.value)}
                   disabled={isReadOnlyRole}
@@ -1386,7 +1387,7 @@ export const InventoryValuationConsole: React.FC<InventoryValuationConsoleProps>
                       {s.name} ({s.sku_code})
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
               <div>
                 <label className="block font-medium text-slate-600 mb-1">Counterparty Name</label>

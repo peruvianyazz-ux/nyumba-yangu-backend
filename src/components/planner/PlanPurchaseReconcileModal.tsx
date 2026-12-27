@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import React, { useEffect, useState } from 'react';
 import { CheckCircle2, Receipt, Wallet, X } from 'lucide-react';
 import type { PersonalWallet } from '../../shared/personalFinance/types.ts';
@@ -177,7 +178,7 @@ export const PlanPurchaseReconcileModal: React.FC<PlanPurchaseReconcileModalProp
                 <Wallet className="w-3.5 h-3.5 inline mr-1 text-slate-500" />
                 Payment Wallet
               </label>
-              <select
+              <MazeSelect
                 value={walletId}
                 onChange={(e) => setWalletId(e.target.value)}
                 required
@@ -188,7 +189,7 @@ export const PlanPurchaseReconcileModal: React.FC<PlanPurchaseReconcileModalProp
                     {w.name} ({formatKes(minorIntToKes(w.current_balance_minor))})
                   </option>
                 ))}
-              </select>
+              </MazeSelect>
             </div>
 
             <div>

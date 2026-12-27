@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import { Allow } from '../Allow.tsx';
 import { useProductCategories } from '../taxonomy/useProductCategories.ts';
 import React, { useCallback, useEffect, useState } from 'react';
@@ -418,7 +419,7 @@ export const WarehouseOperationsConsole: React.FC<WarehouseOperationsConsoleProp
               onSubmit={handleSaveWarehouse}
               className="p-3 rounded-lg border border-slate-200 bg-slate-50 grid grid-cols-1 md:grid-cols-4 gap-2 text-xs"
             >
-              <select
+              <MazeSelect
                 value={whBranch}
                 onChange={(e) => setWhBranch(e.target.value)}
                 className="px-2.5 py-1.5 rounded border border-slate-300 bg-white"
@@ -429,7 +430,7 @@ export const WarehouseOperationsConsole: React.FC<WarehouseOperationsConsoleProp
                     {b.name} ({b.id})
                   </option>
                 ))}
-              </select>
+              </MazeSelect>
               <input
                 type="text"
                 required
@@ -467,7 +468,7 @@ export const WarehouseOperationsConsole: React.FC<WarehouseOperationsConsoleProp
                 placeholder="Branch ID"
                 className="px-2.5 py-1.5 rounded border border-slate-300 bg-white"
               />
-              <select
+              <MazeSelect
                 value={ruleWh}
                 onChange={(e) => setRuleWh(e.target.value)}
                 className="px-2.5 py-1.5 rounded border border-slate-300 bg-white"
@@ -478,8 +479,8 @@ export const WarehouseOperationsConsole: React.FC<WarehouseOperationsConsoleProp
                     {w.name}
                   </option>
                 ))}
-              </select>
-              <select
+              </MazeSelect>
+              <MazeSelect
                 value={ruleSku}
                 onChange={(e) => setRuleSku(e.target.value)}
                 className="px-2.5 py-1.5 rounded border border-slate-300 bg-white"
@@ -489,7 +490,7 @@ export const WarehouseOperationsConsole: React.FC<WarehouseOperationsConsoleProp
                     {s.name}
                   </option>
                 ))}
-              </select>
+              </MazeSelect>
               <input
                 type="number"
                 min="0"
@@ -605,7 +606,7 @@ export const WarehouseOperationsConsole: React.FC<WarehouseOperationsConsoleProp
               </div>
               <div>
                 <label className="block text-[11px] text-slate-600 mb-1">Warehouse</label>
-                <select
+                <MazeSelect
                   value={resvWh}
                   onChange={(e) => setResvWh(e.target.value)}
                   className="w-full px-2.5 py-1.5 rounded border border-slate-300 bg-white"
@@ -616,11 +617,11 @@ export const WarehouseOperationsConsole: React.FC<WarehouseOperationsConsoleProp
                       {w.name}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
               <div className="md:col-span-2">
                 <label className="block text-[11px] text-slate-600 mb-1">SKU</label>
-                <select
+                <MazeSelect
                   value={resvSku}
                   onChange={(e) => setResvSku(e.target.value)}
                   className="w-full px-2.5 py-1.5 rounded border border-slate-300 bg-white"
@@ -630,7 +631,7 @@ export const WarehouseOperationsConsole: React.FC<WarehouseOperationsConsoleProp
                       {s.name}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
               <div>
                 <label className="block text-[11px] text-slate-600 mb-1">Qty</label>
@@ -743,7 +744,7 @@ export const WarehouseOperationsConsole: React.FC<WarehouseOperationsConsoleProp
               </div>
               <div>
                 <label className="block text-[11px] text-slate-600 mb-1">From Warehouse</label>
-                <select
+                <MazeSelect
                   value={trfFromWh}
                   onChange={(e) => setTrfFromWh(e.target.value)}
                   className="w-full px-2.5 py-1.5 rounded border border-slate-300 bg-white"
@@ -754,7 +755,7 @@ export const WarehouseOperationsConsole: React.FC<WarehouseOperationsConsoleProp
                       {w.name}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
               <div>
                 <label className="block text-[11px] text-slate-600 mb-1">To Branch</label>
@@ -767,7 +768,7 @@ export const WarehouseOperationsConsole: React.FC<WarehouseOperationsConsoleProp
               </div>
               <div>
                 <label className="block text-[11px] text-slate-600 mb-1">To Warehouse</label>
-                <select
+                <MazeSelect
                   value={trfToWh}
                   onChange={(e) => setTrfToWh(e.target.value)}
                   className="w-full px-2.5 py-1.5 rounded border border-slate-300 bg-white"
@@ -778,11 +779,11 @@ export const WarehouseOperationsConsole: React.FC<WarehouseOperationsConsoleProp
                       {w.name}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
               <div>
                 <label className="block text-[11px] text-slate-600 mb-1">SKU</label>
-                <select
+                <MazeSelect
                   value={trfSku}
                   onChange={(e) => setTrfSku(e.target.value)}
                   className="w-full px-2.5 py-1.5 rounded border border-slate-300 bg-white"
@@ -792,7 +793,7 @@ export const WarehouseOperationsConsole: React.FC<WarehouseOperationsConsoleProp
                       {s.name}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
               <div>
                 <label className="block text-[11px] text-slate-600 mb-1">Qty</label>
@@ -912,7 +913,7 @@ export const WarehouseOperationsConsole: React.FC<WarehouseOperationsConsoleProp
               </div>
               <div>
                 <label className="block text-[11px] text-slate-600 mb-1">Warehouse</label>
-                <select
+                <MazeSelect
                   value={stkWh}
                   onChange={(e) => setStkWh(e.target.value)}
                   className="w-full px-2.5 py-1.5 rounded border border-slate-300 bg-white"
@@ -923,22 +924,22 @@ export const WarehouseOperationsConsole: React.FC<WarehouseOperationsConsoleProp
                       {w.name}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
               <div>
                 <label className="block text-[11px] text-slate-600 mb-1">Session Type</label>
-                <select
+                <MazeSelect
                   value={stkType}
                   onChange={(e) => setStkType(e.target.value as 'CYCLE_COUNT' | 'FULL')}
                   className="w-full px-2.5 py-1.5 rounded border border-slate-300 bg-white"
                 >
                   <option value="CYCLE_COUNT">Cycle Count</option>
                   <option value="FULL">Full Stocktake</option>
-                </select>
+                </MazeSelect>
               </div>
               <div>
                 <label htmlFor="stk-category" className="block text-[11px] text-slate-600 mb-1">Category to count</label>
-                <select
+                <MazeSelect
                   id="stk-category"
                   value={stkDepartment}
                   onChange={(e) => setStkDepartment(e.target.value)}
@@ -950,7 +951,7 @@ export const WarehouseOperationsConsole: React.FC<WarehouseOperationsConsoleProp
                       {d}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
               <label className="flex items-center gap-2 px-2 py-2 text-slate-700 font-medium">
                 <input

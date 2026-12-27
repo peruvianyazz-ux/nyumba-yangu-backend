@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import React, { useCallback, useEffect, useState } from 'react';
 import { Check, Layers, Plus, RefreshCw, Search, ShieldAlert, X } from 'lucide-react';
 import {
@@ -471,7 +472,7 @@ export const CanonicalCatalogModerationPanel: React.FC = () => {
                             <label className="text-xs text-slate-600 whitespace-nowrap">
                               Override target:
                             </label>
-                            <select
+                            <MazeSelect
                               value={chosenCanonicalId}
                               onChange={(e) =>
                                 setSelectedMatchByQueueId((prev) => ({
@@ -487,7 +488,7 @@ export const CanonicalCatalogModerationPanel: React.FC = () => {
                                   {it.standard_name} ({it.unit_of_measure})
                                 </option>
                               ))}
-                            </select>
+                            </MazeSelect>
                           </div>
                         )}
                       </div>
@@ -567,7 +568,7 @@ export const CanonicalCatalogModerationPanel: React.FC = () => {
                   placeholder="Unit of measure (kg, L, tablet)"
                   className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
                 />
-                <select
+                <MazeSelect
                   value={newRegClass}
                   onChange={(e) => setNewRegClass(e.target.value)}
                   className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
@@ -577,7 +578,7 @@ export const CanonicalCatalogModerationPanel: React.FC = () => {
                       {rc.class_code} ({rc.authority_code})
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
                 <input
                   type="text"
                   value={newDept}
@@ -707,14 +708,14 @@ export const CanonicalCatalogModerationPanel: React.FC = () => {
               Add Token / Phrase Synonym
             </h4>
             <form onSubmit={handleAddSynonym} className="grid grid-cols-1 sm:grid-cols-4 gap-2">
-              <select
+              <MazeSelect
                 value={synType}
                 onChange={(e) => setSynType(e.target.value === 'PHRASE' ? 'PHRASE' : 'TOKEN')}
                 className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
               >
                 <option value="TOKEN">Token</option>
                 <option value="PHRASE">Phrase</option>
-              </select>
+              </MazeSelect>
               <input
                 type="text"
                 value={synSource}
@@ -758,7 +759,7 @@ export const CanonicalCatalogModerationPanel: React.FC = () => {
               Product Aliases &amp; Regulatory Classes
             </h4>
             <form onSubmit={handleAddAlias} className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              <select
+              <MazeSelect
                 value={aliasTargetCanonicalId}
                 onChange={(e) => setAliasTargetCanonicalId(e.target.value)}
                 className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
@@ -768,7 +769,7 @@ export const CanonicalCatalogModerationPanel: React.FC = () => {
                     {it.standard_name}
                   </option>
                 ))}
-              </select>
+              </MazeSelect>
               <input
                 type="text"
                 value={aliasTextDraft}

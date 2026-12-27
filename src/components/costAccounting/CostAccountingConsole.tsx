@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -875,13 +876,13 @@ export const CostAccountingConsole: React.FC<CostAccountingConsoleProps> = ({
               </label>
               <label className="space-y-1">
                 <span className="text-slate-600 font-medium">Type</span>
-                <select value={ccType} onChange={(e) => setCcType(e.target.value as CostCentreType)} className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5">
+                <MazeSelect value={ccType} onChange={(e) => setCcType(e.target.value as CostCentreType)} className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5">
                   <option value="PROFIT">PROFIT</option>
                   <option value="COST">COST</option>
                   <option value="REVENUE">REVENUE</option>
                   <option value="INVESTMENT">INVESTMENT</option>
                   <option value="SERVICE">SERVICE</option>
-                </select>
+                </MazeSelect>
               </label>
               <label className="sm:col-span-2 space-y-1">
                 <span className="text-slate-600 font-medium">Name</span>
@@ -889,11 +890,11 @@ export const CostAccountingConsole: React.FC<CostAccountingConsoleProps> = ({
               </label>
               <label className="space-y-1">
                 <span className="text-slate-600 font-medium">Branch</span>
-                <select value={ccBranch} onChange={(e) => setCcBranch(e.target.value)} className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5">
+                <MazeSelect value={ccBranch} onChange={(e) => setCcBranch(e.target.value)} className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5">
                   {(meta.branches.length > 0 ? meta.branches : [{ id: 'main', name: 'Main Branch' }]).map((b) => (
                     <option key={b.id} value={b.id}>{b.name}</option>
                   ))}
-                </select>
+                </MazeSelect>
               </label>
               <label className="space-y-1">
                 <span className="text-slate-600 font-medium">Overhead Account</span>
@@ -910,19 +911,19 @@ export const CostAccountingConsole: React.FC<CostAccountingConsoleProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
               <label className="space-y-1">
                 <span className="text-slate-600 font-medium">From Cost Centre</span>
-                <select value={allocFromCc} onChange={(e) => setAllocFromCc(e.target.value)} className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5">
+                <MazeSelect value={allocFromCc} onChange={(e) => setAllocFromCc(e.target.value)} className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5">
                   {meta.cost_centres.map((c) => (
                     <option key={c.id} value={c.id}>{c.code} · {c.name}</option>
                   ))}
-                </select>
+                </MazeSelect>
               </label>
               <label className="space-y-1">
                 <span className="text-slate-600 font-medium">To Cost Centre</span>
-                <select value={allocToCc} onChange={(e) => setAllocToCc(e.target.value)} className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5">
+                <MazeSelect value={allocToCc} onChange={(e) => setAllocToCc(e.target.value)} className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5">
                   {meta.cost_centres.map((c) => (
                     <option key={c.id} value={c.id}>{c.code} · {c.name}</option>
                   ))}
-                </select>
+                </MazeSelect>
               </label>
               <label className="space-y-1">
                 <span className="text-slate-600 font-medium">Amount (KES)</span>
@@ -1007,22 +1008,22 @@ export const CostAccountingConsole: React.FC<CostAccountingConsoleProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                 <label className="sm:col-span-2 space-y-1">
                   <span className="text-slate-600 font-medium">Job</span>
-                  <select value={selectedJobId} onChange={(e) => setSelectedJobId(e.target.value)} className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5">
+                  <MazeSelect value={selectedJobId} onChange={(e) => setSelectedJobId(e.target.value)} className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5">
                     {jobs.map((j) => (
                       <option key={j.job.id} value={j.job.id}>{j.job.job_code} · {j.job.name}</option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </label>
                 <label className="space-y-1">
                   <span className="text-slate-600 font-medium">Entry Type</span>
-                  <select value={jobEntryType} onChange={(e) => setJobEntryType(e.target.value as JobEntryType)} className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5">
+                  <MazeSelect value={jobEntryType} onChange={(e) => setJobEntryType(e.target.value as JobEntryType)} className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5">
                     <option value="MATERIAL">MATERIAL (DR 1345 WIP)</option>
                     <option value="LABOUR">LABOUR (DR 1345 WIP)</option>
                     <option value="OVERHEAD">OVERHEAD (DR 1345 WIP)</option>
                     <option value="SUBCONTRACT">SUBCONTRACT (DR 1345 WIP)</option>
                     <option value="WIP_CLOSE">WIP_CLOSE (DR 5010 / CR 1345)</option>
                     <option value="REVENUE">REVENUE (DR AR/Cash / CR 4020)</option>
-                  </select>
+                  </MazeSelect>
                 </label>
                 <label className="space-y-1">
                   <span className="text-slate-600 font-medium">Amount (KES)</span>
@@ -1120,21 +1121,21 @@ export const CostAccountingConsole: React.FC<CostAccountingConsoleProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
               <label className="space-y-1">
                 <span className="text-slate-600 font-medium">Pool</span>
-                <select value={selectedPoolId} onChange={(e) => setSelectedPoolId(e.target.value)} className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5">
+                <MazeSelect value={selectedPoolId} onChange={(e) => setSelectedPoolId(e.target.value)} className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5">
                   {abcPools.map((p) => (
                     <option key={p.id} value={p.id}>{p.code} · {fmtKes(p.pool_cost_minor)}</option>
                   ))}
-                </select>
+                </MazeSelect>
               </label>
               <label className="space-y-1">
                 <span className="text-slate-600 font-medium">Target Type</span>
-                <select value={abcTargetType} onChange={(e) => setAbcTargetType(e.target.value as AbcTargetType)} className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5">
+                <MazeSelect value={abcTargetType} onChange={(e) => setAbcTargetType(e.target.value as AbcTargetType)} className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5">
                   <option value="PRODUCT">PRODUCT</option>
                   <option value="SERVICE">SERVICE</option>
                   <option value="JOB">JOB</option>
                   <option value="CUSTOMER">CUSTOMER</option>
                   <option value="DEPARTMENT">DEPARTMENT</option>
-                </select>
+                </MazeSelect>
               </label>
               <label className="sm:col-span-2 space-y-1">
                 <span className="text-slate-600 font-medium">Targets (`id|name|driver_qty` per line)</span>
@@ -1244,11 +1245,11 @@ export const CostAccountingConsole: React.FC<CostAccountingConsoleProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
                 <label className="sm:col-span-2 space-y-1">
                   <span className="text-slate-600 font-medium">Select Standard Card</span>
-                  <select value={selectedCardId} onChange={(e) => setSelectedCardId(e.target.value)} className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5">
+                  <MazeSelect value={selectedCardId} onChange={(e) => setSelectedCardId(e.target.value)} className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5">
                     {stdCards.map((c) => (
                       <option key={c.id} value={c.id}>{c.sku_id} · {c.sku_name}</option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </label>
                 <label className="space-y-1">
                   <span className="text-slate-600 font-medium">Actual Units Produced</span>
@@ -1476,12 +1477,12 @@ export const CostAccountingConsole: React.FC<CostAccountingConsoleProps> = ({
                 </label>
                 <label className="space-y-1">
                   <span className="text-slate-600">Method</span>
-                  <select value={tpPolicyMethod} onChange={(e) => setTpPolicyMethod(e.target.value as TransferPricingMethod)} className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5">
+                  <MazeSelect value={tpPolicyMethod} onChange={(e) => setTpPolicyMethod(e.target.value as TransferPricingMethod)} className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5">
                     <option value="COST">COST</option>
                     <option value="COST_PLUS_MARKUP">COST_PLUS_MARKUP</option>
                     <option value="MARKET_PRICE">MARKET_PRICE</option>
                     <option value="NEGOTIATED">NEGOTIATED</option>
-                  </select>
+                  </MazeSelect>
                 </label>
                 <label className="space-y-1">
                   <span className="text-slate-600">Policy Name</span>
@@ -1502,19 +1503,19 @@ export const CostAccountingConsole: React.FC<CostAccountingConsoleProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
                 <label className="space-y-1">
                   <span className="text-slate-600">From Branch</span>
-                  <select value={tpFromBranch} onChange={(e) => setTpFromBranch(e.target.value)} className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5">
+                  <MazeSelect value={tpFromBranch} onChange={(e) => setTpFromBranch(e.target.value)} className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5">
                     {meta.branches.map((b) => (
                       <option key={b.id} value={b.id}>{b.name}</option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </label>
                 <label className="space-y-1">
                   <span className="text-slate-600">To Branch</span>
-                  <select value={tpToBranch} onChange={(e) => setTpToBranch(e.target.value)} className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5">
+                  <MazeSelect value={tpToBranch} onChange={(e) => setTpToBranch(e.target.value)} className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5">
                     {meta.branches.map((b) => (
                       <option key={b.id} value={b.id}>{b.name}</option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </label>
                 <label className="space-y-1">
                   <span className="text-slate-600">Base Cost (KES)</span>
@@ -1522,12 +1523,12 @@ export const CostAccountingConsole: React.FC<CostAccountingConsoleProps> = ({
                 </label>
                 <label className="space-y-1">
                   <span className="text-slate-600">Policy</span>
-                  <select value={tpPolicyId} onChange={(e) => setTpPolicyId(e.target.value)} className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5">
+                  <MazeSelect value={tpPolicyId} onChange={(e) => setTpPolicyId(e.target.value)} className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5">
                     <option value="">Manual / Rule Default</option>
                     {meta.transfer_policies.map((p) => (
                       <option key={p.id} value={p.id}>{p.code} ({(p.markup_bps / 100).toFixed(1)}%)</option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </label>
                 <label className="space-y-1">
                   <span className="text-slate-600">Date</span>
@@ -1611,12 +1612,12 @@ export const CostAccountingConsole: React.FC<CostAccountingConsoleProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
               <label className="sm:col-span-2 space-y-1">
                 <span className="text-slate-600">Rule Code</span>
-                <select value={ruleCode} onChange={(e) => setRuleCode(e.target.value)} className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5">
+                <MazeSelect value={ruleCode} onChange={(e) => setRuleCode(e.target.value)} className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5">
                   <option value="INTERBRANCH_TRANSFER_TAX_BPS">INTERBRANCH_TRANSFER_TAX_BPS</option>
                   <option value="TRANSFER_PRICING_MARKUP_CAP_BPS">TRANSFER_PRICING_MARKUP_CAP_BPS</option>
                   <option value="STANDARD_COST_VARIANCE_ALERT_BPS">STANDARD_COST_VARIANCE_ALERT_BPS</option>
                   <option value="SEGMENT_MATERIALITY_THRESHOLD_BPS">SEGMENT_MATERIALITY_THRESHOLD_BPS</option>
-                </select>
+                </MazeSelect>
               </label>
               <label className="space-y-1">
                 <span className="text-slate-600">Value (bps, 100 = 1%)</span>
@@ -1628,10 +1629,10 @@ export const CostAccountingConsole: React.FC<CostAccountingConsoleProps> = ({
               </label>
               <label className="space-y-1">
                 <span className="text-slate-600">Verification Status</span>
-                <select value={ruleStatus} onChange={(e) => setRuleStatus(e.target.value as VerificationStatus)} className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5">
+                <MazeSelect value={ruleStatus} onChange={(e) => setRuleStatus(e.target.value as VerificationStatus)} className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5">
                   <option value="NEEDS_VERIFICATION">NEEDS_VERIFICATION</option>
                   <option value="VERIFIED">VERIFIED</option>
-                </select>
+                </MazeSelect>
               </label>
               <label className="space-y-1">
                 <span className="text-slate-600">Notes</span>

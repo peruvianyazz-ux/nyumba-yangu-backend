@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -385,7 +386,7 @@ export const TenantStoragePanel: React.FC<TenantStoragePanelProps> = ({
           />
         )}
 
-        <select
+        <MazeSelect
           value={kindFilter}
           onChange={(e) => setKindFilter(e.target.value as 'all' | DocumentKind)}
           aria-label="Filter documents by kind"
@@ -397,11 +398,11 @@ export const TenantStoragePanel: React.FC<TenantStoragePanelProps> = ({
               {k}
             </option>
           ))}
-        </select>
+        </MazeSelect>
 
         <div className="flex-1" />
 
-        <select
+        <MazeSelect
           value={uploadKind}
           onChange={(e) => setUploadKind(e.target.value as DocumentKind)}
           aria-label="Upload document kind"
@@ -411,7 +412,7 @@ export const TenantStoragePanel: React.FC<TenantStoragePanelProps> = ({
           <option value="canonical_media">canonical_media</option>
           <option value="receipt">receipt</option>
           <option value="report_export">report_export</option>
-        </select>
+        </MazeSelect>
 
         <input
           type="text"

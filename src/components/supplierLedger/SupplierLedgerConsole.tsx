@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -651,7 +652,7 @@ export const SupplierLedgerConsole: React.FC<SupplierLedgerConsoleProps> = ({
               </div>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <select
+              <MazeSelect
                 value={supPayableAcct}
                 onChange={(e) => setSupPayableAcct(e.target.value)}
                 className="w-full px-2.5 py-2 rounded-lg border border-slate-200 bg-white"
@@ -662,8 +663,8 @@ export const SupplierLedgerConsole: React.FC<SupplierLedgerConsoleProps> = ({
                   </option>
                 ))}
                 {payableAccounts.length === 0 && <option value="2010">2010 · Accounts Payable</option>}
-              </select>
-              <select
+              </MazeSelect>
+              <MazeSelect
                 value={supStatus}
                 onChange={(e) => setSupStatus(e.target.value as ApSupplierStatus)}
                 className="w-full px-2.5 py-2 rounded-lg border border-slate-200 bg-white"
@@ -671,7 +672,7 @@ export const SupplierLedgerConsole: React.FC<SupplierLedgerConsoleProps> = ({
                 <option value="ACTIVE">ACTIVE</option>
                 <option value="ON_HOLD">ON_HOLD</option>
                 <option value="BLOCKED">BLOCKED</option>
-              </select>
+              </MazeSelect>
             </div>
             <button
               type="submit"
@@ -758,7 +759,7 @@ export const SupplierLedgerConsole: React.FC<SupplierLedgerConsoleProps> = ({
           <Allow need="ledger.post"><form onSubmit={handleCreateBill} className="rounded-lg border border-slate-200 p-4 space-y-3">
             <div className="font-bold text-slate-800">Post Supplier Bill (with Duplicate Detection)</div>
             <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">
-              <select
+              <MazeSelect
                 required
                 value={billSupplierId}
                 onChange={(e) => setBillSupplierId(e.target.value)}
@@ -770,7 +771,7 @@ export const SupplierLedgerConsole: React.FC<SupplierLedgerConsoleProps> = ({
                     {s.name}
                   </option>
                 ))}
-              </select>
+              </MazeSelect>
               <input
                 type="text"
                 required
@@ -794,7 +795,7 @@ export const SupplierLedgerConsole: React.FC<SupplierLedgerConsoleProps> = ({
                 onChange={(e) => setBillDueDate(e.target.value)}
                 className="px-2.5 py-2 rounded-lg border border-slate-200 font-mono"
               />
-              <select
+              <MazeSelect
                 value={billExpenseAcct}
                 onChange={(e) => setBillExpenseAcct(e.target.value)}
                 className="px-2.5 py-2 rounded-lg border border-slate-200 bg-white"
@@ -804,7 +805,7 @@ export const SupplierLedgerConsole: React.FC<SupplierLedgerConsoleProps> = ({
                     {a.account_code} · {a.name}
                   </option>
                 ))}
-              </select>
+              </MazeSelect>
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               <input
@@ -864,7 +865,7 @@ export const SupplierLedgerConsole: React.FC<SupplierLedgerConsoleProps> = ({
                   }
                   className="col-span-2 px-2 py-1.5 rounded-lg border border-slate-200 font-mono"
                 />
-                <select
+                <MazeSelect
                   value={ln.tax_ty_cd}
                   onChange={(e) =>
                     setBillLines((prev) =>
@@ -876,7 +877,7 @@ export const SupplierLedgerConsole: React.FC<SupplierLedgerConsoleProps> = ({
                   <option value="B">VAT B (16%)</option>
                   <option value="C">Zero Rated (C)</option>
                   <option value="D">Exempt (D)</option>
-                </select>
+                </MazeSelect>
                 <label className="col-span-1 flex items-center gap-1 text-[11px]">
                   <input
                     type="checkbox"
@@ -1043,7 +1044,7 @@ export const SupplierLedgerConsole: React.FC<SupplierLedgerConsoleProps> = ({
                 onChange={(e) => setPayDate(e.target.value)}
                 className="px-2.5 py-2 rounded-lg border border-slate-200 font-mono"
               />
-              <select
+              <MazeSelect
                 value={payMethod}
                 onChange={(e) => setPayMethod(e.target.value)}
                 className="px-2.5 py-2 rounded-lg border border-slate-200 bg-white"
@@ -1052,7 +1053,7 @@ export const SupplierLedgerConsole: React.FC<SupplierLedgerConsoleProps> = ({
                 <option value="bank_transfer">Bank Transfer / EFT (1030)</option>
                 <option value="mpesa">M-Pesa Paybill/Till (1020)</option>
                 <option value="cash">Cash in Till (1010)</option>
-              </select>
+              </MazeSelect>
               <input
                 type="text"
                 placeholder="Payment Ref / Cheque"
@@ -1069,7 +1070,7 @@ export const SupplierLedgerConsole: React.FC<SupplierLedgerConsoleProps> = ({
               />
               {payMethod === 'mpesa_b2c' && (
                 <div className="flex gap-1">
-                  <select
+                  <MazeSelect
                     value={b2cDestType}
                     onChange={(e) => setB2cDestType(e.target.value as ApB2cDestinationType)}
                     className="px-2 py-2 rounded-lg border border-slate-200 bg-white"
@@ -1077,7 +1078,7 @@ export const SupplierLedgerConsole: React.FC<SupplierLedgerConsoleProps> = ({
                     <option value="PHONE_MSISDN">Phone</option>
                     <option value="PAYBILL">Paybill</option>
                     <option value="TILL">Till</option>
-                  </select>
+                  </MazeSelect>
                   <input
                     type="text"
                     placeholder="B2C Dest"
@@ -1197,7 +1198,7 @@ export const SupplierLedgerConsole: React.FC<SupplierLedgerConsoleProps> = ({
               M-Pesa B2C Supplier Payout Intent Stub (Records Intent Only — No Live Transfer)
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-6 gap-2">
-              <select
+              <MazeSelect
                 value={stubSupplierId}
                 onChange={(e) => setStubSupplierId(e.target.value)}
                 className="px-2.5 py-2 rounded-lg border border-slate-200 bg-white"
@@ -1208,8 +1209,8 @@ export const SupplierLedgerConsole: React.FC<SupplierLedgerConsoleProps> = ({
                     {s.name}
                   </option>
                 ))}
-              </select>
-              <select
+              </MazeSelect>
+              <MazeSelect
                 value={stubDestType}
                 onChange={(e) => setStubDestType(e.target.value as ApB2cDestinationType)}
                 className="px-2.5 py-2 rounded-lg border border-slate-200 bg-white"
@@ -1217,7 +1218,7 @@ export const SupplierLedgerConsole: React.FC<SupplierLedgerConsoleProps> = ({
                 <option value="PHONE_MSISDN">MSISDN Phone</option>
                 <option value="PAYBILL">Paybill</option>
                 <option value="TILL">Till</option>
-              </select>
+              </MazeSelect>
               <input
                 type="text"
                 required
@@ -1318,7 +1319,7 @@ export const SupplierLedgerConsole: React.FC<SupplierLedgerConsoleProps> = ({
           <Allow need="ledger.post"><form onSubmit={handleCreateCreditNote} className="rounded-lg border border-slate-200 p-4 space-y-3">
             <div className="font-bold text-slate-800">Record Supplier Credit Note</div>
             <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
-              <select
+              <MazeSelect
                 required
                 value={cnSupplierId}
                 onChange={(e) => setCnSupplierId(e.target.value)}
@@ -1330,8 +1331,8 @@ export const SupplierLedgerConsole: React.FC<SupplierLedgerConsoleProps> = ({
                     {s.name}
                   </option>
                 ))}
-              </select>
-              <select
+              </MazeSelect>
+              <MazeSelect
                 value={cnBillId}
                 onChange={(e) => setCnBillId(e.target.value)}
                 className="px-2.5 py-2 rounded-lg border border-slate-200 bg-white"
@@ -1344,7 +1345,7 @@ export const SupplierLedgerConsole: React.FC<SupplierLedgerConsoleProps> = ({
                       {b.bill_no} (Bal {fmtMinorKes(b.balance_minor)})
                     </option>
                   ))}
-              </select>
+              </MazeSelect>
               <input
                 type="date"
                 value={cnDate}
@@ -1363,7 +1364,7 @@ export const SupplierLedgerConsole: React.FC<SupplierLedgerConsoleProps> = ({
               />
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 items-center">
-              <select
+              <MazeSelect
                 value={cnCreditAcct}
                 onChange={(e) => setCnCreditAcct(e.target.value)}
                 className="px-2.5 py-2 rounded-lg border border-slate-200 bg-white"
@@ -1373,8 +1374,8 @@ export const SupplierLedgerConsole: React.FC<SupplierLedgerConsoleProps> = ({
                     {a.account_code} · {a.name}
                   </option>
                 ))}
-              </select>
-              <select
+              </MazeSelect>
+              <MazeSelect
                 value={cnTaxTyCd}
                 onChange={(e) => setCnTaxTyCd(e.target.value)}
                 className="px-2.5 py-2 rounded-lg border border-slate-200 bg-white"
@@ -1382,7 +1383,7 @@ export const SupplierLedgerConsole: React.FC<SupplierLedgerConsoleProps> = ({
                 <option value="B">VAT B (16%)</option>
                 <option value="C">Zero Rated (C)</option>
                 <option value="D">Exempt (D)</option>
-              </select>
+              </MazeSelect>
               <label className="inline-flex items-center gap-1.5">
                 <input
                   type="checkbox"
@@ -1493,7 +1494,7 @@ export const SupplierLedgerConsole: React.FC<SupplierLedgerConsoleProps> = ({
       {tab === 'statement' && (
         <div className="space-y-3 text-xs">
           <div className="flex flex-wrap items-center gap-2">
-            <select
+            <MazeSelect
               value={stmtSupplierId}
               onChange={(e) => setStmtSupplierId(e.target.value)}
               className="px-2.5 py-2 rounded-lg border border-slate-200 bg-white"
@@ -1504,7 +1505,7 @@ export const SupplierLedgerConsole: React.FC<SupplierLedgerConsoleProps> = ({
                   {s.name}
                 </option>
               ))}
-            </select>
+            </MazeSelect>
             <input
               type="date"
               value={stmtFrom}

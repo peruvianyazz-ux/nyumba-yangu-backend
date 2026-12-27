@@ -1,3 +1,4 @@
+import { MazeSelect } from './MazeSelect.tsx';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Bell,
@@ -300,7 +301,7 @@ export const PermissionsHardwareModal: React.FC<PermissionsHardwareModalProps> =
             <div className="rounded-2xl border border-slate-200/90 bg-white/85 p-3.5 space-y-3">
               <div className="flex items-center gap-2 flex-wrap">
                 <label className="text-xs font-semibold text-slate-700">Device Type:</label>
-                <select
+                <MazeSelect
                   value={selectedKind}
                   onChange={(e) => setSelectedKind(e.target.value as PosPeripheralKind)}
                   className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-900"
@@ -308,7 +309,7 @@ export const PermissionsHardwareModal: React.FC<PermissionsHardwareModalProps> =
                   <option value="barcode_scanner">Bluetooth / USB Barcode Scanner</option>
                   <option value="thermal_printer">58mm / 80mm Thermal Receipt Printer</option>
                   <option value="scale_display">Weighing Scale / Pole Display</option>
-                </select>
+                </MazeSelect>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">

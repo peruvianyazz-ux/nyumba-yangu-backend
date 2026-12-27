@@ -1,3 +1,4 @@
+import { MazeSelect } from './MazeSelect.tsx';
 import React, { useMemo, useState } from 'react';
 import {
   Bus,
@@ -1556,7 +1557,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                   <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">
                     From County
                   </label>
-                  <select
+                  <MazeSelect
                     value={tripForm.origin_county}
                     onChange={(e) => applyTripRoutePatch({ origin_county: e.target.value })}
                     className="w-full min-h-[36px] rounded-lg border border-slate-300 bg-white px-2 text-xs"
@@ -1566,7 +1567,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                         {c.name}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </div>
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">
@@ -1591,7 +1592,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                   <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">
                     To County
                   </label>
-                  <select
+                  <MazeSelect
                     value={tripForm.destination_county}
                     onChange={(e) => applyTripRoutePatch({ destination_county: e.target.value })}
                     className="w-full min-h-[36px] rounded-lg border border-slate-300 bg-white px-2 text-xs"
@@ -1601,7 +1602,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                         {c.name}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </div>
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">
@@ -1631,7 +1632,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                   <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">
                     Transport Mode
                   </label>
-                  <select
+                  <MazeSelect
                     value={tripForm.transport_mode}
                     onChange={(e) =>
                       applyTripRoutePatch({ transport_mode: e.target.value as TransportMode })
@@ -1646,7 +1647,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                     <option value="tuktuk">Tuk-Tuk</option>
                     <option value="walk">Walking (KES 0)</option>
                     <option value="personal_car">Personal Car Fuel</option>
-                  </select>
+                  </MazeSelect>
                 </div>
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">
@@ -1890,7 +1891,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">Unit</label>
-                <select
+                <MazeSelect
                   value={itemForm.unit}
                   onChange={(e) => setItemForm((s) => ({ ...s, unit: e.target.value }))}
                   className="w-full min-h-[42px] rounded-xl border border-slate-300 px-2 py-2 text-sm bg-white"
@@ -1900,7 +1901,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                       {u}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">Est. Ksh</label>
@@ -1919,7 +1920,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
               <label className="block text-xs font-semibold text-slate-700 mb-1">
                 Assign to Trip (Optional)
               </label>
-              <select
+              <MazeSelect
                 value={itemForm.tripId}
                 onChange={(e) => setItemForm((s) => ({ ...s, tripId: e.target.value }))}
                 className="w-full min-h-[42px] rounded-xl border border-slate-300 px-2.5 py-2 text-sm bg-white"
@@ -1930,7 +1931,7 @@ export const PlannerView: React.FC<PlannerViewProps> = ({
                     {t.title} ({t.date})
                   </option>
                 ))}
-              </select>
+              </MazeSelect>
             </div>
             <div className="flex justify-end gap-2 pt-2">
               <button

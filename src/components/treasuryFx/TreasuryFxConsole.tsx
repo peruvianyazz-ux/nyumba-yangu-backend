@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
@@ -376,17 +377,17 @@ export const TreasuryFxConsole: React.FC<TreasuryFxConsoleProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
                   <input value={tAcctName} onChange={(e) => setTAcctName(e.target.value)} placeholder="Account name (e.g. KCB USD Call)" className="sm:col-span-2 px-2.5 py-1.5 rounded-lg border border-slate-200" />
                   <input value={tAcctInst} onChange={(e) => setTAcctInst(e.target.value)} placeholder="Bank / Institution" className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
-                  <select value={tAcctKind} onChange={(e) => setTAcctKind(e.target.value as 'CASH' | 'MPESA' | 'BANK' | 'FX_WALLET')} className="px-2.5 py-1.5 rounded-lg border border-slate-200">
+                  <MazeSelect value={tAcctKind} onChange={(e) => setTAcctKind(e.target.value as 'CASH' | 'MPESA' | 'BANK' | 'FX_WALLET')} className="px-2.5 py-1.5 rounded-lg border border-slate-200">
                     <option value="BANK">Bank Account</option>
                     <option value="MPESA">M-Pesa Till/Paybill</option>
                     <option value="FX_WALLET">FX Currency Wallet</option>
                     <option value="CASH">Cash Drawer</option>
-                  </select>
-                  <select value={tAcctCode} onChange={(e) => setTAcctCode(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200">
+                  </MazeSelect>
+                  <MazeSelect value={tAcctCode} onChange={(e) => setTAcctCode(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200">
                     {cashCoaAccounts.map((c) => (
                       <option key={c.account_code} value={c.account_code}>{c.account_code} · {c.name}</option>
                     ))}
-                  </select>
+                  </MazeSelect>
                   <input value={tAcctCurrency} onChange={(e) => setTAcctCurrency(e.target.value.toUpperCase())} placeholder="Currency (KES/USD/EUR)" className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
                   <input type="number" step="0.01" value={tAcctBalance} onChange={(e) => setTAcctBalance(e.target.value)} placeholder="Current Balance" className="sm:col-span-2 px-2.5 py-1.5 rounded-lg border border-slate-200" />
                 </div>
@@ -417,18 +418,18 @@ export const TreasuryFxConsole: React.FC<TreasuryFxConsoleProps> = ({
               <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
                 <h4 className="text-xs font-bold uppercase tracking-wide text-slate-700">Schedule Short-Term Liquidity Item</h4>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                  <select value={liqDir} onChange={(e) => setLiqDir(e.target.value as 'INFLOW' | 'OUTFLOW')} className="px-2.5 py-1.5 rounded-lg border border-slate-200">
+                  <MazeSelect value={liqDir} onChange={(e) => setLiqDir(e.target.value as 'INFLOW' | 'OUTFLOW')} className="px-2.5 py-1.5 rounded-lg border border-slate-200">
                     <option value="INFLOW">Inflow</option>
                     <option value="OUTFLOW">Outflow</option>
-                  </select>
-                  <select value={liqCat} onChange={(e) => setLiqCat(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200">
+                  </MazeSelect>
+                  <MazeSelect value={liqCat} onChange={(e) => setLiqCat(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200">
                     <option value="AR_COLLECTION">AR Collection</option>
                     <option value="AP_PAYMENT">AP Payment</option>
                     <option value="PAYROLL">Payroll Run</option>
                     <option value="TAX_REMITTANCE">Tax Remittance</option>
                     <option value="FX_SETTLEMENT">FX Settlement</option>
                     <option value="OTHER">Other</option>
-                  </select>
+                  </MazeSelect>
                   <input value={liqParty} onChange={(e) => setLiqParty(e.target.value)} placeholder="Counterparty / Note" className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
                   <input type="date" value={liqDue} onChange={(e) => setLiqDue(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
                   <input value={liqCur} onChange={(e) => setLiqCur(e.target.value.toUpperCase())} placeholder="Currency" className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
@@ -495,12 +496,12 @@ export const TreasuryFxConsole: React.FC<TreasuryFxConsoleProps> = ({
 
             {!isReadOnlyRole && (
               <div className="pt-2 border-t border-slate-100 grid grid-cols-1 md:grid-cols-6 gap-2 text-xs">
-                <select value={entId} onChange={(e) => setEntId(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200">
+                <MazeSelect value={entId} onChange={(e) => setEntId(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200">
                   <option value="">+ New Legal Entity</option>
                   {overview.entities.map((e) => (
                     <option key={e.id} value={e.id}>{e.legal_name}</option>
                   ))}
-                </select>
+                </MazeSelect>
                 {!entId && (
                   <input value={entLegalName} onChange={(e) => setEntLegalName(e.target.value)} placeholder="New Legal Entity Name" className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
                 )}
@@ -568,16 +569,16 @@ export const TreasuryFxConsole: React.FC<TreasuryFxConsoleProps> = ({
                 <input value={rateBase} onChange={(e) => setRateBase(e.target.value.toUpperCase())} placeholder="Base (USD)" className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
                 <input value={rateQuote} onChange={(e) => setRateQuote(e.target.value.toUpperCase())} placeholder="Quote (KES)" className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
                 <input type="number" step="0.0001" value={rateVal} onChange={(e) => setRateVal(e.target.value)} placeholder="Rate" className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
-                <select value={rateType} onChange={(e) => setRateType(e.target.value as FxRateType)} className="px-2.5 py-1.5 rounded-lg border border-slate-200">
+                <MazeSelect value={rateType} onChange={(e) => setRateType(e.target.value as FxRateType)} className="px-2.5 py-1.5 rounded-lg border border-slate-200">
                   <option value="SPOT">SPOT</option>
                   <option value="CLOSING">CLOSING</option>
                   <option value="AVERAGE">AVERAGE</option>
-                </select>
+                </MazeSelect>
                 <input type="date" value={rateEffFrom} onChange={(e) => setRateEffFrom(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
-                <select value={rateStatus} onChange={(e) => setRateStatus(e.target.value as VerificationStatus)} className="px-2.5 py-1.5 rounded-lg border border-slate-200">
+                <MazeSelect value={rateStatus} onChange={(e) => setRateStatus(e.target.value as VerificationStatus)} className="px-2.5 py-1.5 rounded-lg border border-slate-200">
                   <option value="VERIFIED">VERIFIED</option>
                   <option value="NEEDS_VERIFICATION">NEEDS_VERIFICATION</option>
-                </select>
+                </MazeSelect>
                 <Allow need="ledger.post"><button
                   type="button"
                   disabled={busy || Number(rateVal) <= 0}
@@ -619,16 +620,16 @@ export const TreasuryFxConsole: React.FC<TreasuryFxConsoleProps> = ({
                   <input value={fxJCur} onChange={(e) => setFxJCur(e.target.value.toUpperCase())} placeholder="Currency (USD)" className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
                   <input type="number" step="0.0001" value={fxJRate} onChange={(e) => setFxJRate(e.target.value)} placeholder="Rate (blank=effective DB)" className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
                   <input type="number" step="0.01" value={fxJAmt} onChange={(e) => setFxJAmt(e.target.value)} placeholder="Foreign Amount" className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
-                  <select value={fxJDrAcct} onChange={(e) => setFxJDrAcct(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200">
+                  <MazeSelect value={fxJDrAcct} onChange={(e) => setFxJDrAcct(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200">
                     {postableCoa.map((c) => (
                       <option key={c.account_code} value={c.account_code}>Dr {c.account_code} · {c.name}</option>
                     ))}
-                  </select>
-                  <select value={fxJCrAcct} onChange={(e) => setFxJCrAcct(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200">
+                  </MazeSelect>
+                  <MazeSelect value={fxJCrAcct} onChange={(e) => setFxJCrAcct(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200">
                     {postableCoa.map((c) => (
                       <option key={c.account_code} value={c.account_code}>Cr {c.account_code} · {c.name}</option>
                     ))}
-                  </select>
+                  </MazeSelect>
                   <input value={fxJMemo} onChange={(e) => setFxJMemo(e.target.value)} placeholder="Journal Memo" className="sm:col-span-2 px-2.5 py-1.5 rounded-lg border border-slate-200" />
                 </div>
                 <Allow need="ledger.post"><button
@@ -662,24 +663,24 @@ export const TreasuryFxConsole: React.FC<TreasuryFxConsoleProps> = ({
               <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5">
                 <h4 className="text-xs font-bold uppercase tracking-wide text-slate-800">2. Realised FX Settlement</h4>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                  <select value={settleDir} onChange={(e) => setSettleDir(e.target.value as 'RECEIVABLE_COLLECTION' | 'PAYABLE_PAYMENT')} className="sm:col-span-2 px-2.5 py-1.5 rounded-lg border border-slate-200">
+                  <MazeSelect value={settleDir} onChange={(e) => setSettleDir(e.target.value as 'RECEIVABLE_COLLECTION' | 'PAYABLE_PAYMENT')} className="sm:col-span-2 px-2.5 py-1.5 rounded-lg border border-slate-200">
                     <option value="RECEIVABLE_COLLECTION">Receivable Collection (AR)</option>
                     <option value="PAYABLE_PAYMENT">Payable Payment (AP)</option>
-                  </select>
+                  </MazeSelect>
                   <input value={settleCur} onChange={(e) => setSettleCur(e.target.value.toUpperCase())} placeholder="Currency" className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
                   <input type="number" step="0.01" value={settleAmt} onChange={(e) => setSettleAmt(e.target.value)} placeholder="Foreign Amount" className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
                   <input type="number" step="0.0001" value={settleBookedRate} onChange={(e) => setSettleBookedRate(e.target.value)} placeholder="Booked Rate" className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
                   <input type="number" step="0.0001" value={settleActualRate} onChange={(e) => setSettleActualRate(e.target.value)} placeholder="Settled Rate" className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
-                  <select value={settleCashAcct} onChange={(e) => setSettleCashAcct(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200">
+                  <MazeSelect value={settleCashAcct} onChange={(e) => setSettleCashAcct(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200">
                     {cashCoaAccounts.map((c) => (
                       <option key={c.account_code} value={c.account_code}>Cash {c.account_code}</option>
                     ))}
-                  </select>
-                  <select value={settlePartyAcct} onChange={(e) => setSettlePartyAcct(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200">
+                  </MazeSelect>
+                  <MazeSelect value={settlePartyAcct} onChange={(e) => setSettlePartyAcct(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200">
                     {monetaryCoaAccounts.map((c) => (
                       <option key={c.account_code} value={c.account_code}>AR/AP {c.account_code}</option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </div>
                 <Allow need="ledger.post"><button
                   type="button"
@@ -711,11 +712,11 @@ export const TreasuryFxConsole: React.FC<TreasuryFxConsoleProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
                   <input type="date" value={revalDate} onChange={(e) => setRevalDate(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
                   <input value={revalCur} onChange={(e) => setRevalCur(e.target.value.toUpperCase())} placeholder="Position Currency" className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
-                  <select value={revalAcct} onChange={(e) => setRevalAcct(e.target.value)} className="sm:col-span-2 px-2.5 py-1.5 rounded-lg border border-slate-200">
+                  <MazeSelect value={revalAcct} onChange={(e) => setRevalAcct(e.target.value)} className="sm:col-span-2 px-2.5 py-1.5 rounded-lg border border-slate-200">
                     {monetaryCoaAccounts.map((c) => (
                       <option key={c.account_code} value={c.account_code}>{c.account_code} · {c.name}</option>
                     ))}
-                  </select>
+                  </MazeSelect>
                   <input type="number" step="0.01" value={revalForeignBal} onChange={(e) => setRevalForeignBal(e.target.value)} placeholder="Foreign Balance" className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
                   <input type="number" step="0.01" value={revalCarryingBal} onChange={(e) => setRevalCarryingBal(e.target.value)} placeholder="Carrying KES Bal" className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
                   <input type="number" step="0.0001" value={revalClosingRate} onChange={(e) => setRevalClosingRate(e.target.value)} placeholder="Closing Rate (blank=DB)" className="sm:col-span-2 px-2.5 py-1.5 rounded-lg border border-slate-200" />
@@ -825,22 +826,22 @@ export const TreasuryFxConsole: React.FC<TreasuryFxConsoleProps> = ({
               <h4 className="text-sm font-bold text-slate-900">Post Intercompany Transaction (Auto Mirror + Elimination)</h4>
               <div className="grid grid-cols-2 md:grid-cols-6 gap-2 text-xs">
                 <input type="date" value={icDate} onChange={(e) => setIcDate(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
-                <select value={icKind} onChange={(e) => setIcKind(e.target.value as IntercompanyTxKind)} className="px-2.5 py-1.5 rounded-lg border border-slate-200">
+                <MazeSelect value={icKind} onChange={(e) => setIcKind(e.target.value as IntercompanyTxKind)} className="px-2.5 py-1.5 rounded-lg border border-slate-200">
                   <option value="FUND_TRANSFER">Fund Transfer</option>
                   <option value="REVENUE_RECHARGE">Revenue Recharge</option>
                   <option value="EXPENSE_RECHARGE">Expense Recharge</option>
                   <option value="INVENTORY_TRANSFER">Inventory Transfer</option>
-                </select>
-                <select value={icSrcEnt} onChange={(e) => setIcSrcEnt(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200">
+                </MazeSelect>
+                <MazeSelect value={icSrcEnt} onChange={(e) => setIcSrcEnt(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200">
                   {overview.entities.map((e) => (
                     <option key={e.id} value={e.id}>From: {e.legal_name}</option>
                   ))}
-                </select>
-                <select value={icDstEnt} onChange={(e) => setIcDstEnt(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200">
+                </MazeSelect>
+                <MazeSelect value={icDstEnt} onChange={(e) => setIcDstEnt(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-slate-200">
                   {overview.entities.map((e) => (
                     <option key={e.id} value={e.id}>To: {e.legal_name}</option>
                   ))}
-                </select>
+                </MazeSelect>
                 <input value={icSrcBranch} onChange={(e) => setIcSrcBranch(e.target.value)} placeholder="Source Branch" className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
                 <input value={icDstBranch} onChange={(e) => setIcDstBranch(e.target.value)} placeholder="Target Branch" className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
                 <input value={icCur} onChange={(e) => setIcCur(e.target.value.toUpperCase())} placeholder="Currency" className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
@@ -889,7 +890,7 @@ export const TreasuryFxConsole: React.FC<TreasuryFxConsoleProps> = ({
                   <span>Consolidated Financial Statements ({consolidated.entity_count} Entities · {consolidated.branch_count} Branches)</span>
                 </h4>
               </div>
-              <select
+              <MazeSelect
                 value={presCurOverride || consolidated.presentation_currency}
                 onChange={(e) => setPresCurOverride(e.target.value)}
                 className="px-2.5 py-1 rounded-lg border border-slate-200 text-xs font-semibold"
@@ -897,7 +898,7 @@ export const TreasuryFxConsole: React.FC<TreasuryFxConsoleProps> = ({
                 {['KES', 'USD', 'EUR', 'UGX', 'TZS'].map((c) => (
                   <option key={c} value={c}>Present in {c}</option>
                 ))}
-              </select>
+              </MazeSelect>
             </div>
 
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
