@@ -7866,7 +7866,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     <div
       data-company-brand={branding?.colors.length ? '' : undefined}
       style={brandCssVars(branding?.colors ?? []) as React.CSSProperties}
-      className="min-h-screen warm-bento-canvas text-[#111827] flex flex-col pb-[calc(5.75rem+env(safe-area-inset-bottom,0px))] lg:pb-8"
+      className="company-dashboard-shell min-h-screen warm-bento-canvas text-[#111827] flex flex-col pb-[calc(5.75rem+env(safe-area-inset-bottom,0px))] lg:pb-8"
     >
       {/* Top Bar: Crisp 3-Zone Floating Navigation */}
       <FloatingNav barClassName="maze-header-shell maze-glass" spacerClassName="h-[70px]">
