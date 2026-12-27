@@ -111,7 +111,7 @@ export function StoreAisleManager({ token, businessKey, businessTypeName, onClos
   });
 
   return createPortal(
-    <div className="tx" role="dialog" aria-modal="true" aria-label="Store aisle settings">
+    <div className="tx tx-aisle-manager" role="dialog" aria-modal="true" aria-label="Store aisle settings">
       <header className="tx-head">
         <div className="min-w-0">
           <h1>Store aisles</h1>
