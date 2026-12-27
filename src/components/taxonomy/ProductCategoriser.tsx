@@ -4,6 +4,7 @@ import { Search, X } from 'lucide-react';
 import { categorySuggester, matchesDepartment, suggestionLabel } from '../../shared/taxonomy/browse.ts';
 import { CategoryBrowser, useCategories } from './CategoryBrowser.tsx';
 import { CategoryChips } from './CategoryChips.tsx';
+import { StoreAisleManager } from './StoreAisleManager.tsx';
 import { useProductCategories } from './useProductCategories.ts';
 
 interface Props {
@@ -21,6 +22,7 @@ export const ProductCategoriser: React.FC<Props> = ({ token, businessKey, busine
   const [department, setDepartment] = useState('');
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [choosing, setChoosing] = useState(false);
+  const [aislesOpen, setAislesOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
 
@@ -99,6 +101,9 @@ export const ProductCategoriser: React.FC<Props> = ({ token, businessKey, busine
           <span className="sr-only">Search products</span>
           <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search products" />
         </label>
+        <button type="button" className="tx-button min-h-11 shrink-0" onClick={() => setAislesOpen(true)}>
+          Store aisles
+        </button>
         <button type="button" className="tx-icon" onClick={onClose} aria-label="Close">
           <X className="w-5 h-5" strokeWidth={1.5} />
         </button>
@@ -149,6 +154,14 @@ export const ProductCategoriser: React.FC<Props> = ({ token, businessKey, busine
           {busy ? 'Saving' : 'Choose category'}
         </button>
       </footer>
+      {aislesOpen && (
+        <StoreAisleManager
+          token={token}
+          businessKey={businessKey}
+          businessTypeName={businessTypeName}
+          onClose={() => setAislesOpen(false)}
+        />
+      )}
       {choosing && (
         <CategoryBrowser
           token={token}
