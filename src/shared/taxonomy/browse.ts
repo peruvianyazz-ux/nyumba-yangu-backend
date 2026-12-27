@@ -40,7 +40,7 @@ export function matchesDepartment(department: string | undefined, filter: string
 }
 
 const words = (text: string) =>
-  (text.toLowerCase().match(/\\p{L}+/gu) || []).map((w) => (w.length > 3 && w.endsWith('s') ? w.slice(0, -1) : w));
+  (text.toLowerCase().match(/\p{L}+/gu) || []).map((w) => (w.length > 3 && w.endsWith('s') ? w.slice(0, -1) : w));
 
 export interface ProductCategorySignals {
   name: string;
