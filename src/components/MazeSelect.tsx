@@ -2,6 +2,7 @@ import React, {
   forwardRef,
   useId,
   useMemo,
+  useRef,
   useState,
   type ChangeEventHandler,
   type FocusEventHandler,
@@ -107,6 +108,7 @@ export const MazeSelect = forwardRef<HTMLSelectElement, MazeSelectProps>(functio
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
+  const inputRef = useRef<HTMLInputElement | null>(null);
 
   const filtered = useMemo(() => {
     const normalized = query.trim().toLocaleLowerCase();
@@ -145,6 +147,7 @@ export const MazeSelect = forwardRef<HTMLSelectElement, MazeSelectProps>(functio
 
   const choose = (option: MazeOption) => {
     if (option.disabled || disabled) return;
+    inputRef.current?.setCustomValidity(required && !option.value ? 'Choose a valid option.' : '');
     if (multiple) {
       const next = selectedValues.includes(option.value)
         ? selectedValues.filter((item) => item !== option.value)
@@ -183,6 +186,7 @@ export const MazeSelect = forwardRef<HTMLSelectElement, MazeSelectProps>(functio
   const handleBlur: FocusEventHandler<HTMLInputElement> = (event) => {
     setOpen(false);
     setQuery('');
+    inputRef.current?.setCustomValidity(required && (!selectedValues.length || selectedValues.includes('')) ? 'Choose a valid option.' : '');
     onBlur?.(event as unknown as React.FocusEvent<HTMLSelectElement>);
   };
 
@@ -204,6 +208,7 @@ export const MazeSelect = forwardRef<HTMLSelectElement, MazeSelectProps>(functio
         {children}
       </select>
       <input
+        ref={inputRef}
         {...inputProps}
         id={id}
         type="text"
@@ -226,6 +231,7 @@ export const MazeSelect = forwardRef<HTMLSelectElement, MazeSelectProps>(functio
           onFocus?.(event as unknown as React.FocusEvent<HTMLSelectElement>);
         }}
         onChange={(event) => {
+          event.currentTarget.setCustomValidity(required ? 'Choose an option from the list.' : '');
           setQuery(event.target.value);
           setOpen(true);
           setActiveIndex(0);
@@ -251,7 +257,7 @@ export const MazeSelect = forwardRef<HTMLSelectElement, MazeSelectProps>(functio
               aria-selected={selectedValues.includes(option.value)}
               aria-disabled={option.disabled || undefined}
               onPointerDown={(event) => {
-                if (event.pointerType === 'mouse') event.preventDefault();
+                event.preventDefault();
                 choose(option);
               }}
               onMouseEnter={() => setActiveIndex(index)}

@@ -1109,10 +1109,9 @@ export const HouseholdProjectPlansWorkspace: React.FC<
                               </MazeSelect>
                             </div>
                             <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
-                              <input
-                                type="text"
-                                list="maze-planner-vendors"
+                              <MazeAutocomplete
                                 value={editItemDraft.preferred_vendor}
+                                options={vendorSuggestions.map((name) => ({ value: name }))}
                                 onChange={(e) =>
                                   setEditItemDraft((s) => ({
                                     ...s,

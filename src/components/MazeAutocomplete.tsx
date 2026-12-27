@@ -95,7 +95,7 @@ export function MazeAutocomplete({ options, onChange, className, onFocus, onBlur
             <li key={option.value} id={`${listId}-${index}`} role="option"
               aria-selected={option.value === text} aria-disabled={option.disabled || undefined}
               onPointerDown={(event) => {
-                if (event.pointerType === 'mouse') event.preventDefault();
+                event.preventDefault();
                 choose(option);
               }}
               onMouseEnter={() => setActive(index)}
