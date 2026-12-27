@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Check, ChevronRight } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Check, Search } from 'lucide-react';
 import {
   BUSINESS_VERTICALS,
   type BusinessVerticalConfig,
@@ -28,7 +28,7 @@ export const VerticalIllustration: React.FC<{ id: BusinessVerticalId; accentHex:
     strokeWidth: 1.9,
     strokeLinecap: 'round' as const,
     strokeLinejoin: 'round' as const,
-    className: 'w-6 h-6',
+    className: 'w-4 h-4',
     'aria-hidden': true,
   };
 
@@ -245,207 +245,136 @@ export const BusinessTypeSelectorGrid: React.FC<BusinessTypeSelectorGridProps> =
   saving,
   variant = 'light',
   compact = false,
-  defaultExpanded = false,
   title,
   subtitle,
   onSelect,
 }) => {
-  const [expanded, setExpanded] = useState(defaultExpanded);
+  const [query, setQuery] = useState('');
   const isDark = variant === 'dark';
   const activeVertical = activeType
-    ? BUSINESS_VERTICALS.find((v) => v.id === activeType) || null
+    ? BUSINESS_VERTICALS.find((vertical) => vertical.id === activeType) || null
     : null;
-
-  const visibleList: readonly BusinessVerticalConfig[] = expanded
-    ? BUSINESS_VERTICALS
-    : BUSINESS_VERTICALS.slice(0, 8);
+  const visibleList = useMemo(() => {
+    const q = query.trim().toLocaleLowerCase();
+    if (!q) return BUSINESS_VERTICALS;
+    return BUSINESS_VERTICALS.filter((vertical) =>
+      [vertical.id, vertical.shortLabel, vertical.gridLabel, vertical.businessSubtitle]
+        .some((part) => part.toLocaleLowerCase().includes(q)),
+    );
+  }, [query]);
 
   return (
     <section
       aria-label="Select business type mini-app"
-      className={
+      className={`rounded-lg border ${compact ? 'p-3 space-y-2.5' : 'p-3.5 sm:p-4 space-y-3'} ${
         isDark
-          ? `rounded-[8px] border border-slate-700 bg-[#0F172A] ${compact ? 'p-3 sm:p-3.5 space-y-3' : 'p-4 space-y-3.5'}`
-          : 'rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] p-4 sm:p-5 space-y-3.5'
-      }
+          ? 'border-slate-700 bg-[#0F172A] text-white'
+          : 'border-[var(--maze-border)] bg-[var(--maze-surface)] text-[var(--maze-text)]'
+      }`}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
-          <div className="flex items-center gap-2 flex-wrap">
-            <h3
-              className={`font-semibold tracking-tight ${
-                compact ? 'text-xs sm:text-sm' : 'text-sm sm:text-base'
-              } ${isDark ? 'text-white' : 'text-[#0F172A]'}`}
-            >
-              {title || 'Business Type'}
-            </h3>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <h3 className="text-sm font-semibold tracking-tight">{title || 'Business category'}</h3>
             {activeVertical ? (
               <span
-                className="px-2 py-0.5 rounded-[4px] text-[11px] font-semibold border"
-                style={{
-                  background: activeVertical.theme.tintBgCss,
-                  borderColor: activeVertical.theme.tintBorderCss,
-                  color: activeVertical.theme.tintTextHex,
-                }}
+                className="rounded px-1.5 py-0.5 text-[10px] font-semibold"
+                style={{ background: activeVertical.theme.tintBgCss, color: activeVertical.theme.tintTextHex }}
               >
                 {activeVertical.gridLabel}
               </span>
             ) : (
-              <span
-                className={`px-2 py-0.5 rounded-[4px] text-[11px] font-semibold border ${
-                  isDark
-                    ? 'bg-amber-950/60 border-amber-500/40 text-amber-200'
-                    : 'bg-[#FFFBEB] border-[#FDE68A] text-[#B45309]'
-                }`}
-              >
-                Required
-              </span>
+              <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                isDark ? 'bg-amber-950/60 text-amber-200' : 'bg-amber-50 text-amber-800'
+              }`}>Required</span>
             )}
           </div>
-          {subtitle && (
-            <p
-              className={`mt-0.5 ${compact ? 'text-[11px]' : 'text-xs'} ${
-                isDark ? 'text-slate-300' : 'text-[#64748B]'
-              }`}
-            >
-              {subtitle}
-            </p>
-          )}
+          {subtitle && <p className={`mt-0.5 text-xs ${isDark ? 'text-slate-300' : 'text-[var(--maze-text-muted)]'}`}>{subtitle}</p>}
         </div>
-
-        <button
-          type="button"
-          onClick={() => setExpanded((v) => !v)}
-          className={`inline-flex items-center gap-1 text-xs font-semibold transition-colors shrink-0 px-2.5 py-1.5 rounded-[6px] border ${
-            isDark
-              ? 'bg-slate-800 border-slate-700 text-[#6EE7B7] hover:bg-slate-700'
-              : 'bg-[#F8FAFC] border-[#E2E8F0] text-[#0F172A] hover:bg-[#F1F5F9]'
-          }`}
-          style={!isDark && activeVertical ? { color: activeVertical.theme.primaryHex } : undefined}
-        >
-          <span>{expanded ? 'Show fewer' : `All types (${BUSINESS_VERTICALS.length})`}</span>
-          <ChevronRight
-            className={`w-3.5 h-3.5 transition-transform ${expanded ? 'rotate-90' : ''}`}
-          />
-        </button>
+        <span className={`shrink-0 text-[11px] tabular-nums ${isDark ? 'text-slate-300' : 'text-[var(--maze-text-muted)]'}`}>
+          {visibleList.length} of {BUSINESS_VERTICALS.length}
+        </span>
       </div>
 
-      {/* Crisp 2-col (mobile) / 4-5 col (desktop) flat category tiles */}
-      <div
-        className={`grid ${
-          compact
-            ? 'grid-cols-2 sm:grid-cols-4 gap-2'
-            : 'grid-cols-2 sm:grid-cols-4 md:grid-cols-5 gap-2'
-        }`}
-      >
-        {visibleList.map((vertical) => {
-          const isActive = activeVertical?.id === vertical.id;
-          return (
-            <button
-              key={vertical.id}
-              type="button"
-              disabled={saving}
-              onClick={() => onSelect(vertical.id)}
-              aria-pressed={isActive}
-              aria-label={`Select ${vertical.shortLabel} mini-app`}
-              style={
-                isActive
-                  ? {
-                      borderColor: vertical.theme.primaryHex,
-                      backgroundColor: isDark ? 'rgba(15, 81, 50, 0.25)' : vertical.theme.tintBgCss,
-                    }
-                  : undefined
-              }
-              className={`relative rounded-[6px] border px-2.5 py-2.5 flex items-center gap-2.5 text-left transition-colors min-h-[48px] focus:outline-none disabled:opacity-60 ${
-                isActive
-                  ? ''
-                  : isDark
-                    ? 'border-slate-700 bg-slate-900 hover:border-slate-500 text-slate-100'
-                    : 'border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#CBD5E1] hover:bg-[#F8FAFC]'
-              }`}
-            >
-              <div
-                className="w-8 h-8 rounded-[6px] flex items-center justify-center shrink-0 border"
-                style={{
-                  backgroundColor: isDark ? '#FFFFFF' : '#F8FAFC',
-                  borderColor: isActive ? vertical.theme.tintBorderCss : '#E2E8F0',
-                }}
-              >
-                <VerticalIllustration id={vertical.id} accentHex={vertical.theme.primaryHex} />
-              </div>
+      <label className={`flex min-h-9 items-center gap-2 rounded-md border px-2.5 ${
+        isDark ? 'border-slate-700 bg-slate-900 text-slate-300' : 'border-[var(--maze-border)] bg-[var(--maze-surface-muted)] text-[var(--maze-text-muted)]'
+      }`}>
+        <Search aria-hidden className="h-3.5 w-3.5 shrink-0" />
+        <span className="sr-only">Search business categories</span>
+        <input
+          type="search"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="Search all 21 business categories"
+          className={`w-full min-w-0 border-0 bg-transparent text-xs outline-none placeholder:opacity-70 ${
+            isDark ? 'text-white' : 'text-[var(--maze-text)]'
+          }`}
+          autoComplete="off"
+        />
+        {query && (
+          <button type="button" onClick={() => setQuery('')} className="shrink-0 px-1 text-[11px] font-semibold" aria-label="Clear category search">
+            Clear
+          </button>
+        )}
+      </label>
 
-              <span
-                className={`text-xs leading-tight line-clamp-2 min-w-0 flex-1 ${
-                  isDark
-                    ? isActive
-                      ? 'font-semibold text-[#6EE7B7]'
-                      : 'font-medium text-slate-100'
-                    : isActive
-                      ? 'font-semibold text-[#0F172A]'
-                      : 'font-medium text-[#334155]'
+      {visibleList.length ? (
+        <div className={`grid grid-cols-1 sm:grid-cols-2 ${compact ? 'lg:grid-cols-3' : 'md:grid-cols-3 lg:grid-cols-4'} gap-1.5`}>
+          {visibleList.map((vertical) => {
+            const isActive = activeVertical?.id === vertical.id;
+            return (
+              <button
+                key={vertical.id}
+                type="button"
+                disabled={saving}
+                onClick={() => onSelect(vertical.id)}
+                aria-pressed={isActive}
+                aria-label={`Select ${vertical.shortLabel} business category`}
+                style={isActive ? {
+                  borderColor: vertical.theme.primaryHex,
+                  backgroundColor: isDark ? 'rgba(15, 81, 50, 0.22)' : vertical.theme.tintBgCss,
+                } : undefined}
+                className={`flex min-h-[38px] min-w-0 items-center gap-2 rounded-md border px-2 py-1.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-current disabled:opacity-50 ${
+                  isActive
+                    ? ''
+                    : isDark
+                      ? 'border-slate-700 bg-slate-900 text-slate-100 hover:bg-slate-800'
+                      : 'border-[var(--maze-border)] bg-[var(--maze-surface)] text-[var(--maze-text)] hover:bg-[var(--maze-surface-muted)]'
                 }`}
               >
-                {vertical.gridLabel}
-              </span>
-
-              {isActive && (
                 <span
-                  className="w-4 h-4 rounded-[4px] flex items-center justify-center text-white shrink-0"
-                  style={{ background: vertical.theme.primaryHex }}
+                  className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md border ${
+                    isDark ? 'border-slate-600 bg-slate-800' : 'border-[var(--maze-border)] bg-[var(--maze-surface-muted)]'
+                  }`}
                 >
-                  <Check className="w-2.5 h-2.5 stroke-[3]" />
+                  <VerticalIllustration id={vertical.id} accentHex={vertical.theme.primaryHex} />
                 </span>
-              )}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Compact Active Workspace Footer */}
-      {activeVertical ? (
-        <div
-          className={`rounded-[6px] border px-3 py-2 flex items-center gap-3 ${
-            isDark
-              ? 'border-slate-700 bg-slate-900 text-white'
-              : 'border-[#E2E8F0] bg-[#F8FAFC]'
-          }`}
-        >
-          <img
-            src={activeVertical.heroImage}
-            alt={activeVertical.heroAlt}
-            className="w-11 h-9 rounded-[4px] object-cover border border-[#E2E8F0] shrink-0"
-            referrerPolicy="no-referrer"
-          />
-          <div className="min-w-0 flex-1">
-            <p
-              className={`text-xs font-semibold truncate ${
-                isDark ? 'text-white' : 'text-[#0F172A]'
-              }`}
-            >
-              {activeVertical.appTitle} · {activeVertical.businessSubtitle}
-            </p>
-            <p
-              className={`text-[11px] truncate ${
-                isDark ? 'text-slate-300' : 'text-[#64748B]'
-              }`}
-            >
-              Fields: {activeVertical.fields.nameLabel}, {activeVertical.fields.priceLabel},{' '}
-              {activeVertical.fields.stockLabel}
-            </p>
-          </div>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-xs font-medium leading-tight">{vertical.gridLabel}</span>
+                  <span className={`mt-0.5 block truncate text-[10px] leading-tight ${
+                    isDark ? 'text-slate-400' : 'text-[var(--maze-text-muted)]'
+                  }`}>{vertical.shortLabel}</span>
+                </span>
+                {isActive && (
+                  <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-white" style={{ background: vertical.theme.primaryHex }}>
+                    <Check aria-hidden className="h-2.5 w-2.5 stroke-[3]" />
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </div>
       ) : (
-        <div
-          className={`rounded-[6px] border px-3 py-2 text-xs ${
-            isDark
-              ? 'border-amber-500/40 bg-amber-950/40 text-amber-100'
-              : 'border-[#FDE68A] bg-[#FFFBEB] text-[#92400E]'
-          }`}
-        >
-          Select your business category above.
-        </div>
+        <p className={`py-5 text-center text-xs ${isDark ? 'text-slate-300' : 'text-[var(--maze-text-muted)]'}`}>
+          No business categories match “{query.trim()}”.
+        </p>
       )}
+
+      <p className={`text-[11px] ${isDark ? 'text-slate-400' : 'text-[var(--maze-text-muted)]'}`} aria-live="polite">
+        {activeVertical
+          ? `Selected: ${activeVertical.shortLabel} · ${activeVertical.businessSubtitle}`
+          : 'Choose the category that best describes this business.'}
+      </p>
     </section>
   );
 };
-

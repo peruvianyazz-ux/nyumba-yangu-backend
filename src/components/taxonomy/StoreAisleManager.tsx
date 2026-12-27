@@ -110,8 +110,18 @@ export function StoreAisleManager({ token, businessKey, businessTypeName, onClos
     return next;
   });
 
+  const toggleVisible = () => setSelected((previous) => {
+    const next = new Set(previous);
+    const allSelected = shownCategories.length > 0 && shownCategories.every((category) => next.has(category.id));
+    for (const category of shownCategories) {
+      if (allSelected) next.delete(category.id);
+      else next.add(category.id);
+    }
+    return next;
+  });
+
   return createPortal(
-    <div className="tx" role="dialog" aria-modal="true" aria-label="Store aisle settings">
+    <div className="tx tx-aisle-manager" role="dialog" aria-modal="true" aria-label="Store aisle settings">
       <header className="tx-head">
         <div className="min-w-0">
           <h1>Store aisles</h1>
@@ -121,7 +131,7 @@ export function StoreAisleManager({ token, businessKey, businessTypeName, onClos
           <X className="w-5 h-5" strokeWidth={1.5} />
         </button>
       </header>
-      <div className="tx-main space-y-4 p-3 sm:p-5">
+      <div className="tx-main space-y-3 p-3 sm:p-4">
         {!formOpen && (
           <button type="button" className="tx-button tx-primary min-h-12 w-full sm:w-auto" onClick={startNew}>
             Add an aisle
@@ -153,16 +163,16 @@ export function StoreAisleManager({ token, businessKey, businessTypeName, onClos
             </div>
             <label className="block space-y-1">
               <span className="text-sm font-medium">Aisle name</span>
-              <input className="w-full min-h-12 rounded-lg border border-[var(--maze-border)] bg-[var(--maze-bg)] px-3 text-base" maxLength={80} value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Aisle 2 — Dairy & Chilled" />
+              <input className="w-full min-h-10 rounded-lg border border-[var(--maze-border)] bg-[var(--maze-bg)] px-3 text-sm" maxLength={80} value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Aisle 2 — Dairy & Chilled" />
             </label>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <label className="block space-y-1">
                 <span className="text-sm font-medium">Aisle code (optional)</span>
-                <input className="w-full min-h-12 rounded-lg border border-[var(--maze-border)] bg-[var(--maze-bg)] px-3 text-base" maxLength={24} value={code} onChange={(e) => setCode(e.target.value)} placeholder="e.g. A02" />
+                <input className="w-full min-h-10 rounded-lg border border-[var(--maze-border)] bg-[var(--maze-bg)] px-3 text-sm" maxLength={24} value={code} onChange={(e) => setCode(e.target.value)} placeholder="e.g. A02" />
               </label>
               <label className="block space-y-1">
                 <span className="text-sm font-medium">Description (optional)</span>
-                <input className="w-full min-h-12 rounded-lg border border-[var(--maze-border)] bg-[var(--maze-bg)] px-3 text-base" maxLength={160} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Near the entrance, refrigerated" />
+                <input className="w-full min-h-10 rounded-lg border border-[var(--maze-border)] bg-[var(--maze-bg)] px-3 text-sm" maxLength={160} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Near the entrance, refrigerated" />
               </label>
             </div>
             <div className="space-y-2">
@@ -171,7 +181,12 @@ export function StoreAisleManager({ token, businessKey, businessTypeName, onClos
                   <h3 className="text-sm font-semibold">Categories in this aisle</h3>
                   <p className="text-xs text-[var(--maze-text-muted)]">{selected.size} selected · Each category has one default aisle.</p>
                 </div>
-                <button type="button" className="tx-button" onClick={() => setSelected(new Set())}>Clear</button>
+                <div className="flex items-center gap-1.5">
+                  <button type="button" className="tx-button" onClick={toggleVisible} disabled={!shownCategories.length}>
+                    {shownCategories.length && shownCategories.every((category) => selected.has(category.id)) ? 'Unselect visible' : 'Select visible'}
+                  </button>
+                  <button type="button" className="tx-button" onClick={() => setSelected(new Set())} disabled={!selected.size}>Clear</button>
+                </div>
               </div>
               <label className="tx-search w-full">
                 <Search aria-hidden className="w-4 h-4 shrink-0" />
@@ -183,9 +198,9 @@ export function StoreAisleManager({ token, businessKey, businessTypeName, onClos
               ) : !data?.published ? (
                 <p className="text-sm text-[var(--maze-text-muted)]">Published categories are not available yet.</p>
               ) : (
-                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                <div className="tx-category-list">
                   {shownCategories.map((category) => (
-                    <label key={category.id} className="flex min-h-11 items-center gap-3 rounded-lg border border-[var(--maze-border)] px-3 py-2 text-sm">
+                    <label key={category.id} className="tx-category-choice">
                       <input type="checkbox" className="h-5 w-5 shrink-0 accent-current" checked={selected.has(category.id)} onChange={() => toggle(category.id)} />
                       <span className="min-w-0">
                         <span className="block font-medium">{category.name}</span>
