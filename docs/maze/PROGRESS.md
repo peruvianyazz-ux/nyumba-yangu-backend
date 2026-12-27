@@ -1026,3 +1026,10 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 ## Role-based UI follow-up (27 Dec 2026, branch fix/role-ui-followup)
 - Done: ledger.post now required for ERP manual journal, asset and depreciation routes (reports.view to list assets); opened all 50 ERP modules as auditor/accountant/manager against the real Worker and fixed what showed (sub-panels, read-only actors, shop edit, wholesale desk, gates outside the permission provider).
 - Open: shop-profile save has no server permission check; identity headers stay asserted until REQUIRE_STAFF_TOKEN is on; server.ts (local Node server) has no permission checks on these routes; desktop top navigation scrolls when it has many items.
+
+## Desktop menu and shop-profile permission (27 Dec 2026, branch fix/role-ui-menu-profile)
+- Done: desktop menus with more than four items get a full-width row of their own and show every item (no sideways scroll); saving the shop profile as signed-in staff now needs branches.manage on the Worker, and the matching controls are hidden without it. Username visibility is unchanged.
+- Files: src/components/BusinessApp.tsx, src/index.css, src/lib/api.ts, worker/index.ts, tests/legacy-route-permissions.test.ts.
+- Results: npm run lint PASS; npm test 1247 pass, 0 fail, 2 skipped; browser check of the menu PASS at 1024, 1100, 1280, 1440, 1920 px (owner, manager, auditor; synthetic data).
+- Correction: the follow-up entry above is wrong that staff identity is header-asserted. The Worker refuses x-staff-id/x-staff-role without a signed staff token.
+- Open: a caller holding the business session can omit staff headers and act as the owner; server.ts has no permission check on profile save or the ERP routes.
