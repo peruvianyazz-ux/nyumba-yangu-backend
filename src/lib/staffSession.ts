@@ -106,6 +106,13 @@ export function loadStaffRole(uid: string): string | null {
   }
 }
 
+
+/** UI visibility guard for account-wide controls; backend routes remain the authorization boundary. */
+export function canManageAccountSecurityControls(uid: string): boolean {
+  const token = loadStaffToken(uid);
+  return !token || loadStaffRole(uid) === 'owner';
+}
+
 export function isStaffTokenErrorCode(code: unknown): boolean {
   return typeof code === 'string' && code.startsWith('STAFF_TOKEN_');
 }
