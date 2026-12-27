@@ -6,7 +6,7 @@ export function PasswordInput({ className = '', disabled, ...props }: PasswordIn
   const [visible, setVisible] = useState(false);
   return (
     <div className="relative w-full min-w-0">
-      <input {...props} type={visible ? 'text' : 'password'} disabled={disabled} className={`${className} pr-11`.trim()} />
+      <input {...props} type={visible ? 'text' : 'password'} disabled={disabled} className={`w-full ${className} pr-11`.trim()} />
       <button type="button" disabled={disabled} onClick={() => setVisible((current) => !current)}
         aria-label={visible ? 'Hide password' : 'Show password'} aria-pressed={visible}
         title={visible ? 'Hide password' : 'Show password'}
