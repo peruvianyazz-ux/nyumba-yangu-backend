@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { PasswordInput } from '../ui/PasswordInput.tsx';
 import { BrandRequestsPanel } from './taxonomy/BrandRequestsPanel.tsx';
 import { StandardCategoriesPanel } from './taxonomy/StandardCategoriesPanel.tsx';
 import {
@@ -2981,8 +2982,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                           <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">
                             Consumer Key {p.has_consumer_key ? `(${p.consumer_key_masked || 'Saved'})` : ''}
                           </label>
-                          <input
-                            type="password"
+                          <PasswordInput
                             value={draft.consumer_key}
                             onChange={(e) =>
                               setStkDrafts((prev) => ({
@@ -2998,8 +2998,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                           <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">
                             Consumer Secret {p.has_consumer_secret ? '(Saved)' : ''}
                           </label>
-                          <input
-                            type="password"
+                          <PasswordInput
                             value={draft.consumer_secret}
                             onChange={(e) =>
                               setStkDrafts((prev) => ({
@@ -3015,8 +3014,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                           <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">
                             Lipa Na M-Pesa Passkey {p.has_passkey ? `(${p.passkey_masked || 'Saved'})` : ''}
                           </label>
-                          <input
-                            type="password"
+                          <PasswordInput
                             value={draft.passkey}
                             onChange={(e) =>
                               setStkDrafts((prev) => ({
@@ -4288,8 +4286,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                     placeholder="https://....upstash.io"
                     className="w-full min-h-[38px] rounded-xl border border-slate-300 px-3 py-1.5 text-xs font-mono"
                   />
-                  <input
-                    type="password"
+                  <PasswordInput
                     value={legacyToken}
                     onChange={(e) => setLegacyToken(e.target.value)}
                     placeholder="Upstash REST Token"
