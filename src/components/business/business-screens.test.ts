@@ -6,6 +6,7 @@ import { t, UI_VOCABULARY_EN } from '../../lib/i18n.ts';
 import {
   COMPANY_ID_PATTERN,
   companyLoginMessageKey,
+  formatCompanyIdInput,
   shouldLockToCounter,
   validateCompanyLogin,
 } from './roleSignInModel.ts';
@@ -28,6 +29,13 @@ describe('validateCompanyLogin', () => {
   it('builds the exact company-login body, trimmed and upper-cased, password untouched', () => {
     const r = validateCompanyLogin({ companyId: ' sup-w75 ', password: ' Secret pass 1 ' });
     assert.deepEqual(r, { ok: true, body: { company_id: 'SUP-W75', password: ' Secret pass 1 ' } });
+  });
+
+  it('inserts the hyphen automatically for typing and pasted company IDs', () => {
+    assert.equal(formatCompanyIdInput('abc'), 'ABC');
+    assert.equal(formatCompanyIdInput('abcdef'), 'ABC-DEF');
+    assert.equal(formatCompanyIdInput('abc-def'), 'ABC-DEF');
+    assert.equal(formatCompanyIdInput(' ab c-123 '), 'ABC-123');
   });
 
   it('accepts the format the IT administrator issues and nothing else', () => {
