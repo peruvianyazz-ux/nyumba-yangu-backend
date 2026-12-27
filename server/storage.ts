@@ -120,6 +120,15 @@ import {
   verifyCallbackToken,
 } from '../src/shared/darajaCrypto.ts';
 import {
+  hasWebhookSignatureHeaders,
+  sanitizeWebhookAuthMode,
+  verifyWebhookSignature,
+  WEBHOOK_GRACE_SECONDS,
+  WEBHOOK_SIGNATURE_HEADER,
+  WEBHOOK_TIMESTAMP_HEADER,
+  WEBHOOK_TOKEN_TTL_SECONDS,
+} from '../src/shared/webhookAuth.ts';
+import {
   decryptCardSecrets,
   defaultCardTerminals,
   encryptCardSecrets,
@@ -337,6 +346,9 @@ export const VENDOR_REV_KEY = `${KEY_PREFIX}vendor:rev`;
 export const POS_KEY_HASH_PREFIX = `${KEY_PREFIX}vendor:poskey:`;
 export const DARAJA_WH_PREFIX = `${KEY_PREFIX}vendor:daraja_wh:`;
 export const CARD_ECR_WH_PREFIX = `${KEY_PREFIX}vendor:card_ecr_wh:`;
+// F-07: HMAC-mode webhook handles (non-secret URL identifiers)
+export const DARAJA_WH_HANDLE_PREFIX = `${KEY_PREFIX}vendor:daraja_wh_handle:`;
+export const CARD_ECR_WH_HANDLE_PREFIX = `${KEY_PREFIX}vendor:card_ecr_wh_handle:`;
 export const POLICIES_KEY = `${KEY_PREFIX}app:policies`;
 export const SUBSCRIPTION_PAYMENTS_KEY = `${KEY_PREFIX}sys:sub_payments`;
 export const VENDOR_OVERRIDES_KEY = `${KEY_PREFIX}sys:vendor_overrides`;
@@ -10859,6 +10871,7 @@ export class HouseholdStore {
     const kek = await this.darajaKekSecret();
 
     const strictSecrets = isStrictSecretsEnvironment();
+    let retiredDarajaHandle = '';
     const saved = await this.mutateVendorState(user.uid, (doc) => {
       const existingSecrets = clearCreds
         ? null
@@ -10895,6 +10908,7 @@ export class HouseholdStore {
       });
       const webhookToken =
         doc.daraja_config?.webhook_token || crypto.randomBytes(16).toString('hex');
+      const nextAuthMode = sanitizeWebhookAuthMode(payload.auth_mode);
       const staticQrImg =
         payload.static_qr_image_url === ''
           ? undefined
@@ -10911,6 +10925,9 @@ export class HouseholdStore {
           store_shortcode: storeShortcode,
           account_reference_prefix: acctPrefix,
           webhook_token: webhookToken,
+          auth_mode: nextAuthMode,
+          webhook_handle: doc.daraja_config?.webhook_handle,
+          webhook_token_rotated_at: doc.daraja_config?.webhook_token_rotated_at,
           static_qr_image_url: staticQrImg,
           updated: stamp,
         },
@@ -10918,6 +10935,7 @@ export class HouseholdStore {
         baseUrl
       );
 
+      retiredDarajaHandle = String(doc.daraja_config?.webhook_handle || '').trim();
       doc.daraja_config = publicCfg;
       doc.daraja_secrets_enc = enc || null;
       return {
@@ -10926,8 +10944,23 @@ export class HouseholdStore {
       };
     });
 
-    if (saved.webhookToken) {
-      await this.kv.setEx(DARAJA_WH_PREFIX + saved.webhookToken, user.uid, 86_400 * 365 * 5);
+    // F-07: 90-day TTL (refreshed on activity); hmac mode maps the non-secret handle.
+    if (saved.webhookToken && saved.config.auth_mode !== 'hmac') {
+      await this.kv.setEx(DARAJA_WH_PREFIX + saved.webhookToken, user.uid, WEBHOOK_TOKEN_TTL_SECONDS);
+    }
+    const darajaHandle = saved.config.webhook_handle || '';
+    if (saved.config.auth_mode === 'hmac' && darajaHandle) {
+      await this.kv.setEx(
+        DARAJA_WH_HANDLE_PREFIX + darajaHandle,
+        user.uid,
+        WEBHOOK_TOKEN_TTL_SECONDS
+      );
+    } else if (retiredDarajaHandle) {
+      await this.kv.delete(DARAJA_WH_HANDLE_PREFIX + retiredDarajaHandle).catch(() => undefined);
+    }
+    if (saved.config.auth_mode === 'hmac' && saved.webhookToken) {
+      // hmac mode: the token must never authenticate a URL
+      await this.kv.delete(DARAJA_WH_PREFIX + saved.webhookToken).catch(() => undefined);
     }
 
     if (shortcode && user.vendor_profile && user.vendor_profile.mpesa_till_or_paybill !== shortcode) {
@@ -10999,7 +11032,16 @@ export class HouseholdStore {
         return { changed: true, result: null };
       });
     }
-    await this.kv.setEx(DARAJA_WH_PREFIX + webhookToken, user.uid, 86_400 * 365 * 5);
+    // F-07: Safaricom Daraja cannot attach HMAC signature headers to its
+    // callbacks, so direct STK push only works in token callback mode.
+    if (sanitizeWebhookAuthMode(cfg.auth_mode) === 'hmac') {
+      throw new ApiError(
+        400,
+        'Direct Daraja STK push requires token callback mode because Safaricom cannot attach HMAC signature headers. Switch auth_mode back to "token" (or rotate the webhook token) and try again.',
+        'webhook_hmac_mode_incompatible'
+      );
+    }
+    await this.kv.setEx(DARAJA_WH_PREFIX + webhookToken, user.uid, WEBHOOK_TOKEN_TTL_SECONDS);
 
     const baseCallbackUrl =
       cfg.callback_url && /^https?:\/\//i.test(cfg.callback_url)
@@ -11207,12 +11249,34 @@ export class HouseholdStore {
   async handleTenantDarajaCallback(
     webhookToken: string,
     body: Record<string, unknown>,
-    callbackToken?: string | null
+    callbackToken?: string | null,
+    webhookAuth?: { rawBody?: string; timestamp?: string | null; signature?: string | null }
   ) {
     const cleanToken = String(webhookToken || '').trim();
     if (!/^[a-f0-9]{16,64}$/i.test(cleanToken)) return { ResultCode: 0, ResultDesc: 'Accepted' };
-    const merchantUid = await this.kv.get(DARAJA_WH_PREFIX + cleanToken);
+    // F-07: path segment is the (legacy) secret token or the HMAC-mode handle.
+    let merchantUid = await this.kv.get(DARAJA_WH_PREFIX + cleanToken);
+    if (!merchantUid) {
+      merchantUid = await this.kv.get(DARAJA_WH_HANDLE_PREFIX + cleanToken);
+    }
     if (!merchantUid) return { ResultCode: 0, ResultDesc: 'Accepted' };
+
+    // F-07: HMAC signature gate (mandatory in hmac mode; opt-in otherwise).
+    const whState = await this.loadVendorState(merchantUid);
+    if (
+      sanitizeWebhookAuthMode(whState.daraja_config?.auth_mode) === 'hmac' ||
+      hasWebhookSignatureHeaders(webhookAuth?.timestamp || null, webhookAuth?.signature || null)
+    ) {
+      const sigOk = await verifyWebhookSignature({
+        secret: String(whState.daraja_config?.webhook_token || ''),
+        timestampHeader: webhookAuth?.timestamp || null,
+        signatureHeader: webhookAuth?.signature || null,
+        rawBody: String(webhookAuth?.rawBody ?? ''),
+      });
+      if (!sigOk) {
+        throw new ApiError(401, 'Invalid webhook signature', 'invalid_webhook_signature');
+      }
+    }
 
     const parsed = parseStkCallbackPayload(body);
     const checkoutId = parsed.checkoutRequestId;
@@ -11579,6 +11643,7 @@ export class HouseholdStore {
     const kek = await this.cardEcrKekSecret();
 
     const strictSecrets = isStrictSecretsEnvironment();
+    let retiredCardHandle = '';
     const saved = await this.mutateVendorState(user.uid, (doc) => {
       const existingSecrets = clearCreds
         ? null
@@ -11608,6 +11673,7 @@ export class HouseholdStore {
       });
       const webhookToken =
         doc.card_ecr_config?.webhook_token || crypto.randomBytes(16).toString('hex');
+      const nextCardAuthMode = sanitizeWebhookAuthMode(payload.auth_mode);
 
       const publicCfg = sanitizePublicCardEcrConfig(
         {
@@ -11634,12 +11700,16 @@ export class HouseholdStore {
               ? Boolean(payload.auto_complete_on_approval)
               : Boolean(doc.card_ecr_config?.auto_complete_on_approval),
           webhook_token: webhookToken,
+          auth_mode: nextCardAuthMode,
+          webhook_handle: doc.card_ecr_config?.webhook_handle,
+          webhook_token_rotated_at: doc.card_ecr_config?.webhook_token_rotated_at,
           updated: stamp,
         },
         mergedSecrets,
         baseUrl
       );
 
+      retiredCardHandle = String(doc.card_ecr_config?.webhook_handle || '').trim();
       doc.card_ecr_config = publicCfg;
       doc.card_secrets_enc = enc || null;
       return {
@@ -11648,8 +11718,22 @@ export class HouseholdStore {
       };
     });
 
-    if (saved.webhookToken) {
-      await this.kv.setEx(CARD_ECR_WH_PREFIX + saved.webhookToken, user.uid, 86_400 * 365 * 5);
+    // F-07: 90-day TTL (refreshed on activity); hmac mode maps the non-secret handle.
+    if (saved.webhookToken && saved.config.auth_mode !== 'hmac') {
+      await this.kv.setEx(CARD_ECR_WH_PREFIX + saved.webhookToken, user.uid, WEBHOOK_TOKEN_TTL_SECONDS);
+    }
+    const cardHandle = saved.config.webhook_handle || '';
+    if (saved.config.auth_mode === 'hmac' && cardHandle) {
+      await this.kv.setEx(
+        CARD_ECR_WH_HANDLE_PREFIX + cardHandle,
+        user.uid,
+        WEBHOOK_TOKEN_TTL_SECONDS
+      );
+    } else if (retiredCardHandle) {
+      await this.kv.delete(CARD_ECR_WH_HANDLE_PREFIX + retiredCardHandle).catch(() => undefined);
+    }
+    if (saved.config.auth_mode === 'hmac' && saved.webhookToken) {
+      await this.kv.delete(CARD_ECR_WH_PREFIX + saved.webhookToken).catch(() => undefined);
     }
 
     return saved.config;
@@ -11695,7 +11779,16 @@ export class HouseholdStore {
         return { changed: true, result: null };
       });
     }
-    await this.kv.setEx(CARD_ECR_WH_PREFIX + webhookToken, user.uid, 86_400 * 365 * 5);
+    // F-07: card ECR cloud providers call back without signature headers, so
+    // cloud charges only work in token callback mode.
+    if (sanitizeWebhookAuthMode(cfg.auth_mode) === 'hmac') {
+      throw new ApiError(
+        400,
+        'Card ECR charges require token callback mode because card acquirers cannot attach HMAC signature headers. Switch auth_mode back to "token" (or rotate the webhook token) and try again.',
+        'webhook_hmac_mode_incompatible'
+      );
+    }
+    await this.kv.setEx(CARD_ECR_WH_PREFIX + webhookToken, user.uid, WEBHOOK_TOKEN_TTL_SECONDS);
 
     const baseCallbackUrl =
       cfg.callback_url && /^https?:\/\//i.test(cfg.callback_url)
@@ -11819,12 +11912,34 @@ export class HouseholdStore {
   async handleTenantCardEcrCallback(
     webhookToken: string,
     body: Record<string, unknown>,
-    callbackToken?: string | null
+    callbackToken?: string | null,
+    webhookAuth?: { rawBody?: string; timestamp?: string | null; signature?: string | null }
   ) {
     const cleanToken = String(webhookToken || '').trim();
     if (!/^[a-f0-9]{16,64}$/i.test(cleanToken)) return { ok: true };
-    const merchantUid = await this.kv.get(CARD_ECR_WH_PREFIX + cleanToken);
+    // F-07: path segment is the (legacy) secret token or the HMAC-mode handle.
+    let merchantUid = await this.kv.get(CARD_ECR_WH_PREFIX + cleanToken);
+    if (!merchantUid) {
+      merchantUid = await this.kv.get(CARD_ECR_WH_HANDLE_PREFIX + cleanToken);
+    }
     if (!merchantUid) return { ok: true };
+
+    // F-07: HMAC signature gate (mandatory in hmac mode; opt-in otherwise).
+    const ecrWhState = await this.loadVendorState(merchantUid);
+    if (
+      sanitizeWebhookAuthMode(ecrWhState.card_ecr_config?.auth_mode) === 'hmac' ||
+      hasWebhookSignatureHeaders(webhookAuth?.timestamp || null, webhookAuth?.signature || null)
+    ) {
+      const sigOk = await verifyWebhookSignature({
+        secret: String(ecrWhState.card_ecr_config?.webhook_token || ''),
+        timestampHeader: webhookAuth?.timestamp || null,
+        signatureHeader: webhookAuth?.signature || null,
+        rawBody: String(webhookAuth?.rawBody ?? ''),
+      });
+      if (!sigOk) {
+        throw new ApiError(401, 'Invalid webhook signature', 'invalid_webhook_signature');
+      }
+    }
 
     const attemptId = String(
       body.attempt_id || body.OrderTrackingId || body.order_tracking_id || ''
@@ -11922,6 +12037,118 @@ export class HouseholdStore {
     });
 
     return { ok: true };
+  }
+
+  /**
+   * F-07: rotates a merchant payment-webhook token. In token mode the previous
+   * token keeps authenticating URLs for a short grace window; in HMAC mode the
+   * token is the signing key, so rotation invalidates old signatures immediately.
+   */
+  async rotateMerchantWebhookToken(
+    user: StoredUserRecord,
+    rail: 'daraja' | 'card_ecr',
+    baseUrl?: string
+  ): Promise<{
+    rail: string;
+    config: MerchantDarajaConfig | MerchantCardEcrConfig;
+    previous_token_grace_seconds: number;
+  }> {
+    if (user.role !== 'vendor' && !user.admin) {
+      throw new ApiError(403, 'Vendor account required');
+    }
+    const stamp = nowUtcIso();
+    const rotated = await this.mutateVendorState<{
+      prev: string;
+      cfg: MerchantDarajaConfig | MerchantCardEcrConfig | null;
+    }>(user.uid, (doc) => {
+      if (rail === 'daraja') {
+        if (!doc.daraja_config) return { changed: false, result: { prev: '', cfg: null } };
+        const prev = String(doc.daraja_config.webhook_token || '').trim();
+        let next = crypto.randomBytes(16).toString('hex');
+        for (let guard = 0; next === prev && guard < 4; guard += 1) {
+          next = crypto.randomBytes(16).toString('hex');
+        }
+        const cfgOut = sanitizePublicDarajaConfig(
+          {
+            ...doc.daraja_config,
+            webhook_token: next,
+            webhook_handle: doc.daraja_config.webhook_handle,
+            webhook_token_rotated_at: stamp,
+            updated: stamp,
+          },
+          null,
+          baseUrl
+        );
+        doc.daraja_config = cfgOut;
+        return { changed: true, result: { prev, cfg: cfgOut } };
+      }
+      if (!doc.card_ecr_config) return { changed: false, result: { prev: '', cfg: null } };
+      const prev = String(doc.card_ecr_config.webhook_token || '').trim();
+      let next = crypto.randomBytes(16).toString('hex');
+      for (let guard = 0; next === prev && guard < 4; guard += 1) {
+        next = crypto.randomBytes(16).toString('hex');
+      }
+      const cfgOut = sanitizePublicCardEcrConfig(
+        {
+          ...doc.card_ecr_config,
+          webhook_token: next,
+          webhook_handle: doc.card_ecr_config.webhook_handle,
+          webhook_token_rotated_at: stamp,
+          updated: stamp,
+        },
+        null,
+        baseUrl
+      );
+      doc.card_ecr_config = cfgOut;
+      return { changed: true, result: { prev, cfg: cfgOut } };
+    });
+
+    if (!rotated.cfg) {
+      throw new ApiError(
+        400,
+        rail === 'daraja'
+          ? 'Save your M-Pesa Daraja configuration first (More -> M-Pesa Daraja Setup).'
+          : 'Save your Card ECR configuration first.',
+        'webhook_not_configured'
+      );
+    }
+
+    const cfg = rotated.cfg;
+    const prev = rotated.prev;
+    const newToken = cfg.webhook_token || '';
+    const handle = cfg.webhook_handle || '';
+    const isHmac = cfg.auth_mode === 'hmac';
+    if (rail === 'daraja') {
+      if (!isHmac && newToken) {
+        await this.kv.setEx(DARAJA_WH_PREFIX + newToken, user.uid, WEBHOOK_TOKEN_TTL_SECONDS);
+        if (prev && prev !== newToken) {
+          await this.kv.setEx(DARAJA_WH_PREFIX + prev, user.uid, WEBHOOK_GRACE_SECONDS);
+        }
+      } else if (newToken) {
+        await this.kv.delete(DARAJA_WH_PREFIX + newToken).catch(() => undefined);
+      }
+      if (isHmac && handle) {
+        await this.kv.setEx(DARAJA_WH_HANDLE_PREFIX + handle, user.uid, WEBHOOK_TOKEN_TTL_SECONDS);
+      }
+    } else {
+      if (!isHmac && newToken) {
+        await this.kv.setEx(CARD_ECR_WH_PREFIX + newToken, user.uid, WEBHOOK_TOKEN_TTL_SECONDS);
+        if (prev && prev !== newToken) {
+          await this.kv.setEx(CARD_ECR_WH_PREFIX + prev, user.uid, WEBHOOK_GRACE_SECONDS);
+        }
+      } else if (newToken) {
+        await this.kv.delete(CARD_ECR_WH_PREFIX + newToken).catch(() => undefined);
+      }
+      if (isHmac && handle) {
+        await this.kv.setEx(CARD_ECR_WH_HANDLE_PREFIX + handle, user.uid, WEBHOOK_TOKEN_TTL_SECONDS);
+      }
+    }
+
+    return {
+      rail,
+      config: cfg,
+      previous_token_grace_seconds: !isHmac && prev && prev !== newToken ? WEBHOOK_GRACE_SECONDS : 0,
+    };
   }
 
   // ---------- Dynamic Admin Pricing, Signed Offline License, Compact Batch Sync & Basket Optimizer ----------
@@ -14473,15 +14700,25 @@ export class HouseholdStore {
             return { changed: true, result: null };
           });
         }
-        if (webhookToken) {
-          await this.kv.setEx(DARAJA_WH_PREFIX + webhookToken, vUser.uid, 86_400 * 365 * 5);
+        if (webhookToken && sanitizeWebhookAuthMode(vState.daraja_config.auth_mode) !== 'hmac') {
+          await this.kv.setEx(DARAJA_WH_PREFIX + webhookToken, vUser.uid, WEBHOOK_TOKEN_TTL_SECONDS);
         }
         const baseCb =
           explicitCb ||
           (baseUrl && webhookToken
             ? `${baseUrl.replace(/\/+$/, '')}/api/mpesa/shop-callback/${encodeURIComponent(webhookToken)}`
             : '');
-        if (stkPhone && secrets?.consumer_key && secrets?.consumer_secret && secrets?.passkey && baseCb) {
+        // F-07: Safaricom cannot sign callbacks, so direct STK only works in
+        // token callback mode; otherwise the order stays on the pending path.
+        const mktStkHmacMode = sanitizeWebhookAuthMode(vState.daraja_config.auth_mode) === 'hmac';
+        if (
+          !mktStkHmacMode &&
+          stkPhone &&
+          secrets?.consumer_key &&
+          secrets?.consumer_secret &&
+          secrets?.passkey &&
+          baseCb
+        ) {
           const cbToken = generateCallbackToken();
           const cbHash = hashCallbackToken(cbToken);
           const stk = await initiateTenantStkPush({

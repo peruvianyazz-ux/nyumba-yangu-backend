@@ -179,6 +179,15 @@ import {
   validateLocalBridgeUrl,
 } from '../src/shared/cardEcr.ts';
 import {
+  hasWebhookSignatureHeaders,
+  sanitizeWebhookAuthMode,
+  verifyWebhookSignature,
+  WEBHOOK_GRACE_SECONDS,
+  WEBHOOK_SIGNATURE_HEADER,
+  WEBHOOK_TIMESTAMP_HEADER,
+  WEBHOOK_TOKEN_TTL_SECONDS,
+} from '../src/shared/webhookAuth.ts';
+import {
   ANNOUNCEMENTS_THREAD_ID,
   type ActiveSessionInfo,
   type AdminAccountSummary,
@@ -4826,10 +4835,21 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         }
       }
 
-      const body =
-        request.method === 'POST' || request.method === 'DELETE'
-          ? ((await request.json().catch(() => ({}))) as Record<string, unknown>)
-          : {};
+      // F-07: capture the raw request text once so webhook callback routes can
+      // verify HMAC signatures over the exact bytes that were sent.
+      let requestBodyText = '';
+      const body: Record<string, unknown> = {};
+      if (request.method === 'POST' || request.method === 'DELETE') {
+        requestBodyText = await request.text();
+        try {
+          const parsed = JSON.parse(requestBodyText || '{}') as unknown;
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            Object.assign(body, parsed as Record<string, unknown>);
+          }
+        } catch {
+          // non-JSON body: keep the empty object (matches previous behavior)
+        }
+      }
 
       // ---------- Auth, Recovery & Account Security ----------
       if (pathname === '/api/sign-in' && request.method === 'POST') {
@@ -11481,6 +11501,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const stamp = nowUtcIso();
         const baseUrl = resolveWorkerBaseUrl(request);
         const darajaKek = await resolveWorkerDarajaKekSecret(env);
+        let retiredDarajaHandle = '';
         const { result: publicCfg } = await mutateVendorStateEdge(env.DB, user.uid, (s) => {
           const existingSecrets = clearCreds
             ? null
@@ -11517,6 +11538,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             requireExplicitKek: strictSecrets,
           });
           const webhookToken = s.daraja_config?.webhook_token || randomHex(16);
+          const nextAuthMode = sanitizeWebhookAuthMode(body.auth_mode);
           const staticQrImg =
             body.static_qr_image_url === ''
               ? undefined
@@ -11533,20 +11555,46 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               store_shortcode: storeShortcode,
               account_reference_prefix: acctPrefix,
               webhook_token: webhookToken,
+              auth_mode: nextAuthMode,
+              // preserve the merchant's existing handle (grace acceptance of the
+              // previous token is carried by the kv_store TTL, not the config)
+              webhook_handle: s.daraja_config?.webhook_handle,
+              webhook_token_rotated_at: s.daraja_config?.webhook_token_rotated_at,
               static_qr_image_url: staticQrImg,
               updated: stamp,
             },
             mergedSecrets,
             baseUrl
           );
+          retiredDarajaHandle = String(s.daraja_config?.webhook_handle || '').trim();
           s.daraja_config = cfgOut;
           s.daraja_secrets_enc = enc || null;
           return { changed: true, result: cfgOut };
         });
 
+        // F-07: token lifetime is 90 days (refreshed on activity), never 5 years.
         const webhookToken = publicCfg.webhook_token || '';
-        if (webhookToken) {
-          await kvSet(env.DB, `daraja_wh:${webhookToken}`, user.uid, 86_400 * 365 * 5);
+        const webhookHandle = publicCfg.webhook_handle || '';
+        if (webhookToken && publicCfg.auth_mode !== 'hmac') {
+          await kvSet(env.DB, `daraja_wh:${webhookToken}`, user.uid, WEBHOOK_TOKEN_TTL_SECONDS);
+        }
+        if (publicCfg.auth_mode === 'hmac' && webhookHandle) {
+          await kvSet(env.DB, `daraja_wh_handle:${webhookHandle}`, user.uid, WEBHOOK_TOKEN_TTL_SECONDS);
+        } else if (retiredDarajaHandle) {
+          // switching away from hmac mode: retire the previous handle mapping
+          await env.DB
+            .prepare('DELETE FROM kv_store WHERE k = ?')
+            .bind(`daraja_wh_handle:${retiredDarajaHandle}`)
+            .run()
+            .catch(() => undefined);
+        }
+        if (publicCfg.auth_mode === 'hmac' && webhookToken) {
+          // hmac mode: the secret token must never authenticate a URL
+          await env.DB
+            .prepare('DELETE FROM kv_store WHERE k = ?')
+            .bind(`daraja_wh:${webhookToken}`)
+            .run()
+            .catch(() => undefined);
         }
 
         const existingProf = parseVendorProfile(user.vendor_profile);
@@ -11560,6 +11608,128 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         }
 
         return json({ ok: true, config: publicCfg });
+      }
+
+      // F-07: per-merchant webhook token rotation. Generates a fresh token for the
+      // chosen rail; the previous token keeps authenticating URLs only for a short
+      // grace window (token mode) so provider callbacks registered with the old URL
+      // are not broken mid-transition. In HMAC mode rotation immediately invalidates
+      // all previously issued signatures (the token is the signing key).
+      if (pathname === '/api/business/webhooks/rotate' && request.method === 'POST') {
+        await requireLegacyPermission(request, env, 'settings.api_credentials');
+        const { user } = await requireSession(request, env, body);
+        if (user.role !== 'vendor' && !user.admin) {
+          return json({ error: 'Vendor account required' }, 403);
+        }
+        const rail = body.rail === 'card_ecr' ? 'card_ecr' : 'daraja';
+        const baseUrl = resolveWorkerBaseUrl(request);
+        const stamp = nowUtcIso();
+
+        const { result: rotated } = await mutateVendorStateEdge<{
+          prev: string;
+          cfg: MerchantDarajaConfig | MerchantCardEcrConfig | null;
+        }>(env.DB, user.uid, (s) => {
+          if (rail === 'daraja') {
+            if (!s.daraja_config) {
+              return { changed: false, result: { prev: '', cfg: null } };
+            }
+            const prev = String(s.daraja_config.webhook_token || '').trim();
+            let next = randomHex(16);
+            for (let guard = 0; next === prev && guard < 4; guard += 1) next = randomHex(16);
+            const cfgOut = sanitizePublicDarajaConfig(
+              {
+                ...s.daraja_config,
+                webhook_token: next,
+                webhook_handle: s.daraja_config.webhook_handle,
+                webhook_token_rotated_at: stamp,
+                updated: stamp,
+              },
+              null,
+              baseUrl
+            );
+            s.daraja_config = cfgOut;
+            return { changed: true, result: { prev, cfg: cfgOut } };
+          }
+          if (!s.card_ecr_config) {
+            return { changed: false, result: { prev: '', cfg: null } };
+          }
+          const prev = String(s.card_ecr_config.webhook_token || '').trim();
+          let next = randomHex(16);
+          for (let guard = 0; next === prev && guard < 4; guard += 1) next = randomHex(16);
+          const cfgOut = sanitizePublicCardEcrConfig(
+            {
+              ...s.card_ecr_config,
+              webhook_token: next,
+              webhook_handle: s.card_ecr_config.webhook_handle,
+              webhook_token_rotated_at: stamp,
+              updated: stamp,
+            },
+            null,
+            baseUrl
+          );
+          s.card_ecr_config = cfgOut;
+          return { changed: true, result: { prev, cfg: cfgOut } };
+        });
+
+        if (!rotated.cfg) {
+          return json(
+            {
+              error:
+                rail === 'daraja'
+                  ? 'Save your M-Pesa Daraja configuration first (More -> M-Pesa Daraja Setup).'
+                  : 'Save your Card ECR configuration first.',
+              code: 'webhook_not_configured',
+            },
+            400
+          );
+        }
+
+        const cfg = rotated.cfg;
+        const prev = rotated.prev;
+        const newToken = cfg.webhook_token || '';
+        const handle = cfg.webhook_handle || '';
+        const isHmac = cfg.auth_mode === 'hmac';
+        if (rail === 'daraja') {
+          if (!isHmac && newToken) {
+            await kvSet(env.DB, `daraja_wh:${newToken}`, user.uid, WEBHOOK_TOKEN_TTL_SECONDS);
+            if (prev && prev !== newToken) {
+              await kvSet(env.DB, `daraja_wh:${prev}`, user.uid, WEBHOOK_GRACE_SECONDS);
+            }
+          } else if (newToken) {
+            // hmac mode: the token is an HMAC key, never a URL credential
+            await env.DB
+              .prepare('DELETE FROM kv_store WHERE k = ?')
+              .bind(`daraja_wh:${newToken}`)
+              .run()
+              .catch(() => undefined);
+          }
+          if (isHmac && handle) {
+            await kvSet(env.DB, `daraja_wh_handle:${handle}`, user.uid, WEBHOOK_TOKEN_TTL_SECONDS);
+          }
+        } else {
+          if (!isHmac && newToken) {
+            await kvSet(env.DB, `card_ecr_wh:${newToken}`, user.uid, WEBHOOK_TOKEN_TTL_SECONDS);
+            if (prev && prev !== newToken) {
+              await kvSet(env.DB, `card_ecr_wh:${prev}`, user.uid, WEBHOOK_GRACE_SECONDS);
+            }
+          } else if (newToken) {
+            await env.DB
+              .prepare('DELETE FROM kv_store WHERE k = ?')
+              .bind(`card_ecr_wh:${newToken}`)
+              .run()
+              .catch(() => undefined);
+          }
+          if (isHmac && handle) {
+            await kvSet(env.DB, `card_ecr_wh_handle:${handle}`, user.uid, WEBHOOK_TOKEN_TTL_SECONDS);
+          }
+        }
+
+        return json({
+          ok: true,
+          rail,
+          config: cfg,
+          previous_token_grace_seconds: !isHmac && prev && prev !== newToken ? WEBHOOK_GRACE_SECONDS : 0,
+        });
       }
 
       if (pathname === '/api/business/mpesa/stk-push' && request.method === 'POST') {
@@ -11612,6 +11782,18 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             400
           );
         }
+        // F-07: Safaricom Daraja cannot attach HMAC signature headers to its
+        // callbacks, so direct STK push only works in token callback mode.
+        if (sanitizeWebhookAuthMode(cfg.auth_mode) === 'hmac') {
+          return json(
+            {
+              error:
+                'Direct Daraja STK push requires token callback mode because Safaricom cannot attach HMAC signature headers. Switch auth_mode back to "token" (or rotate the webhook token) and try again.',
+              code: 'webhook_hmac_mode_incompatible',
+            },
+            400
+          );
+        }
 
         let webhookToken = cfg.webhook_token || '';
         if (!webhookToken) {
@@ -11622,7 +11804,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             return { changed: true, result: undefined };
           });
         }
-        await kvSet(env.DB, `daraja_wh:${webhookToken}`, user.uid, 86_400 * 365 * 5);
+        await kvSet(env.DB, `daraja_wh:${webhookToken}`, user.uid, WEBHOOK_TOKEN_TTL_SECONDS);
 
         const baseCallbackUrl =
           cfg.callback_url && /^https?:\/\//i.test(cfg.callback_url)
@@ -11999,8 +12181,34 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             : pathname.slice('/api/mpesa/shop-callback/'.length)
         ).trim();
         if (!/^[a-f0-9]{16,64}$/i.test(cleanToken)) return json({ ResultCode: 0, ResultDesc: 'Accepted' });
-        const merchantUid = await kvGet(env.DB, `daraja_wh:${cleanToken}`);
+        // F-07: the path segment is either the (legacy) secret token or, in HMAC
+        // mode, a non-secret merchant handle. Both map to the owning merchant.
+        let merchantUid = await kvGet(env.DB, `daraja_wh:${cleanToken}`);
+        if (!merchantUid) {
+          merchantUid = await kvGet(env.DB, `daraja_wh_handle:${cleanToken}`);
+        }
         if (!merchantUid) return json({ ResultCode: 0, ResultDesc: 'Accepted' });
+
+        // F-07: HMAC signature verification. In HMAC mode a valid signature over
+        // `${timestamp}.${rawBody}` is mandatory; in token mode, requests that carry
+        // signature headers must also present a valid one (opt-in hardening).
+        const whState = await loadVendorState(env.DB, merchantUid);
+        const whTimestamp = request.headers.get(WEBHOOK_TIMESTAMP_HEADER);
+        const whSignature = request.headers.get(WEBHOOK_SIGNATURE_HEADER);
+        if (
+          sanitizeWebhookAuthMode(whState.daraja_config?.auth_mode) === 'hmac' ||
+          hasWebhookSignatureHeaders(whTimestamp, whSignature)
+        ) {
+          const sigOk = await verifyWebhookSignature({
+            secret: String(whState.daraja_config?.webhook_token || ''),
+            timestampHeader: whTimestamp,
+            signatureHeader: whSignature,
+            rawBody: requestBodyText,
+          });
+          if (!sigOk) {
+            return json({ error: 'Invalid webhook signature' }, 401);
+          }
+        }
 
         const cbToken = extractCallbackTokenFromRequestUrl(request.url);
         const parsed = parseStkCallbackPayload(body);
@@ -12200,6 +12408,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const stamp = nowUtcIso();
         const baseUrl = resolveWorkerBaseUrl(request);
         const cardKek = await resolveWorkerCardKekSecret(env);
+        let retiredCardHandle = '';
         const { result: publicCfg } = await mutateVendorStateEdge(env.DB, user.uid, (s) => {
           const existingSecrets = clearCreds
             ? null
@@ -12228,6 +12437,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             requireExplicitKek: strictSecrets,
           });
           const webhookToken = s.card_ecr_config?.webhook_token || randomHex(16);
+          const nextCardAuthMode = sanitizeWebhookAuthMode(body.auth_mode);
 
           const cfgOut = sanitizePublicCardEcrConfig(
             {
@@ -12254,18 +12464,42 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
                   ? Boolean(body.auto_complete_on_approval)
                   : Boolean(s.card_ecr_config?.auto_complete_on_approval),
               webhook_token: webhookToken,
+              auth_mode: nextCardAuthMode,
+              webhook_handle: s.card_ecr_config?.webhook_handle,
+              webhook_token_rotated_at: s.card_ecr_config?.webhook_token_rotated_at,
               updated: stamp,
             },
             mergedSecrets,
             baseUrl
           );
 
+          retiredCardHandle = String(s.card_ecr_config?.webhook_handle || '').trim();
           s.card_ecr_config = cfgOut;
           s.card_secrets_enc = enc || null;
           return { changed: true, result: cfgOut };
         });
-        if (publicCfg.webhook_token) {
-          await kvSet(env.DB, `card_ecr_wh:${publicCfg.webhook_token}`, user.uid, 86_400 * 365 * 5);
+        // F-07: 90-day TTL (refreshed on activity); hmac mode uses handle keys.
+        const cardWebhookToken = publicCfg.webhook_token || '';
+        const cardWebhookHandle = publicCfg.webhook_handle || '';
+        if (cardWebhookToken && publicCfg.auth_mode !== 'hmac') {
+          await kvSet(env.DB, `card_ecr_wh:${cardWebhookToken}`, user.uid, WEBHOOK_TOKEN_TTL_SECONDS);
+        }
+        if (publicCfg.auth_mode === 'hmac' && cardWebhookHandle) {
+          await kvSet(env.DB, `card_ecr_wh_handle:${cardWebhookHandle}`, user.uid, WEBHOOK_TOKEN_TTL_SECONDS);
+        } else if (retiredCardHandle) {
+          // switching away from hmac mode: retire the previous handle mapping
+          await env.DB
+            .prepare('DELETE FROM kv_store WHERE k = ?')
+            .bind(`card_ecr_wh_handle:${retiredCardHandle}`)
+            .run()
+            .catch(() => undefined);
+        }
+        if (publicCfg.auth_mode === 'hmac' && cardWebhookToken) {
+          await env.DB
+            .prepare('DELETE FROM kv_store WHERE k = ?')
+            .bind(`card_ecr_wh:${cardWebhookToken}`)
+            .run()
+            .catch(() => undefined);
         }
 
         return json({ ok: true, config: publicCfg });
@@ -12299,6 +12533,19 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           cfg.terminals.find((t) => t.mode === 'ecr_cloud') ||
           cfg.terminals[0];
 
+        // F-07: card ECR cloud providers call back without signature headers, so
+        // cloud charges only work in token callback mode.
+        if (sanitizeWebhookAuthMode(cfg.auth_mode) === 'hmac') {
+          return json(
+            {
+              error:
+                'Card ECR charges require token callback mode because card acquirers cannot attach HMAC signature headers. Switch auth_mode back to "token" (or rotate the webhook token) and try again.',
+              code: 'webhook_hmac_mode_incompatible',
+            },
+            400
+          );
+        }
+
         let webhookToken = cfg.webhook_token || '';
         if (!webhookToken) {
           webhookToken = randomHex(16);
@@ -12309,7 +12556,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             return { changed: true, result: undefined };
           });
         }
-        await kvSet(env.DB, `card_ecr_wh:${webhookToken}`, user.uid, 86_400 * 365 * 5);
+        await kvSet(env.DB, `card_ecr_wh:${webhookToken}`, user.uid, WEBHOOK_TOKEN_TTL_SECONDS);
 
         const baseCallbackUrl =
           cfg.callback_url && /^https?:\/\//i.test(cfg.callback_url)
@@ -12439,8 +12686,31 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           pathname.slice('/api/card/ecr-callback/'.length)
         ).trim();
         if (!/^[a-f0-9]{16,64}$/i.test(cleanToken)) return json({ ok: true });
-        const merchantUid = await kvGet(env.DB, `card_ecr_wh:${cleanToken}`);
+        // F-07: path segment is the (legacy) secret token or the HMAC-mode handle.
+        let merchantUid = await kvGet(env.DB, `card_ecr_wh:${cleanToken}`);
+        if (!merchantUid) {
+          merchantUid = await kvGet(env.DB, `card_ecr_wh_handle:${cleanToken}`);
+        }
         if (!merchantUid) return json({ ok: true });
+
+        // F-07: HMAC signature gate (mandatory in hmac mode; opt-in otherwise).
+        const ecrState = await loadVendorState(env.DB, merchantUid);
+        const ecrTimestamp = request.headers.get(WEBHOOK_TIMESTAMP_HEADER);
+        const ecrSignature = request.headers.get(WEBHOOK_SIGNATURE_HEADER);
+        if (
+          sanitizeWebhookAuthMode(ecrState.card_ecr_config?.auth_mode) === 'hmac' ||
+          hasWebhookSignatureHeaders(ecrTimestamp, ecrSignature)
+        ) {
+          const sigOk = await verifyWebhookSignature({
+            secret: String(ecrState.card_ecr_config?.webhook_token || ''),
+            timestampHeader: ecrTimestamp,
+            signatureHeader: ecrSignature,
+            rawBody: requestBodyText,
+          });
+          if (!sigOk) {
+            return json({ error: 'Invalid webhook signature' }, 401);
+          }
+        }
 
         const attemptId = String(
           body.attempt_id || body.OrderTrackingId || body.order_tracking_id || ''
@@ -17616,7 +17886,10 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             });
             const stkPhone = normalizeDarajaPhone(shopperPhone);
             const baseUrl = resolveWorkerBaseUrl(request);
-            if (stkPhone && secrets?.consumer_key && secrets?.consumer_secret && secrets?.passkey && baseUrl) {
+            // F-07: Safaricom cannot sign callbacks, so direct STK only works in
+            // token callback mode; otherwise the order stays on the pending path.
+            const stkJnHmacMode = sanitizeWebhookAuthMode(vState.daraja_config.auth_mode) === 'hmac';
+            if (!stkJnHmacMode && stkPhone && secrets?.consumer_key && secrets?.consumer_secret && secrets?.passkey && baseUrl) {
               let webhookToken = vState.daraja_config.webhook_token || '';
               if (!webhookToken) {
                 webhookToken = randomHex(16);
@@ -17628,7 +17901,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
                   return { changed: true, result: undefined };
                 });
               }
-              await kvSet(env.DB, `daraja_wh:${webhookToken}`, vUser.uid, 86_400 * 365 * 5);
+              await kvSet(env.DB, `daraja_wh:${webhookToken}`, vUser.uid, WEBHOOK_TOKEN_TTL_SECONDS);
 
               const cbToken = generateCallbackToken();
               const cbHash = hashCallbackToken(cbToken);

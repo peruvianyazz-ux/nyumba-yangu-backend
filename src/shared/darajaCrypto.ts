@@ -1,6 +1,11 @@
 import { xchacha20poly1305 } from '@noble/ciphers/chacha.js';
 import { bytesToUtf8, managedNonce, randomBytes, utf8ToBytes } from '@noble/ciphers/utils.js';
 import { sha256 } from '@noble/hashes/sha2.js';
+import {
+  generateWebhookHandle,
+  sanitizeWebhookAuthMode,
+  type WebhookAuthMode,
+} from './webhookAuth.ts';
 import type {
   C2bPoolTransaction,
   DarajaEnv,
@@ -136,8 +141,16 @@ export function sanitizePublicDarajaConfig(
   const enabled = Boolean(stored?.enabled);
   const configured = Boolean(shortcode && hasKey && hasSecret && hasPasskey);
   const webhookToken = String(stored?.webhook_token || '').trim().slice(0, 64);
-  const callbackPath = webhookToken ? `/api/mpesa/shop-callback/${webhookToken}` : '';
-  const c2bPath = webhookToken ? `/api/mpesa/c2b/${webhookToken}` : '';
+  // F-07: token mode keeps the (provider-compatible) token in the callback path;
+  // hmac mode puts a non-secret handle in the path and authenticates via HMAC headers.
+  const authMode: WebhookAuthMode = sanitizeWebhookAuthMode(stored?.auth_mode);
+  const webhookHandle =
+    authMode === 'hmac'
+      ? String(stored?.webhook_handle || '').trim().slice(0, 64) || generateWebhookHandle()
+      : '';
+  const pathSegment = authMode === 'hmac' ? webhookHandle : webhookToken;
+  const callbackPath = pathSegment ? `/api/mpesa/shop-callback/${pathSegment}` : '';
+  const c2bPath = pathSegment ? `/api/mpesa/c2b/${pathSegment}` : '';
   const cleanBase = String(baseUrl || '').replace(/\/+$/, '');
   const callbackUrl = callbackPath
     ? cleanBase
@@ -172,6 +185,9 @@ export function sanitizePublicDarajaConfig(
         ? { passkey_masked: stored.passkey_masked }
         : {}),
     ...(webhookToken ? { webhook_token: webhookToken } : {}),
+    ...(authMode !== 'token' ? { auth_mode: authMode } : {}),
+    ...(webhookHandle ? { webhook_handle: webhookHandle } : {}),
+    ...(stored?.webhook_token_rotated_at ? { webhook_token_rotated_at: stored.webhook_token_rotated_at } : {}),
     ...(callbackUrl ? { callback_url: callbackUrl } : {}),
     ...(c2bConfirmationUrl ? { c2b_confirmation_url: c2bConfirmationUrl } : {}),
     ...(stored?.static_qr_image_url ? { static_qr_image_url: stored.static_qr_image_url } : {}),
@@ -310,7 +326,7 @@ export function parseDarajaC2bWebhook(
     amount,
     ...(billRef ? { bill_ref: billRef } : {}),
     ...(payerName ? { payer_name: payerName } : {}),
-    ...(msisdn ? { msisdn } : {}),
+    ...(msisdn ? { msisdn: msisdn } : {}),
     ...(transTime ? { trans_time: transTime } : {}),
     status: 'UNCLAIMED',
     received_at: nowIso,
@@ -812,4 +828,3 @@ export function doesStkCallbackAmountMatch(
   const expectedRounded = Math.max(1, Math.round(Number(expectedAmountKes || 0)));
   return Math.round(parsed.amount) === expectedRounded;
 }
-
