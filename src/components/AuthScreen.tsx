@@ -56,6 +56,7 @@ import { BusinessTypeSelectorGrid } from './BusinessTypeSelectorGrid.tsx';
 import { LocationSearchSelect } from './LocationSearchSelect.tsx';
 import { RecoveryKeyModal } from './RecoveryKeyModal.tsx';
 import { VerificationCodeInput } from './ui/VerificationCodeInput.tsx';
+import { PasswordInput } from './ui/PasswordInput.tsx';
 import { StoreIconPicker } from './StoreIconPicker.tsx';
 import authBgBusiness from '../assets/images/auth_bg_business.webp';
 import authBgConsumer from '../assets/images/auth_bg_consumer.webp';
@@ -1214,13 +1215,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   <label className="block text-xs font-semibold text-white/90 mb-1.5">
                     Repeat password
                   </label>
-                  <input
-                    type={showPass ? 'text' : 'password'}
-                    autoComplete="new-password"
-                    value={password2}
-                    onChange={(e) => setPassword2(e.target.value)}
-                    className={glassInput}
-                  />
+                  <PasswordInput autoComplete="new-password" value={password2} onChange={(e) => setPassword2(e.target.value)} className={glassInput} />
                 </div>
               </div>
 
@@ -1481,25 +1476,13 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 <label className="block text-xs font-semibold text-white/90 mb-1.5">
                   New password (min 8 characters)
                 </label>
-                <input
-                  type={showPass ? 'text' : 'password'}
-                  autoComplete="new-password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className={glassInput}
-                />
+                <PasswordInput autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} className={glassInput} />
               </div>
               <div>
                 <label className="block text-xs font-semibold text-white/90 mb-1.5">
                   Confirm new password
                 </label>
-                <input
-                  type={showPass ? 'text' : 'password'}
-                  autoComplete="new-password"
-                  value={password2}
-                  onChange={(e) => setPassword2(e.target.value)}
-                  className={glassInput}
-                />
+                <PasswordInput autoComplete="new-password" value={password2} onChange={(e) => setPassword2(e.target.value)} className={glassInput} />
               </div>
               <button
                 type="submit"
