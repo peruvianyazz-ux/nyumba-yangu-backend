@@ -20,7 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '../lib/api.ts';
-import { loadStaffRole, loadStaffToken } from '../lib/staffSession.ts';
+import { canManageAccountSecurityControls } from '../lib/staffSession.ts';
 import { SearchWidget } from './ui/SearchWidget.tsx';
 import { UiPreferencesPanel } from './UiPreferencesPanel.tsx';
 import { HelpFaqPanel } from './HelpFaqPanel.tsx';
@@ -171,11 +171,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
     resolveVerticalDocId(session.vendor_profile?.business_type)
   );
 
-  const activeStaffToken = loadStaffToken(session.uid);
-  const activeStaffRole = loadStaffRole(session.uid);
-  // Account-wide controls are available only to the account owner, never ordinary staff.
-  // Unknown staff context fails closed so a stale/missing role marker cannot expose them.
-  const canManageAccountSecurity = !activeStaffToken || activeStaffRole === 'owner';
+  const canManageAccountSecurity = canManageAccountSecurityControls(session.uid);
 
   const hasLocalPassword = session.has_local_password !== false;
   const hasVault = Boolean(session.vault_envelope);
