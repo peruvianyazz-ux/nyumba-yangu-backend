@@ -13,7 +13,7 @@ test('Mall discovery keeps All separate from business-type selection', () => {
   assert.ok(picker.includes('{MALL_LABELS.businessType}'));
   assert.ok(picker.includes('aria-modal="true"'));
   assert.ok(picker.includes('Search business types...'));
-  assert.ok(picker.includes('<BusinessCategoryIllustration verticalId={item.id} size="sm" />'));
+  assert.ok(picker.includes('<BusinessCategoryIllustration verticalId={item.id} size="xs" />'));
   assert.ok(!mall.includes('<select'));
 });
 
@@ -123,11 +123,13 @@ test('Market Prices uses neutral category controls without orange or decorative 
   assert.ok(!prices.includes('#C94F03'));
   assert.ok(!prices.includes('bg-gradient'));
   assert.ok(picker.includes("accentTone?: 'blue' | 'emerald' | 'neutral'"));
-  assert.ok(picker.includes("accentTone === 'neutral'"));
-  assert.ok(picker.includes("background: '#F0F0F2'"));
-  assert.ok(picker.includes("borderColor: '#141414'"));
+  assert.ok(picker.includes("accentTone?: 'blue' | 'emerald' | 'neutral'"));
+  assert.ok(picker.includes('tone-${accentTone}'));
+  assert.ok(picker.includes('maze-category-trigger'));
+  assert.ok(picker.includes('Search marketplace categories'));
+  assert.ok(picker.includes('filteredVerticals'));
   assert.ok(!picker.includes('#C94F03'));
-  assert.ok(!picker.includes('v.theme.primaryHex'));
+  assert.ok(!picker.includes('vertical.heroImage'));
 });
 
 test('Product detail primary action uses the orange directional finish', () => {
@@ -165,7 +167,7 @@ test('Mall business categories are disclosed pictorially instead of permanently 
   const filters = fs.readFileSync(new URL('../src/components/storefront/MallFilterBar.tsx', import.meta.url), 'utf8');
   const picker = fs.readFileSync(new URL('../src/components/storefront/BusinessTypePickerModal.tsx', import.meta.url), 'utf8');
   assert.ok(filters.includes('aria-label="Filter"'));
-  assert.ok(picker.includes('<BusinessCategoryIllustration verticalId={item.id} size="sm" />'));
+  assert.ok(picker.includes('<BusinessCategoryIllustration verticalId={item.id} size="xs" />'));
   assert.ok(picker.includes('item.label'));
   assert.ok(picker.includes('max-h-[82vh]'));
   assert.ok(picker.includes('overflow-y-auto'));
