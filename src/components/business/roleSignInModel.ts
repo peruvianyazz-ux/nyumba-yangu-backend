@@ -26,7 +26,7 @@ export function canManageSensitiveAccountSettings(
   isPlatformAdmin: boolean,
   staffRole: string | null | undefined
 ): boolean {
-  return isPlatformAdmin || sessionRole === 'consumer' || (sessionRole === 'vendor' && staffRole === 'owner');
+  return isPlatformAdmin || sessionRole === 'admin' || sessionRole === 'consumer' || (sessionRole === 'vendor' && staffRole === 'owner');
 }
 
 /** Checks the form before any request. Returns the exact company-login body when valid. */
