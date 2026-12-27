@@ -2472,7 +2472,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const renderRowCategory = (row: SkuDraftRow) => {
     if (!categoryList?.published) return null;
     const current = categoryBySku.get(row.id)?.name || pendingCategories[row.id]?.name;
-    const suggestion = current || !row.name.trim() ? null : suggestCategory(row.name);
+    const suggestion = current || !row.name.trim() ? null : suggestCategory({ name: row.name, brand: row.brand, description: row.specs, attributes: row.custom_fields });
     return (
       <RowCategory
         current={current}
