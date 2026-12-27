@@ -78,3 +78,11 @@ Next step: get explicit approval to build, then release 1 of the batch 3 plan (c
 - Limits: brands are the text the seller typed, matched ignoring case. The filter list reads up to 2000 distinct combinations per request. Text search without a filter still covers the newest 400 listings, as before.
 - Recovery: redeploy the previous Worker.
 - Waiting for owner merge approval.
+
+## Release 8: all business types (27 Dec 2026)
+- Release 7 above is merged (PR 323).
+- Branch feat/taxonomy-all-types. No migration, no new routes, list version v1 unchanged. Standard product fields for the other 20 business types, none required. Regulated groups checked against Kenyan law in RELEASE_8_REVIEW.md.
+- A business's own field replaces a standard field of the same name, so earlier entries stay visible.
+- Limits: the app marks regulated categories but enforces no age, prescription or licence rule. Field names are English only.
+- Recovery: redeploy the previous Worker. Saved values stay in the database.
+- Waiting for owner review and merge approval.

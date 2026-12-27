@@ -21,6 +21,22 @@ test('standard fields point at real categories and follow them down', () => {
   assert.throws(() => cleanFieldValue({ id: 'n', category_id: 'x', label: 'N', type: 'number' }, '-1'), /number/);
 });
 
+test('every business type has fields, and a business field of the same name wins', () => {
+  const departments = GLOBAL_TAXONOMY.categories.filter((c) => c[1] && c[0].split('.').length === 2).map((c) => c[0]);
+  const bare = departments.filter((d) => !STANDARD_FIELDS.some((f) => f.category_id === d || f.category_id.startsWith(`${d}.`)));
+  assert.deepEqual(bare, []);
+  for (const [id] of GLOBAL_TAXONOMY.categories) {
+    const labels = fieldsForCategory(id).map((f) => f.label);
+    assert.equal(new Set(labels).size, labels.length, id);
+  }
+  assert.ok(STANDARD_FIELDS.some((f) => f.id === 'std.flour-cereals-and-grains.net-weight'), 'retail ids are stored with values');
+  assert.ok(fieldsForCategory('agr.crop-protection.herbicides').some((f) => f.label === 'PCPB registration number'));
+  assert.ok(STANDARD_FIELDS.every((f) => !f.required));
+  const own = { id: 'own.1', category_id: 'phm.prescription-medicines', label: 'strength', type: 'text' as const };
+  const fields = fieldsForCategory('phm.prescription-medicines.antibiotics', [own]);
+  assert.deepEqual(fields.filter((f) => f.label.toLowerCase() === 'strength').map((f) => f.id), ['own.1']);
+});
+
 test('fields are checked, kept per business, and follow the product category', async () => {
   const { sqlite, env } = createTwoBusinessEnv();
   for (const uid of ['a', 'b', 'adm']) seedOwnerBusiness(sqlite, { uid, token: `tok_${uid}` });

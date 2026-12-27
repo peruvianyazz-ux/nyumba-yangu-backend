@@ -1002,6 +1002,9 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 ## Taxonomy release 7 (27 Dec 2026)
 - Built on feat/taxonomy-mall; details in docs/maze/taxonomy/PROGRESS.md. Waiting for owner merge approval.
 
+## Taxonomy release 8 (27 Dec 2026)
+- Built on feat/taxonomy-all-types; details in docs/maze/taxonomy/PROGRESS.md. Waiting for owner review and merge approval.
+
 
 ## Company dashboard and authentication inputs (27 Dec 2026)
 - Done: expanded both the company navigation and workspace content to use the available viewport width with responsive gutters and clearer vertical spacing.
