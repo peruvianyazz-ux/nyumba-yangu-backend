@@ -14,6 +14,12 @@ export type CompanyLoginValidation =
 /** Format issued by the IT administrator: three letters, a dash, three characters (no 0, O, 1 or I). */
 export const COMPANY_ID_PATTERN = /^[A-Z]{3}-[A-Z2-9]{3}$/;
 
+/** Normalize typing and paste to the issued XXX-XXX format while preserving invalid letters for validation. */
+export function formatCompanyIdInput(raw: string): string {
+  const compact = raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+  return compact.length > 3 ? `${compact.slice(0, 3)}-${compact.slice(3)}` : compact;
+}
+
 /** Checks the form before any request. Returns the exact company-login body when valid. */
 export function validateCompanyLogin(input: { companyId: string; password: string }): CompanyLoginValidation {
   const companyId = input.companyId.trim().toUpperCase();
