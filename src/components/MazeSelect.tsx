@@ -137,15 +137,27 @@ export const MazeSelect = forwardRef<HTMLSelectElement, MazeSelectProps>(functio
     const selectedOptions = options
       .filter((option) => nextValues.includes(option.value))
       .map((option) => ({ value: option.value, label: option.label, text: option.label, disabled: option.disabled }));
+    let currentValue = selectedOptions[0]?.value ?? '';
     const target = {
-      value: selectedOptions[0]?.value ?? '',
       name: name ?? '',
       id: id ?? '',
       multiple,
       disabled,
       selectedOptions,
       options: options.map((option) => ({ value: option.value, label: option.label, text: option.label, disabled: option.disabled })),
-    };
+    } as { value: string; name: string; id: string; multiple: boolean; disabled: boolean; selectedOptions: { value: string; label: string; text: string; disabled: boolean }[]; options: { value: string; label: string; text: string; disabled: boolean }[] };
+    Object.defineProperty(target, 'value', {
+      enumerable: true,
+      configurable: true,
+      get: () => currentValue,
+      set: (nextValue: string | number) => {
+        currentValue = String(nextValue ?? '');
+        if (value === undefined) {
+          setInternalValue(multiple ? (currentValue ? [currentValue] : []) : currentValue);
+          setHasChanged(true);
+        }
+      },
+    });
     const event = {
       target,
       currentTarget: target,
