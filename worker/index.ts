@@ -311,7 +311,7 @@ import {
 import { JournalPostingError, type JournalEntryKind } from '../src/shared/accounting/posting.ts';
 import { kesToMinor } from '../src/shared/migration/normalizeVendorState.ts';
 import { applyCommercePublishFilterToListings } from './modules/commerce/consumerPublish.ts';
-import { GuardError, requireBusiness, requirePermission, resolveStaffActorForBusiness } from './modules/_shared/guards.ts';
+import { GuardError, requireAccountOwner, requireBusiness, requirePermission, resolveStaffActorForBusiness } from './modules/_shared/guards.ts';
 import { blindCloseReceipt, blindShiftView } from './modules/_shared/blindClose.ts';
 import { signStaffToken, STAFF_TOKEN_TTL_SECONDS } from './modules/_shared/staffToken.ts';
 import {
@@ -5436,6 +5436,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
       if (pathname === '/api/change-password' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
+        await requireAccountOwner(request, env, user);
         const currentPassword = String(body.current_password || '');
         const newPassword = String(body.new_password || '');
         const nextWrappedPw =
@@ -5474,6 +5475,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
       if (pathname === '/api/username' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
+        await requireAccountOwner(request, env, user);
         const unameCheck = validateUsernamePolicy(String(body.new_username || ''), {
           allowAdminOwned: Boolean(user.admin),
         });
@@ -5507,6 +5509,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
       if (pathname === '/api/profile/settings' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
+        if (typeof body.msg_visible === 'boolean') await requireAccountOwner(request, env, user);
         let nextVisible = Boolean(user.msg_visible);
         let nextRole = user.role || (user.admin ? 'admin' : 'consumer');
         let nextProfile = parseVendorProfile(user.vendor_profile);
@@ -5568,6 +5571,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
       if (pathname === '/api/sessions' && request.method === 'GET') {
         const { user, token } = await requireSession(request, env);
+        await requireAccountOwner(request, env, user);
         const currentDigest = await sha256Hex(token);
         const nowSec = Math.floor(Date.now() / 1000);
         const rows = await env.DB.prepare(
@@ -5589,6 +5593,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
       if (pathname === '/api/sessions/revoke' && request.method === 'POST') {
         const { user, token } = await requireSession(request, env, body);
+        await requireAccountOwner(request, env, user);
         const cleanId = String(body.id || '').trim();
         if (!cleanId) return json({ error: 'Missing session id' }, 400);
         const currentDigest = await sha256Hex(token);
@@ -5618,6 +5623,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
       if (pathname === '/api/account/delete' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
+        await requireAccountOwner(request, env, user);
         const password = String(body.password || '');
         const confirm = typeof body.confirm === 'string' ? body.confirm : '';
         const firebaseIdToken =
@@ -5752,6 +5758,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       // ---------- Zero-Knowledge E2EE Single-Row D1 Vault Routes (Zero Server Crypto) ----------
       if (pathname === '/api/vault/envelope' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
+        await requireAccountOwner(request, env, user);
         const init = sanitizeVaultInit(body);
         if (!init) return json({ error: 'Missing encrypted vault envelope' }, 400);
         const existing = await env.DB.prepare(
@@ -5787,6 +5794,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
       if (pathname === '/api/vault/disable' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
+        await requireAccountOwner(request, env, user);
         if (user.has_local_password !== 0) {
           const password = String(body.password || '');
           const verified = await verifyCredentials(env.DB, user.username, password, true, env);
@@ -5819,6 +5827,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
       if (pathname === '/api/vault/pull' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
+        await requireAccountOwner(request, env, user);
         const row = await env.DB.prepare(
           'SELECT vault_salt, wrapped_dek_pw, vault_ciphertext, version, updated_at FROM encrypted_vaults WHERE user_id = ?'
         )
@@ -5852,6 +5861,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
       if (pathname === '/api/vault/push' && request.method === 'POST') {
         const { user } = await requireSession(request, env, body);
+        await requireAccountOwner(request, env, user);
         const vaultCiphertext = String(body.vault_ciphertext || '').trim();
         if (!vaultCiphertext || vaultCiphertext.length > 8_000_000) {
           return json({ error: 'Invalid encrypted vault ciphertext' }, 400);
