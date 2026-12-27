@@ -1436,7 +1436,10 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
                 setQuery('');
                 setDealsOnly(false);
                 setWishlistOnly(false);
+                setActiveStoreSlug(null);
                 setActiveMallTab('home');
+                mallNavRef.current?.push({ kind: 'home' }, '/marketplace');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
             />
             {exploreContent || (
