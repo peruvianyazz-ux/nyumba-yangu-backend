@@ -18,7 +18,7 @@ const shop = GLOBAL_TAXONOMY.categories
 test('suggests precise product categories and stays quiet when the product is ambiguous', () => {
   const suggest = categorySuggester(shop);
   assert.match(suggest('Pishori rice 2kg')!.id, /rice/);
-  assert.match(suggest('Maize flour 2kg')!.id, /flour\\.maize/);
+  assert.match(suggest('Maize flour 2kg')!.id, /flour\.maize/);
   assert.equal(suggest('Xyzzy 9000'), null);
 });
 
