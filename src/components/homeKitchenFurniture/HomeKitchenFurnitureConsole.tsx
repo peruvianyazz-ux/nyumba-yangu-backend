@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -876,7 +877,7 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
                   />
                 </Field>
                 <Field label="Sell Mode">
-                  <select
+                  <MazeSelect
                     value={rollSellMode}
                     onChange={(e) => setRollSellMode(e.target.value as FabricRollSellMode)}
                     className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
@@ -884,7 +885,7 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
                     <option value="BOTH">Roll &amp; Metre</option>
                     <option value="METRE">By Metre Only</option>
                     <option value="ROLL">Full Roll Only</option>
-                  </select>
+                  </MazeSelect>
                 </Field>
                 <Field label="Roll Width (cm)">
                   <input
@@ -963,7 +964,7 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                 <Field label="Source Roll / Offcut *" span2>
-                  <select
+                  <MazeSelect
                     value={cutRollId}
                     onChange={(e) => setCutRollId(e.target.value)}
                     className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
@@ -974,7 +975,7 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
                         [{r.status}] {r.roll_code} · {r.item_name} ({(r.remaining_length_cm / 100).toFixed(2)}m left)
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </Field>
                 <Field label="Cut Length (cm)">
                   <input
@@ -995,7 +996,7 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
                   />
                 </Field>
                 <Field label="Link Custom Order (optional)">
-                  <select
+                  <MazeSelect
                     value={cutOrderId}
                     onChange={(e) => setCutOrderId(e.target.value)}
                     className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
@@ -1006,7 +1007,7 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
                         {o.order_no} · {o.customer_name}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </Field>
                 <Field label="Customer Name">
                   <input
@@ -1050,7 +1051,7 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
                   <span>Post immediate counter sale GL (4010 / 5010)</span>
                 </label>
                 {cutCounterSale && (
-                  <select
+                  <MazeSelect
                     value={cutPayMethod}
                     onChange={(e) => setCutPayMethod(e.target.value as HlkfPaymentMethod)}
                     className="px-2 py-1 rounded border border-slate-300 bg-white"
@@ -1059,7 +1060,7 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
                     <option value="cash">Cash (1010)</option>
                     <option value="bank">Bank / PDQ (1030)</option>
                     <option value="credit">Credit (1100)</option>
-                  </select>
+                  </MazeSelect>
                 )}
               </div>
 
@@ -1194,7 +1195,7 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
                   />
                 </Field>
                 <Field label="Bed Size">
-                  <select
+                  <MazeSelect
                     value={bedSize}
                     onChange={(e) => setBedSize(e.target.value)}
                     className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
@@ -1204,7 +1205,7 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
                         {b.label} ({b.dims})
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </Field>
                 <Field label="Fabric / Material">
                   <input
@@ -1320,7 +1321,7 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
                   />
                 </Field>
                 <Field label="Category">
-                  <select
+                  <MazeSelect
                     value={lcoCategory}
                     onChange={(e) => setLcoCategory(e.target.value as LinenCustomOrderCategory)}
                     className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
@@ -1329,10 +1330,10 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
                     <option value="BEDDING">Custom Bedding / Quilts</option>
                     <option value="UPHOLSTERY_COVER">Sofa Cushion / Loose Covers</option>
                     <option value="OTHER">Other Tailored Linen</option>
-                  </select>
+                  </MazeSelect>
                 </Field>
                 <Field label="Fabric Roll">
-                  <select
+                  <MazeSelect
                     value={lcoRollId}
                     onChange={(e) => setLcoRollId(e.target.value)}
                     className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
@@ -1343,7 +1344,7 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
                         {r.roll_code} · {r.item_name} ({r.width_cm}cm wide)
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </Field>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 sm:col-span-2">
                   <Field label="Width (cm)">
@@ -1365,7 +1366,7 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
                     />
                   </Field>
                   <Field label="Fullness ×">
-                    <select
+                    <MazeSelect
                       value={lcoFullnessRatio}
                       onChange={(e) => setLcoFullnessRatio(e.target.value)}
                       className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white font-mono"
@@ -1374,7 +1375,7 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
                       <option value="2.0">2.0x Rich</option>
                       <option value="2.5">2.5x Luxury</option>
                       <option value="3.0">3.0x Sheer</option>
-                    </select>
+                    </MazeSelect>
                   </Field>
                 </div>
                 <Field label="Pleat & Panels">
@@ -1433,7 +1434,7 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
                   </Field>
                 </div>
                 <Field label="Deposit Method" span2>
-                  <select
+                  <MazeSelect
                     value={lcoPayMethod}
                     onChange={(e) => setLcoPayMethod(e.target.value as HlkfPaymentMethod)}
                     className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
@@ -1441,7 +1442,7 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
                     <option value="mpesa">M-Pesa Till / Paybill (1020)</option>
                     <option value="cash">Cash (1010)</option>
                     <option value="bank">Bank / PDQ (1030)</option>
-                  </select>
+                  </MazeSelect>
                 </Field>
               </div>
 
@@ -1676,7 +1677,7 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
               {ksetComps.map((c, idx) => (
                 <div key={idx} className="grid grid-cols-1 sm:grid-cols-6 gap-2 items-end text-xs bg-slate-50 p-2 rounded-lg border border-slate-200">
                   <Field label="Stock SKU (optional)">
-                    <select
+                    <MazeSelect
                       value={c.component_sku_id}
                       onChange={(e) => {
                         const sku = (data?.skus || []).find((s) => s.id === e.target.value);
@@ -1702,7 +1703,7 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
                           {s.name} ({s.total_stock_qty} in stock)
                         </option>
                       ))}
-                    </select>
+                    </MazeSelect>
                   </Field>
                   <Field label="Component Name *" span2>
                     <input
@@ -1882,7 +1883,7 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
               <Field label="Related Kitchen Set (optional)">
-                <select
+                <MazeSelect
                   value={brkSetId}
                   onChange={(e) => setBrkSetId(e.target.value)}
                   className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
@@ -1891,10 +1892,10 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
                   {(data?.kitchen_sets || []).map((ks) => (
                     <option key={ks.id} value={ks.id}>{ks.set_code} · {ks.name}</option>
                   ))}
-                </select>
+                </MazeSelect>
               </Field>
               <Field label="Component / Item SKU">
-                <select
+                <MazeSelect
                   value={brkSkuId}
                   onChange={(e) => {
                     const s = (data?.skus || []).find((x) => x.id === e.target.value);
@@ -1910,7 +1911,7 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
                   {(data?.skus || []).map((s) => (
                     <option key={s.id} value={s.id}>{s.name} ({s.total_stock_qty} qty)</option>
                   ))}
-                </select>
+                </MazeSelect>
               </Field>
               <Field label="Broken Piece / Glass Lid Name *">
                 <input
@@ -1940,7 +1941,7 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
                 </div>
               </Field>
               <Field label="Breakage Cause">
-                <select
+                <MazeSelect
                   value={brkReason}
                   onChange={(e) => setBrkReason(e.target.value as KitchenBreakageReason)}
                   className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
@@ -1949,10 +1950,10 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
                   <option value="TRANSIT_DAMAGE">Transit / Delivery Damage</option>
                   <option value="CUSTOMER_RETURN_DEFECT">Customer Return Defect</option>
                   <option value="SUPPLIER_DEFECT">Supplier Carton Defect</option>
-                </select>
+                </MazeSelect>
               </Field>
               <Field label="GL Resolution Action">
-                <select
+                <MazeSelect
                   value={brkResolution}
                   onChange={(e) => setBrkResolution(e.target.value as KitchenBreakageResolution)}
                   className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
@@ -1960,11 +1961,11 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
                   <option value="WRITE_OFF">Write-Off Loss (Dr 5105 / Cr 1300)</option>
                   <option value="STOCK_REPLACEMENT">Replace From Stock (Dr 5105 / Cr 1300)</option>
                   <option value="SUPPLIER_CLAIM">Supplier Claim Receivable (Dr 1140 / Cr 1300)</option>
-                </select>
+                </MazeSelect>
               </Field>
               {brkResolution === 'STOCK_REPLACEMENT' && (
                 <Field label="Replacement SKU">
-                  <select
+                  <MazeSelect
                     value={brkReplacementSkuId}
                     onChange={(e) => setBrkReplacementSkuId(e.target.value)}
                     className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
@@ -1973,7 +1974,7 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
                     {(data?.skus || []).map((s) => (
                       <option key={s.id} value={s.id}>{s.name}</option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </Field>
               )}
               <Field label="Incident Notes">
@@ -2092,7 +2093,7 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
                 />
               </Field>
               <Field label="Category">
-                <select
+                <MazeSelect
                   value={furnCategory}
                   onChange={(e) => setFurnCategory(e.target.value)}
                   className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
@@ -2102,10 +2103,10 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
                   <option>Dining Table &amp; Chairs</option>
                   <option>Wardrobe &amp; Cabinetry</option>
                   <option>Office / Study Desk</option>
-                </select>
+                </MazeSelect>
               </Field>
               <Field label="Primary Timber / Material">
-                <select
+                <MazeSelect
                   value={furnMaterial}
                   onChange={(e) => setFurnMaterial(e.target.value)}
                   className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
@@ -2115,10 +2116,10 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
                   <option>Kiln-Dried Cypress</option>
                   <option>Oak Veneer &amp; Blockboard</option>
                   <option>Powder-Coated Steel &amp; Hardwood</option>
-                </select>
+                </MazeSelect>
               </Field>
               <Field label="Finish Option">
-                <select
+                <MazeSelect
                   value={furnFinish}
                   onChange={(e) => setFurnFinish(e.target.value)}
                   className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
@@ -2128,7 +2129,7 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
                   <option>Espresso Dark Stain</option>
                   <option>High-Gloss 2K PU</option>
                   <option>Clear Oil Rub</option>
-                </select>
+                </MazeSelect>
               </Field>
               <Field label="Upholstery &amp; Colour">
                 <div className="flex gap-1.5">
@@ -2308,7 +2309,7 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
                   </div>
                   <div className="space-y-2 text-xs">
                     <Field label="Next Production Stage">
-                      <select
+                      <MazeSelect
                         value={stageTarget}
                         onChange={(e) => setStageTarget(e.target.value as FurnitureStage)}
                         className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
@@ -2316,7 +2317,7 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
                         {FURNITURE_STAGE_SEQUENCE.filter((s) => s !== 'INSTALLED_COMPLETED').map((s) => (
                           <option key={s} value={s}>{FURNITURE_STAGE_LABELS[s]}</option>
                         ))}
-                      </select>
+                      </MazeSelect>
                     </Field>
                     <Field label="Joiner / Upholsterer">
                       <input
@@ -2404,7 +2405,7 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
               </h3>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                 <Field label="Furniture Order *" span2>
-                  <select
+                  <MazeSelect
                     value={selectedFurnId}
                     onChange={(e) => setSelectedFurnId(e.target.value)}
                     className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
@@ -2414,7 +2415,7 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
                         {fo.order_no} · {fo.piece_name} ({fo.customer_name}) — {fo.stage}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </Field>
                 <Field label="Delivery Date">
                   <input
@@ -2425,7 +2426,7 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
                   />
                 </Field>
                 <Field label="Time Window">
-                  <select
+                  <MazeSelect
                     value={delivSlot}
                     onChange={(e) => setDelivSlot(e.target.value)}
                     className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
@@ -2433,7 +2434,7 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
                     <option>09:00 - 12:00</option>
                     <option>12:00 - 15:00</option>
                     <option>15:00 - 18:00</option>
-                  </select>
+                  </MazeSelect>
                 </Field>
                 <Field label="Delivery / Site Address" span2>
                   <input

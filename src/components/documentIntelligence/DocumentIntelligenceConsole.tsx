@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { PasswordInput } from '../ui/PasswordInput.tsx';
@@ -731,7 +732,7 @@ export const DocumentIntelligenceConsole: React.FC<DocumentIntelligenceConsolePr
                 <label className="block text-[11px] font-semibold text-slate-700 mb-1">
                   Document Type
                 </label>
-                <select
+                <MazeSelect
                   value={documentType}
                   onChange={(e) => setDocumentType(e.target.value as DocIntelDocumentType)}
                   disabled={extracting || isReadOnlyRole}
@@ -742,14 +743,14 @@ export const DocumentIntelligenceConsole: React.FC<DocumentIntelligenceConsolePr
                       {DOC_TYPE_LABELS[dt]}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
 
               <div>
                 <label className="block text-[11px] font-semibold text-slate-700 mb-1">
                   Vision Model (Worker Proxy)
                 </label>
-                <select
+                <MazeSelect
                   value={selectedModelKey}
                   onChange={(e) => setSelectedModelKey(e.target.value)}
                   disabled={extracting || isReadOnlyRole}
@@ -760,7 +761,7 @@ export const DocumentIntelligenceConsole: React.FC<DocumentIntelligenceConsolePr
                       {opt.label} ({configuredProviders[opt.provider] ? 'Proxy Ready' : 'BYOK / Key Needed'})
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
                 <p className="text-[11px] text-slate-500 mt-1">{selectedModelOption.description}</p>
               </div>
 
@@ -1065,7 +1066,7 @@ export const DocumentIntelligenceConsole: React.FC<DocumentIntelligenceConsolePr
                           <label className="text-[11px] font-semibold text-slate-700">Currency</label>
                           <ConfidenceBadge conf={fieldConf.currency} />
                         </div>
-                        <select
+                        <MazeSelect
                           value={draftForm.currency}
                           disabled={!isEditableDraft}
                           onChange={(e) =>
@@ -1080,7 +1081,7 @@ export const DocumentIntelligenceConsole: React.FC<DocumentIntelligenceConsolePr
                               {c}
                             </option>
                           ))}
-                        </select>
+                        </MazeSelect>
                       </div>
 
                       <div>
@@ -1088,7 +1089,7 @@ export const DocumentIntelligenceConsole: React.FC<DocumentIntelligenceConsolePr
                           <label className="text-[11px] font-semibold text-slate-700">Tax Code</label>
                           <ConfidenceBadge conf={fieldConf.tax_ty_cd} />
                         </div>
-                        <select
+                        <MazeSelect
                           value={draftForm.tax_ty_cd}
                           disabled={!isEditableDraft}
                           onChange={(e) =>
@@ -1101,7 +1102,7 @@ export const DocumentIntelligenceConsole: React.FC<DocumentIntelligenceConsolePr
                               {t.label}
                             </option>
                           ))}
-                        </select>
+                        </MazeSelect>
                       </div>
 
                       <div>
@@ -1109,7 +1110,7 @@ export const DocumentIntelligenceConsole: React.FC<DocumentIntelligenceConsolePr
                           <label className="text-[11px] font-semibold text-slate-700">Method</label>
                           <ConfidenceBadge conf={fieldConf.payment_method} />
                         </div>
-                        <select
+                        <MazeSelect
                           value={draftForm.payment_method}
                           disabled={!isEditableDraft}
                           onChange={(e) =>
@@ -1122,7 +1123,7 @@ export const DocumentIntelligenceConsole: React.FC<DocumentIntelligenceConsolePr
                               {m}
                             </option>
                           ))}
-                        </select>
+                        </MazeSelect>
                       </div>
                     </div>
 
@@ -1132,7 +1133,7 @@ export const DocumentIntelligenceConsole: React.FC<DocumentIntelligenceConsolePr
                           Debit Account (Expense/Asset)
                         </label>
                         {postableCoa.length > 0 ? (
-                          <select
+                          <MazeSelect
                             value={draftForm.default_account_code}
                             disabled={!isEditableDraft}
                             onChange={(e) =>
@@ -1147,7 +1148,7 @@ export const DocumentIntelligenceConsole: React.FC<DocumentIntelligenceConsolePr
                                 {a.account_code} · {a.name}
                               </option>
                             ))}
-                          </select>
+                          </MazeSelect>
                         ) : (
                           <input
                             type="text"
@@ -1167,7 +1168,7 @@ export const DocumentIntelligenceConsole: React.FC<DocumentIntelligenceConsolePr
                           Credit Account (AP / Bank / Cash)
                         </label>
                         {postableCoa.length > 0 ? (
-                          <select
+                          <MazeSelect
                             value={draftForm.counterpart_account_code}
                             disabled={!isEditableDraft}
                             onChange={(e) =>
@@ -1182,7 +1183,7 @@ export const DocumentIntelligenceConsole: React.FC<DocumentIntelligenceConsolePr
                                 {a.account_code} · {a.name}
                               </option>
                             ))}
-                          </select>
+                          </MazeSelect>
                         ) : (
                           <input
                             type="text"
@@ -1433,7 +1434,7 @@ export const DocumentIntelligenceConsole: React.FC<DocumentIntelligenceConsolePr
                                     />
                                   </td>
                                   <td className="px-2 py-1.5">
-                                    <select
+                                    <MazeSelect
                                       value={ln.tax_ty_cd}
                                       disabled={!isEditableDraft}
                                       onChange={(e) =>
@@ -1446,7 +1447,7 @@ export const DocumentIntelligenceConsole: React.FC<DocumentIntelligenceConsolePr
                                           {t.code}
                                         </option>
                                       ))}
-                                    </select>
+                                    </MazeSelect>
                                   </td>
                                   <td className="px-2 py-1.5">
                                     <input
@@ -1771,7 +1772,7 @@ export const DocumentIntelligenceConsole: React.FC<DocumentIntelligenceConsolePr
         <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h4 className="text-sm font-bold text-slate-900">Scanned Documents</h4>
-            <select
+            <MazeSelect
               value={queueStatusFilter}
               onChange={(e) => setQueueStatusFilter(e.target.value)}
               className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
@@ -1781,7 +1782,7 @@ export const DocumentIntelligenceConsole: React.FC<DocumentIntelligenceConsolePr
               <option value="APPROVED">APPROVED (Draft Created)</option>
               <option value="POSTED">POSTED (In GL)</option>
               <option value="REJECTED">REJECTED</option>
-            </select>
+            </MazeSelect>
           </div>
 
           <div className="overflow-x-auto border border-slate-200 rounded-lg">
@@ -1863,7 +1864,7 @@ export const DocumentIntelligenceConsole: React.FC<DocumentIntelligenceConsolePr
                   field confidence and flag error-prone fields.
                 </p>
               </div>
-              <select
+              <MazeSelect
                 value={accuracyDocTypeFilter}
                 onChange={(e) => setAccuracyDocTypeFilter(e.target.value)}
                 className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs"
@@ -1874,7 +1875,7 @@ export const DocumentIntelligenceConsole: React.FC<DocumentIntelligenceConsolePr
                     {DOC_TYPE_LABELS[dt]}
                   </option>
                 ))}
-              </select>
+              </MazeSelect>
             </div>
 
             <div className="overflow-x-auto border border-slate-200 rounded-lg">
