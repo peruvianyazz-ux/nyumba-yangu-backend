@@ -5,7 +5,7 @@ import { BUSINESS_VERTICALS } from '../businessVerticals.ts';
  * Maze's standard categories. This file is the source a platform admin publishes into the database.
  * A category ID is permanent: rename the label freely, never change or reuse the ID.
  */
-export const GLOBAL_TAXONOMY_VERSION = 'v1';
+export const GLOBAL_TAXONOMY_VERSION = 'v2';
 
 /** [category_id, parent_id, vertical_id, name, sort_order, item_type_hint, regulatory_group] */
 export type CategoryRow = [string, string | null, string, string, number, string | null, string | null];
