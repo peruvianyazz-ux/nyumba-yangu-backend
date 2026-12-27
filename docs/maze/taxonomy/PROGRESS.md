@@ -60,3 +60,12 @@ Next step: get explicit approval to build, then release 1 of the batch 3 plan (c
 - Limits: suggestions match English category names and aliases only; no match or a tie gives no suggestion.
 - Recovery: redeploy the previous Worker.
 - Waiting for owner merge approval.
+
+## Release 6: reports by category (27 Dec 2026)
+- Release 5 above is merged (PR 320).
+- Branch feat/taxonomy-reports. No migration, no new routes. Summary has sales and purchases by category for the chosen dates, with CSV download. New purchases now save their category, as sales already did.
+- Each record keeps the category it was saved with; returns use their sale's. Earlier records are not back-filled and show as No category.
+- Differences from the plan: no database columns for purchase categories (they are kept on the purchase record, where the app reads it). B2B order lines and supplier attribution are not built.
+- Limits: the report covers the records the Summary already holds. An offline sale gets the category the product has when it syncs.
+- Recovery: redeploy the previous Worker.
+- Waiting for owner merge approval.

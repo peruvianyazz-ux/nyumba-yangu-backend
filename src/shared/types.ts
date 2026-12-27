@@ -534,6 +534,9 @@ export type VendorExpenseMode =
   | 'event_expense';
 
 export interface VendorRestockPurchase {
+  /** The product's category when the purchase was recorded. */
+  category_id?: string;
+  category_name?: string;
   id: string;
   sku_id?: string;
   item_name: string;

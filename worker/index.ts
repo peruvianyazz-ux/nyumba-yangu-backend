@@ -2024,32 +2024,39 @@ async function touchVendorStateVersionEdge(db: D1Database, uid: string): Promise
   return nextStamp;
 }
 
-/** Record each new sale's category. Never stops a sale from being saved. */
-async function stampSaleCategories(
+/** Record each new sale's and purchase's category. Never stops a record from being saved. */
+async function stampRecordCategories(
   db: D1Database,
   uid: string,
-  sales: VendorSale[],
-  knownSaleIds: Set<string>
+  state: VendorStateDoc,
+  knownSaleIds: Set<string>,
+  knownRestockIds: Set<string>
 ): Promise<void> {
-  const added = sales.filter((sale) => !knownSaleIds.has(sale.id));
-  if (added.length === 0) return;
+  const addedSales = state.sales.filter((sale) => !knownSaleIds.has(sale.id));
+  const addedRestocks = state.restocks.filter((restock) => !knownRestockIds.has(restock.id));
+  if (addedSales.length === 0 && addedRestocks.length === 0) return;
   try {
     const rows = await shelfCategories({ DB: db } as Env, [uid]);
     const bySku = new Map(rows.map((row) => [row.sku_id, row]));
-    const byId = new Map(sales.map((sale) => [sale.id, sale]));
-    for (const sale of added) {
+    const byId = new Map(state.sales.map((sale) => [sale.id, sale]));
+    const stamp = (record: { category_id?: string; category_name?: string }, categoryId?: string, name?: string) => {
+      delete record.category_id;
+      delete record.category_name;
+      if (categoryId) record.category_id = categoryId;
+      if (name) record.category_name = name;
+    };
+    for (const sale of addedSales) {
       // A return keeps the category of the sale it reverses.
       const original = sale.credit_note_of_sale_id ? byId.get(sale.credit_note_of_sale_id) : undefined;
       const current = sale.credit_note_of_sale_id ? undefined : bySku.get(sale.sku_id);
-      const categoryId = original?.category_id ?? current?.category_id;
-      const categoryName = original?.category_name ?? current?.name;
-      delete sale.category_id;
-      delete sale.category_name;
-      if (categoryId) sale.category_id = categoryId;
-      if (categoryName) sale.category_name = categoryName;
+      stamp(sale, original?.category_id ?? current?.category_id, original?.category_name ?? current?.name);
+    }
+    for (const restock of addedRestocks) {
+      const current = restock.sku_id ? bySku.get(restock.sku_id) : undefined;
+      stamp(restock, current?.category_id, current?.name);
     }
   } catch (err) {
-    console.warn('Sale category not recorded', err);
+    console.warn('Record category not saved', err);
   }
 }
 
@@ -2073,6 +2080,7 @@ async function mutateVendorStateEdge<T>(
     const prevUpdated = useInitialSnapshot ? initialSnapshot.version : row?.updated ?? null;
     const state = useInitialSnapshot ? initialSnapshot.state : parseVendorStateDoc(row?.payload);
     const knownSaleIds = new Set(state.sales.map((sale) => sale.id));
+    const knownRestockIds = new Set(state.restocks.map((restock) => restock.id));
     let mutation: { changed: boolean; result: T };
     try {
       mutation = fn(state);
@@ -2103,7 +2111,7 @@ async function mutateVendorStateEdge<T>(
       return { state, result, version: prevUpdated };
     }
     const trimmed = trimVendorStateDoc(state);
-    await stampSaleCategories(db, uid, trimmed.sales, knownSaleIds);
+    await stampRecordCategories(db, uid, trimmed, knownSaleIds, knownRestockIds);
     const encoded = encodeZ(trimmed);
     const nextStamp = nextVendorStateStamp(prevUpdated);
 
