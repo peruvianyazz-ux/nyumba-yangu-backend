@@ -1072,6 +1072,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const [brandsOpen, setBrandsOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [stockDepartment, setStockDepartment] = useState('');
+  const [stockCategory, setStockCategory] = useState('');
   const [tillDepartment, setTillDepartment] = useState('');
   const { bySku: categoryBySku, assign: assignCategory } = useProductCategories(session.token, session.username);
   const { data: categoryList } = useCategories(session.token, session.username);
@@ -7404,6 +7405,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       }
       const filed = categoryBySku.get(s.id);
       if (!matchesDepartment(filed?.department, stockDepartment)) return false;
+      if (stockCategory && filed?.name !== stockCategory) return false;
       if (!q) return true;
       return (
         Boolean(filed && `${filed.department} ${filed.name}`.toLowerCase().includes(q)) ||
@@ -7414,7 +7416,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         s.barcode.toLowerCase().includes(q)
       );
     });
-  }, [lowStockOnly, skuDrafts, skuFilter, categoryBySku, stockDepartment]);
+  }, [lowStockOnly, skuDrafts, skuFilter, categoryBySku, stockDepartment, stockCategory]);
 
   const filteredListings = useMemo(() => {
     const q = marketSearch.trim().toLowerCase();
@@ -11351,8 +11353,18 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       <CategoryChips
                         departments={skuDrafts.map((s) => categoryBySku.get(s.id)?.department)}
                         value={stockDepartment}
-                        onChange={setStockDepartment}
+                        onChange={(value) => { setStockDepartment(value); setStockCategory(''); }}
                       />
+                      {stockDepartment && (
+                        <CategoryChips
+                          departments={skuDrafts
+                            .map((s) => categoryBySku.get(s.id))
+                            .filter((category) => category?.department === stockDepartment)
+                            .map((category) => category!.name)}
+                          value={stockCategory}
+                          onChange={setStockCategory}
+                        />
+                      )}
                     </div>
                   </div>
 
