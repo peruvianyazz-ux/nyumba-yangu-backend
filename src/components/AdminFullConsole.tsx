@@ -1,3 +1,4 @@
+import { MazeSelect } from './MazeSelect.tsx';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PasswordInput } from './ui/PasswordInput.tsx';
 import { BrandRequestsPanel } from './taxonomy/BrandRequestsPanel.tsx';
@@ -1383,7 +1384,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                     Select any registered business to inspect effective-dated regulatory rules, verify rule rows, or review audit history.
                   </p>
                 </div>
-                <select
+                <MazeSelect
                   value={complianceTargetUid}
                   onChange={(e) => setComplianceTargetUid(e.target.value)}
                   className="px-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold text-slate-800"
@@ -1394,7 +1395,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                       {v.shop_name} (@{v.username} · {v.business_type})
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
               {(() => {
                 const targetVendor = (deepSummary?.vendors || []).find(
@@ -1427,7 +1428,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                     Inspect incremental rollups and ML forecasts for any business, or manage platform-wide (`*`) scoped API keys for GitHub Actions.
                   </p>
                 </div>
-                <select
+                <MazeSelect
                   value={analyticsTargetUid}
                   onChange={(e) => setAnalyticsTargetUid(e.target.value)}
                   className="px-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold text-slate-800"
@@ -1439,7 +1440,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                       {v.shop_name} (@{v.username} · {v.business_type})
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
               {(() => {
                 const targetVendor = (deepSummary?.vendors || []).find(
@@ -1476,7 +1477,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                     Manage partner onboarding, CSV/JSON/XML catalogue feeds, R2 image sync, signed click tracking, postbacks, monthly statement reconciliation, and ERP commission accruals/receipts.
                   </p>
                 </div>
-                <select
+                <MazeSelect
                   value={partnerTargetUid}
                   onChange={(e) => setPartnerTargetUid(e.target.value)}
                   className="px-3 py-2 rounded-xl border border-slate-300 bg-white font-semibold text-slate-800"
@@ -1487,7 +1488,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                       {v.shop_name} (@{v.username} · {v.business_type})
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
               {(() => {
                 const targetVendor = (deepSummary?.vendors || []).find(
@@ -2086,7 +2087,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
 
                   <div>
                     <label className="block text-[11px] font-semibold text-slate-600 mb-1">Plan</label>
-                    <select
+                    <MazeSelect
                       value={directTier}
                       onChange={(e) => setDirectTier(e.target.value as SubscriptionTierId)}
                       className="w-full min-h-[38px] rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
@@ -2096,24 +2097,24 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                           {pricingDraft.subscription_tiers[t].label}
                         </option>
                       ))}
-                    </select>
+                    </MazeSelect>
                   </div>
 
                   <div>
                     <label className="block text-[11px] font-semibold text-slate-600 mb-1">Cycle</label>
-                    <select
+                    <MazeSelect
                       value={directBilling}
                       onChange={(e) => setDirectBilling(e.target.value as 'monthly' | 'annual')}
                       className="w-full min-h-[38px] rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
                     >
                       <option value="monthly">Monthly</option>
                       <option value="annual">Annual</option>
-                    </select>
+                    </MazeSelect>
                   </div>
 
                   <div>
                     <label className="block text-[11px] font-semibold text-slate-600 mb-1">Method</label>
-                    <select
+                    <MazeSelect
                       value={directMethod}
                       onChange={(e) => setDirectMethod(e.target.value as SubscriptionPaymentMethod)}
                       className="w-full min-h-[38px] rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
@@ -2122,7 +2123,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                       <option value="mpesa_manual">M-Pesa Till / Paybill</option>
                       <option value="bank_transfer">Bank Transfer / EFT</option>
                       <option value="card">Card / PDQ</option>
-                    </select>
+                    </MazeSelect>
                   </div>
 
                   <div>
@@ -2196,7 +2197,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
-                    <select
+                    <MazeSelect
                       value={payMethodFilter}
                       onChange={(e) => setPayMethodFilter(e.target.value as 'all' | SubscriptionPaymentMethod)}
                       className="min-h-[34px] rounded-xl border border-slate-300 bg-white px-2.5 py-1 text-xs"
@@ -2207,7 +2208,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                       <option value="mpesa_manual">Manual M-Pesa</option>
                       <option value="bank_transfer">Bank Transfer</option>
                       <option value="card">Card</option>
-                    </select>
+                    </MazeSelect>
                     <SearchWidget
                       variant="merchant"
                       mode="inline"
@@ -2906,7 +2907,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                           <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">
                             Daraja Environment
                           </label>
-                          <select
+                          <MazeSelect
                             value={draft.env}
                             onChange={(e) =>
                               setStkDrafts((prev) => ({
@@ -2918,13 +2919,13 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                           >
                             <option value="sandbox">Sandbox (Testing)</option>
                             <option value="production">Production (Live KES)</option>
-                          </select>
+                          </MazeSelect>
                         </div>
                         <div>
                           <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">
                             Channel Type
                           </label>
-                          <select
+                          <MazeSelect
                             value={draft.shortcode_type}
                             onChange={(e) =>
                               setStkDrafts((prev) => ({
@@ -2939,7 +2940,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                           >
                             <option value="paybill">Paybill (CustomerPayBillOnline)</option>
                             <option value="till">Buy Goods Till (CustomerBuyGoodsOnline)</option>
-                          </select>
+                          </MazeSelect>
                         </div>
                         <div>
                           <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">
@@ -3184,7 +3185,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
-                  <select
+                  <MazeSelect
                     value={vendorVerticalFilter}
                     onChange={(e) => setVendorVerticalFilter(e.target.value)}
                     className="min-h-[34px] rounded-xl border border-slate-300 bg-white px-2.5 py-1 text-xs"
@@ -3195,7 +3196,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                         {vert}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                   <input
                     type="search"
                     value={vendorQuery}
@@ -3336,7 +3337,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                                 <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                                   Comp Free Higher Tier
                                 </label>
-                                <select
+                                <MazeSelect
                                   value={overrideTier}
                                   onChange={(e) =>
                                     setOverrideTier(e.target.value as SubscriptionTierId | 'none')
@@ -3348,7 +3349,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                                   <option value="growth">Comp: Growth Tier</option>
                                   <option value="business">Comp: Business Tier</option>
                                   <option value="enterprise">Comp: Enterprise Tier</option>
-                                </select>
+                                </MazeSelect>
                               </div>
                               <div>
                                 <label className="block text-[11px] font-semibold text-slate-600 mb-1">
@@ -4029,7 +4030,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                       <label className="block text-xs font-semibold text-slate-700 mb-1">
                         Media Storage Adapter
                       </label>
-                      <select
+                      <MazeSelect
                         value={policyDraft.storage_mode || 'd1_inline_webp'}
                         onChange={(e) =>
                           setPolicyDraft((s) => ({
@@ -4045,7 +4046,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                         <option value="cloudflare_r2">
                           Cloudflare R2 Bucket Storage
                         </option>
-                      </select>
+                      </MazeSelect>
                       <p className="text-[11px] text-slate-500 mt-1">
                         Zero-Card mode stores deduplicated WebP images inside D1/KV with zero R2 billing card required.
                       </p>

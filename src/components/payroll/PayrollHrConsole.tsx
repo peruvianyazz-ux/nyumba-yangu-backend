@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -380,7 +381,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                     onChange={(e) => setEmpTitle(e.target.value)}
                     className="px-3 py-2 rounded-lg border border-slate-200"
                   />
-                  <select
+                  <MazeSelect
                     value={empType}
                     onChange={(e) => setEmpType(e.target.value)}
                     className="px-3 py-2 rounded-lg border border-slate-200 bg-white"
@@ -389,8 +390,8 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                     <option value="CONTRACT">Contract</option>
                     <option value="CASUAL">Casual</option>
                     <option value="INTERN">Intern</option>
-                  </select>
-                  <select
+                  </MazeSelect>
+                  <MazeSelect
                     value={empPayMethod}
                     onChange={(e) => setEmpPayMethod(e.target.value)}
                     className="px-3 py-2 rounded-lg border border-slate-200 bg-white"
@@ -398,7 +399,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                     <option value="MPESA">M-Pesa</option>
                     <option value="BANK">Bank Transfer</option>
                     <option value="CASH">Cash</option>
-                  </select>
+                  </MazeSelect>
                   <input
                     placeholder="KRA PIN (optional)"
                     value={empKraPin}
@@ -429,14 +430,14 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                     onChange={(e) => setEmpPhone(e.target.value)}
                     className="px-3 py-2 rounded-lg border border-slate-200"
                   />
-                  <select
+                  <MazeSelect
                     value={empVerifyStatus}
                     onChange={(e) => setEmpVerifyStatus(e.target.value as PayrollVerificationStatus)}
                     className="px-3 py-2 rounded-lg border border-slate-200 bg-white"
                   >
                     <option value="NEEDS_VERIFICATION">NEEDS_VERIFICATION</option>
                     <option value="VERIFIED">VERIFIED</option>
-                  </select>
+                  </MazeSelect>
                 </div>
                 <button
                   type="submit"
@@ -470,7 +471,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
               >
                 <h4 className="text-sm font-bold text-slate-900">Assign Employment Contract</h4>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-                  <select
+                  <MazeSelect
                     required
                     value={ctrEmpId}
                     onChange={(e) => setCtrEmpId(e.target.value)}
@@ -482,7 +483,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                         {emp.employee_code} · {emp.full_name}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                   <label className="space-y-1">
                     <span className="text-slate-500">Start Date</span>
                     <input
@@ -663,7 +664,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                 }}
                 className="grid grid-cols-1 md:grid-cols-5 gap-2.5 text-xs"
               >
-                <select
+                <MazeSelect
                   required
                   value={pcrEmpId}
                   onChange={(e) => {
@@ -679,8 +680,8 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                       {emp.full_name}
                     </option>
                   ))}
-                </select>
-                <select
+                </MazeSelect>
+                <MazeSelect
                   required
                   value={pcrCtrId}
                   onChange={(e) => setPcrCtrId(e.target.value)}
@@ -694,7 +695,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                         {c.contract_no} ({fmtMinorKes(c.basic_salary_minor)})
                       </option>
                     ))}
-                </select>
+                </MazeSelect>
                 <input
                   type="number"
                   min="0"
@@ -832,14 +833,14 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                     onChange={(e) => setLvTypeDays(e.target.value)}
                     className="px-3 py-2 rounded-lg border border-slate-200 font-mono"
                   />
-                  <select
+                  <MazeSelect
                     value={lvTypeStatus}
                     onChange={(e) => setLvTypeStatus(e.target.value as PayrollVerificationStatus)}
                     className="px-3 py-2 rounded-lg border border-slate-200 bg-white"
                   >
                     <option value="VERIFIED">VERIFIED</option>
                     <option value="NEEDS_VERIFICATION">NEEDS_VERIFICATION</option>
-                  </select>
+                  </MazeSelect>
                 </div>
                 <label className="flex items-center gap-2 text-xs text-slate-700">
                   <input
@@ -880,7 +881,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
               >
                 <h4 className="text-sm font-bold text-slate-900">Submit Leave Request</h4>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-                  <select
+                  <MazeSelect
                     required
                     value={lvReqEmpId}
                     onChange={(e) => setLvReqEmpId(e.target.value)}
@@ -892,8 +893,8 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                         {emp.full_name}
                       </option>
                     ))}
-                  </select>
-                  <select
+                  </MazeSelect>
+                  <MazeSelect
                     required
                     value={lvReqTypeId}
                     onChange={(e) => setLvReqTypeId(e.target.value)}
@@ -905,7 +906,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                         {lt.name} ({lt.is_paid ? 'Paid' : 'Unpaid'})
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                   <input
                     type="date"
                     value={lvReqStart}
@@ -963,7 +964,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                   }}
                   className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 text-xs"
                 >
-                  <select
+                  <MazeSelect
                     value={lvBalEmpId}
                     onChange={(e) => setLvBalEmpId(e.target.value)}
                     className="px-2 py-1.5 rounded border border-slate-200 bg-white"
@@ -973,8 +974,8 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                         {emp.full_name}
                       </option>
                     ))}
-                  </select>
-                  <select
+                  </MazeSelect>
+                  <MazeSelect
                     value={lvBalTypeId}
                     onChange={(e) => setLvBalTypeId(e.target.value)}
                     className="px-2 py-1.5 rounded border border-slate-200 bg-white"
@@ -984,7 +985,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                         {lt.code}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                   <input
                     type="number"
                     min="0"
@@ -1138,7 +1139,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                 }}
                 className="grid grid-cols-2 md:grid-cols-6 gap-2.5 text-xs"
               >
-                <select
+                <MazeSelect
                   required
                   value={attEmpId}
                   onChange={(e) => setAttEmpId(e.target.value)}
@@ -1150,7 +1151,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                       {emp.full_name}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
                 <input
                   type="date"
                   value={attDate}
@@ -1173,7 +1174,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                   onChange={(e) => setAttOtMins(e.target.value)}
                   className="px-3 py-2 rounded-lg border border-slate-200 font-mono"
                 />
-                <select
+                <MazeSelect
                   value={attStatus}
                   onChange={(e) => setAttStatus(e.target.value)}
                   className="px-3 py-2 rounded-lg border border-slate-200 bg-white"
@@ -1184,7 +1185,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                   <option value="LEAVE_UNPAID">LEAVE_UNPAID</option>
                   <option value="ABSENT">ABSENT</option>
                   <option value="HOLIDAY">HOLIDAY</option>
-                </select>
+                </MazeSelect>
                 <button
                   type="submit"
                   disabled={busy || !attEmpId}
@@ -1259,7 +1260,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                   Update Effective-Dated Statutory Rule
                 </h4>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-                  <select
+                  <MazeSelect
                     value={statCode}
                     onChange={(e) => {
                       const code = e.target.value;
@@ -1291,7 +1292,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                     <option value="PAYE_PERSONAL_RELIEF">PAYE_PERSONAL_RELIEF</option>
                     <option value="PAYE_INSURANCE_RELIEF">PAYE_INSURANCE_RELIEF</option>
                     <option value="PAYE_HOUSING_LEVY_RELIEF">PAYE_HOUSING_LEVY_RELIEF</option>
-                  </select>
+                  </MazeSelect>
                   <input
                     required
                     placeholder="Rule Name"
@@ -1371,14 +1372,14 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                   </label>
                   <label className="space-y-1">
                     <span className="text-slate-500">Verification</span>
-                    <select
+                    <MazeSelect
                       value={statVerify}
                       onChange={(e) => setStatVerify(e.target.value as PayrollVerificationStatus)}
                       className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white"
                     >
                       <option value="NEEDS_VERIFICATION">NEEDS_VERIFICATION</option>
                       <option value="VERIFIED">VERIFIED</option>
-                    </select>
+                    </MazeSelect>
                   </label>
                 </div>
                 <label className="flex items-center gap-2 text-xs text-slate-700">
@@ -1441,14 +1442,14 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                     onChange={(e) => setBandFrom(e.target.value)}
                     className="px-3 py-2 rounded-lg border border-slate-200"
                   />
-                  <select
+                  <MazeSelect
                     value={bandVerify}
                     onChange={(e) => setBandVerify(e.target.value as PayrollVerificationStatus)}
                     className="px-3 py-2 rounded-lg border border-slate-200 bg-white"
                   >
                     <option value="NEEDS_VERIFICATION">NEEDS_VERIFICATION</option>
                     <option value="VERIFIED">VERIFIED</option>
-                  </select>
+                  </MazeSelect>
                 </div>
                 <textarea
                   rows={5}
@@ -1555,7 +1556,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                     onChange={(e) => setDedName(e.target.value)}
                     className="px-3 py-2 rounded-lg border border-slate-200"
                   />
-                  <select
+                  <MazeSelect
                     value={dedCategory}
                     onChange={(e) => setDedCategory(e.target.value)}
                     className="px-3 py-2 rounded-lg border border-slate-200 bg-white"
@@ -1566,7 +1567,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                     <option value="WELFARE">WELFARE</option>
                     <option value="UNION">UNION</option>
                     <option value="OTHER">OTHER</option>
-                  </select>
+                  </MazeSelect>
                   <input
                     type="number"
                     min="0"
@@ -1599,7 +1600,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                   }}
                   className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs"
                 >
-                  <select
+                  <MazeSelect
                     required
                     value={dedAssignEmpId}
                     onChange={(e) => setDedAssignEmpId(e.target.value)}
@@ -1611,8 +1612,8 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                         {emp.full_name}
                       </option>
                     ))}
-                  </select>
-                  <select
+                  </MazeSelect>
+                  <MazeSelect
                     required
                     value={dedAssignTypeId}
                     onChange={(e) => setDedAssignTypeId(e.target.value)}
@@ -1624,7 +1625,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                         {dt.name}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                   <input
                     type="number"
                     min="0"
@@ -1723,7 +1724,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
 
             <div className="flex items-center gap-2 text-xs">
               <span className="text-slate-600">Disbursement Account:</span>
-              <select
+              <MazeSelect
                 value={settlementAccount}
                 onChange={(e) => setSettlementAccount(e.target.value as '1030' | '1020' | '1010')}
                 className="px-2.5 py-1.5 rounded border border-slate-200 bg-white font-mono"
@@ -1731,7 +1732,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                 <option value="1030">1030 Bank Account</option>
                 <option value="1020">1020 M-Pesa Till/Paybill</option>
                 <option value="1010">1010 Cash Drawer</option>
-              </select>
+              </MazeSelect>
             </div>
 
             <div className="overflow-x-auto">
@@ -1888,7 +1889,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                 }}
                 className="grid grid-cols-2 md:grid-cols-6 gap-2.5 text-xs"
               >
-                <select
+                <MazeSelect
                   required
                   value={loanEmpId}
                   onChange={(e) => setLoanEmpId(e.target.value)}
@@ -1900,15 +1901,15 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                       {emp.full_name}
                     </option>
                   ))}
-                </select>
-                <select
+                </MazeSelect>
+                <MazeSelect
                   value={loanType}
                   onChange={(e) => setLoanType(e.target.value as 'SALARY_ADVANCE' | 'STAFF_LOAN')}
                   className="px-3 py-2 rounded-lg border border-slate-200 bg-white"
                 >
                   <option value="SALARY_ADVANCE">Salary Advance</option>
                   <option value="STAFF_LOAN">Staff Loan</option>
-                </select>
+                </MazeSelect>
                 <input
                   type="number"
                   min="1"
@@ -1925,7 +1926,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                   onChange={(e) => setLoanInstKes(e.target.value)}
                   className="px-3 py-2 rounded-lg border border-slate-200 font-mono"
                 />
-                <select
+                <MazeSelect
                   value={loanDisbAcct}
                   onChange={(e) => setLoanDisbAcct(e.target.value)}
                   className="px-3 py-2 rounded-lg border border-slate-200 bg-white font-mono"
@@ -1933,7 +1934,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                   <option value="1020">1020 M-Pesa</option>
                   <option value="1030">1030 Bank</option>
                   <option value="1010">1010 Cash</option>
-                </select>
+                </MazeSelect>
                 <button
                   type="submit"
                   disabled={busy || !loanEmpId}
@@ -1979,7 +1980,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                 Statutory Return Export Files ({periodYm})
               </h4>
               <div className="flex flex-wrap items-center gap-2 text-xs">
-                <select
+                <MazeSelect
                   value={returnType}
                   onChange={(e) => setReturnType(e.target.value as StatutoryReturnType)}
                   className="px-3 py-2 rounded-lg border border-slate-200 bg-white"
@@ -1989,7 +1990,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                   <option value="SHIF">SHIF Return</option>
                   <option value="HOUSING_LEVY">Housing Levy</option>
                   <option value="NITA">NITA Training Levy</option>
-                </select>
+                </MazeSelect>
                 <button
                   type="button"
                   disabled={busy}
@@ -2037,7 +2038,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
             <div className="rounded-xl border border-slate-200 bg-white p-5 space-y-3">
               <h4 className="text-sm font-bold text-slate-900">P9 Annual Tax Deduction Card</h4>
               <div className="flex flex-wrap items-center gap-2 text-xs">
-                <select
+                <MazeSelect
                   value={p9EmpId}
                   onChange={(e) => setP9EmpId(e.target.value)}
                   className="px-3 py-2 rounded-lg border border-slate-200 bg-white"
@@ -2048,7 +2049,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                       {emp.full_name}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
                 <input
                   type="number"
                   value={p9Year}

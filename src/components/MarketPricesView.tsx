@@ -1,3 +1,4 @@
+import { MazeSelect } from './MazeSelect.tsx';
 import { CategoryChips } from './taxonomy/CategoryChips.tsx';
 import { matchesDepartment } from '../shared/taxonomy/browse.ts';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -1766,7 +1767,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
             <div className="hidden md:flex items-center gap-2.5">
               <div className="inline-flex items-center rounded-lg bg-[var(--maze-surface)] text-[var(--maze-text)] px-2.5 h-10 shrink-0 border border-[var(--maze-border)]">
                 <MapPin className="w-3.5 h-3.5 text-[var(--maze-text-muted)] mr-1.5 shrink-0" />
-                <select
+                <MazeSelect
                   value={countyFilter}
                   onChange={(e) => {
                     setCountyFilter(e.target.value);
@@ -1780,11 +1781,11 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                       {c === 'All' ? 'All Counties' : c}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
 
               <div className="inline-flex items-center rounded-lg bg-[var(--maze-surface)] text-[var(--maze-text)] px-2.5 h-10 shrink-0 border border-[#A3A3A3]/40">
-                <select
+                <MazeSelect
                   value={townFilter}
                   onChange={(e) => setTownFilter(e.target.value)}
                   aria-label="Filter vendor prices by town"
@@ -1796,7 +1797,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                       {t}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
 
               <div className="flex-1 min-w-0" aria-hidden="true" />
@@ -1846,7 +1847,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
 
                 <label className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-[var(--maze-surface)]/95 text-[var(--maze-text)] text-xs font-semibold min-w-0">
                   <MapPin className="w-3 h-3 text-[var(--maze-accent)] min-w-0" />
-                  <select
+                  <MazeSelect
                     value={countyFilter}
                     onChange={(e) => {
                       setCountyFilter(e.target.value);
@@ -1860,11 +1861,11 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                         {c === 'All' ? 'All Counties' : c}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </label>
 
                 <label className="inline-flex items-center px-2.5 py-1.5 rounded-full bg-[var(--maze-surface)]/95 text-[var(--maze-text)] text-xs font-semibold min-w-0">
-                  <select
+                  <MazeSelect
                     value={townFilter}
                     onChange={(e) => setTownFilter(e.target.value)}
                     aria-label="Filter vendor prices by town"
@@ -1876,7 +1877,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                         {t}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </label>
 
                 <button
@@ -1973,7 +1974,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                   {consumerLocation ? 'Area' : 'Set Area'}
                 </button>
                 {openTrips.length > 0 && onAddToTrip && (
-                  <select
+                  <MazeSelect
                     value={defaultTripId}
                     onChange={(e) => setSelectedTripId(e.target.value)}
                     aria-label="Target trip for quick add"
@@ -1984,7 +1985,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                         {t.title}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 )}
                 <button
                   type="button"
@@ -2021,7 +2022,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
 
             {manualLocOpen && (
               <div className="pt-2 border-t border-[var(--maze-border)] flex flex-wrap items-center gap-2">
-                <select
+                <MazeSelect
                   value={manualCounty}
                   onChange={(e) => {
                     const c = e.target.value;
@@ -2036,7 +2037,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                       {c.name} County
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
                 <LocationSearchSelect
                   value={manualTown}
                   county={manualCounty}
@@ -2069,7 +2070,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
               </span>
               <label className="inline-flex items-center gap-1.5 text-[var(--maze-text-muted)] shrink-0">
                 <span className="text-xs font-medium text-[var(--maze-text-muted)]">Sort by:</span>
-                <select
+                <MazeSelect
                   value={vendorSortBy}
                   onChange={(e) =>
                     setVendorSortBy(
@@ -2087,7 +2088,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                   <option value="lowest_price">Lowest Price</option>
                   <option value="biggest_discount">Biggest Discount</option>
                   <option value="nearest_store">Nearest Store</option>
-                </select>
+                </MazeSelect>
               </label>
             </div>
 
@@ -2490,7 +2491,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                       <div className="inline-flex items-center gap-1.5 text-[11px] text-[var(--maze-text-muted)]">
                         <span className="font-semibold hidden sm:inline">1-Click Trip:</span>
                         {openTrips.length > 0 ? (
-                          <select
+                          <MazeSelect
                             value={defaultTripId}
                             onChange={(e) => setSelectedTripId(e.target.value)}
                             aria-label="Target trip for quick add"
@@ -2501,7 +2502,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                                 {t.title}
                               </option>
                             ))}
-                          </select>
+                          </MazeSelect>
                         ) : (
                           <span className="px-2.5 py-1 rounded-[4px] bg-[var(--maze-surface)] border border-[var(--maze-border)] text-[var(--maze-text)] font-semibold whitespace-nowrap">
                             Auto-creates Trip + Fare
@@ -2532,7 +2533,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
 
                 {manualLocOpen && (
                   <div className="pt-2 border-t border-[var(--maze-border)] flex flex-wrap items-center gap-2">
-                    <select
+                    <MazeSelect
                       value={manualCounty}
                       onChange={(e) => {
                         const c = e.target.value;
@@ -2547,7 +2548,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                           {c.name} County
                         </option>
                       ))}
-                    </select>
+                    </MazeSelect>
                     <LocationSearchSelect
                       value={manualTown}
                       county={manualCounty}
@@ -2629,7 +2630,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0 flex-wrap">
-                  <select
+                  <MazeSelect
                     value={countyFilter}
                     onChange={(e) => {
                       setCountyFilter(e.target.value);
@@ -2643,7 +2644,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                         {c === 'All' ? 'All Counties' : c}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </div>
               </div>
 
@@ -2674,7 +2675,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                   </div>
 
                   <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-                    <select
+                    <MazeSelect
                       value={routeOriginCounty}
                       onChange={(e) => {
                         setRouteOriginCounty(e.target.value);
@@ -2688,7 +2689,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                           From: {c.name}
                         </option>
                       ))}
-                    </select>
+                    </MazeSelect>
                     <LocationSearchSelect
                       value={routeOriginTown}
                       county={routeOriginCounty}
@@ -2700,7 +2701,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                       ariaLabel="Origin Town"
                       placeholder="From town / stage..."
                     />
-                    <select
+                    <MazeSelect
                       value={routeDestCounty}
                       onChange={(e) => {
                         setRouteDestCounty(e.target.value);
@@ -2714,7 +2715,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                           To: {c.name}
                         </option>
                       ))}
-                    </select>
+                    </MazeSelect>
                     <LocationSearchSelect
                       value={routeDestTown}
                       county={routeDestCounty}
@@ -2726,7 +2727,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                       ariaLabel="Destination Town"
                       placeholder="To town / stage..."
                     />
-                    <select
+                    <MazeSelect
                       value={routeMode}
                       onChange={(e) => setRouteMode(e.target.value as TransportMode | '')}
                       aria-label="Transport Mode"
@@ -2738,7 +2739,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                       <option value="shuttle">Shuttle</option>
                       <option value="sgr">SGR Train</option>
                       <option value="boda">Boda Boda</option>
-                    </select>
+                    </MazeSelect>
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--maze-text-muted)]">
@@ -3228,7 +3229,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                                   }
                                   className="w-16 min-h-[36px] rounded-[6px] border border-[var(--maze-border)] bg-[var(--maze-surface)] px-2 text-xs font-mono tabular-nums"
                                 />
-                                <select
+                                <MazeSelect
                                   value={editPriceEntry.unit}
                                   onChange={(e) =>
                                     setEditPriceEntry((s) => (s ? { ...s, unit: e.target.value } : s))
@@ -3240,7 +3241,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                                       {u}
                                     </option>
                                   ))}
-                                </select>
+                                </MazeSelect>
                               </div>
                               <input
                                 type="number"
@@ -3889,7 +3890,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-[var(--maze-text)] mb-1">Unit</label>
-                  <select
+                  <MazeSelect
                     value={shareForm.unit}
                     onChange={(e) => setShareForm((s) => ({ ...s, unit: e.target.value }))}
                     className="w-full min-h-[40px] rounded-[6px] border border-[var(--maze-border)] bg-[var(--maze-surface)] px-2 text-sm"
@@ -3899,7 +3900,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                         {u}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-[var(--maze-text)] mb-1">
@@ -4442,7 +4443,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                 <label className="block text-xs font-semibold text-[var(--maze-text)] mb-1">
                   Removal Reason (Sent privately to author&apos;s Support Chat)
                 </label>
-                <select
+                <MazeSelect
                   value={modModal.reasonPreset}
                   onChange={(e) => setModModal((s) => ({ ...s, reasonPreset: e.target.value }))}
                   className="w-full min-h-[42px] rounded-[6px] border border-[var(--maze-border)] px-3 py-2 text-sm bg-[var(--maze-surface)]"
@@ -4452,7 +4453,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                       {reason}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
 
               <div>
@@ -4789,7 +4790,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                 <label className="block text-xs font-semibold text-[var(--maze-text)] mb-1">
                   Reason for Report
                 </label>
-                <select
+                <MazeSelect
                   value={reportModal.reasonPreset}
                   onChange={(e) => setReportModal((s) => ({ ...s, reasonPreset: e.target.value }))}
                   className="w-full min-h-[42px] rounded-[6px] border border-[var(--maze-border)] px-3 py-2 text-sm bg-[var(--maze-surface)]"
@@ -4799,7 +4800,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                       {reason}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
               <div>
                 <label className="block text-xs font-semibold text-[var(--maze-text)] mb-1">
@@ -4942,7 +4943,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                 </div>
                 <div>
                   <label className="block font-semibold text-[var(--maze-text)] mb-1">Unit</label>
-                  <select
+                  <MazeSelect
                     value={verifyModal.unit}
                     onChange={(e) => setVerifyModal((m) => ({ ...m, unit: e.target.value }))}
                     className="w-full min-h-[40px] rounded-[6px] border border-[var(--maze-border)] px-2.5 text-sm bg-[var(--maze-surface)]"
@@ -4952,11 +4953,11 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                         {u}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </div>
                 <div>
                   <label className="block font-semibold text-[var(--maze-text)] mb-1">Department</label>
-                  <select
+                  <MazeSelect
                     value={verifyModal.department}
                     onChange={(e) => setVerifyModal((m) => ({ ...m, department: e.target.value }))}
                     className="w-full min-h-[40px] rounded-[6px] border border-[var(--maze-border)] px-2.5 text-sm bg-[var(--maze-surface)]"
@@ -4966,7 +4967,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                         {v.shortLabel}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </div>
               </div>
 
@@ -4984,7 +4985,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                 </div>
                 <div>
                   <label className="block font-semibold text-[var(--maze-text)] mb-1">County</label>
-                  <select
+                  <MazeSelect
                     value={verifyModal.county}
                     onChange={(e) => setVerifyModal((m) => ({ ...m, county: e.target.value }))}
                     className="w-full min-h-[40px] rounded-[6px] border border-[var(--maze-border)] px-2.5 text-sm bg-[var(--maze-surface)]"
@@ -4995,7 +4996,7 @@ export const MarketPricesView: React.FC<MarketPricesViewProps> = ({
                         {c.name}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </div>
               </div>
 

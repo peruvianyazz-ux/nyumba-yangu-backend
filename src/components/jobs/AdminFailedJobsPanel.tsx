@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
@@ -177,7 +178,7 @@ export const AdminFailedJobsPanel: React.FC<AdminFailedJobsPanelProps> = ({
       </div>
 
       <div className="bg-white rounded-2xl border border-slate-200 p-3.5 flex flex-wrap items-center gap-2.5">
-        <select
+        <MazeSelect
           value={statusFilter}
           onChange={(e) =>
             setStatusFilter(e.target.value as 'all_failed' | 'dead_letter' | 'failed')
@@ -188,9 +189,9 @@ export const AdminFailedJobsPanel: React.FC<AdminFailedJobsPanelProps> = ({
           <option value="all_failed">All Failed &amp; Dead-Letter</option>
           <option value="dead_letter">Dead-Letter Only</option>
           <option value="failed">Retrying (Failed) Only</option>
-        </select>
+        </MazeSelect>
 
-        <select
+        <MazeSelect
           value={typeFilter}
           onChange={(e) => setTypeFilter(e.target.value as 'all' | JobType)}
           aria-label="Filter by job type"
@@ -202,7 +203,7 @@ export const AdminFailedJobsPanel: React.FC<AdminFailedJobsPanelProps> = ({
               {t}
             </option>
           ))}
-        </select>
+        </MazeSelect>
 
         <input
           type="text"
