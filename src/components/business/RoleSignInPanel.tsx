@@ -3,7 +3,7 @@ import { PasswordInput } from '../ui/PasswordInput.tsx';
 import { api, ApiHttpError } from '../../lib/api.ts';
 import { t } from '../../lib/i18n.ts';
 import { setStaffToken } from '../../lib/staffSession.ts';
-import { companyLoginMessageKey, shouldLockToCounter, validateCompanyLogin } from './roleSignInModel.ts';
+import { companyLoginMessageKey, formatCompanyIdInput, shouldLockToCounter, validateCompanyLogin } from './roleSignInModel.ts';
 
 export interface RoleSignInResult {
   staffId: string;
@@ -27,6 +27,19 @@ interface RoleSignInFormProps {
 export const RoleSignInForm: React.FC<RoleSignInFormProps> = ({
   busy, error, companyId, password, onCompanyIdChange, onPasswordChange, onSubmit,
 }) => (
+  const handleCompanyIdInput = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const input = event.currentTarget;
+    const raw = input.value;
+    const cursor = input.selectionStart ?? raw.length;
+    const beforeCursor = raw.slice(0, cursor);
+    const charactersBeforeCursor = beforeCursor.replace(/[^A-Z0-9]/gi, '').length;
+    const hasHyphenBeforeCursor = beforeCursor.includes('-');
+    onCompanyIdChange(formatCompanyIdInput(raw));
+    const nextCursor = Math.min(7, charactersBeforeCursor + (charactersBeforeCursor > 3 || hasHyphenBeforeCursor ? 1 : 0));
+    window.requestAnimationFrame(() => input.setSelectionRange(nextCursor, nextCursor));
+  };
+
+  return (
   <form onSubmit={onSubmit} className="space-y-4" autoComplete="off">
     <h2 className="text-lg font-semibold text-[var(--maze-text)]">{t('signin.title')}</h2>
     <p className="text-sm text-[var(--maze-text-muted)]">{t('signin.description')}</p>
@@ -41,7 +54,7 @@ export const RoleSignInForm: React.FC<RoleSignInFormProps> = ({
         autoCapitalize="characters"
         autoComplete="off"
         spellCheck={false}
-        onChange={(e) => onCompanyIdChange(e.target.value.toUpperCase())}
+        onChange={handleCompanyIdInput}
         className="w-full min-h-[44px] rounded-[12px] border border-[var(--maze-border)] bg-[var(--maze-surface)] px-3 tracking-[0.2em]"
       />
     </label>
@@ -66,7 +79,8 @@ export const RoleSignInForm: React.FC<RoleSignInFormProps> = ({
       {busy ? t('signin.submitting') : t('signin.submit')}
     </button>
   </form>
-);
+  );
+};
 
 /**
  * Counter lock for this tab. BusinessApp restores the lock from this record on mount, so a
