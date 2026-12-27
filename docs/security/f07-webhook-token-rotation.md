@@ -31,7 +31,9 @@ notifications to the ingestion surface.
      - `x-maze-timestamp: <unix seconds>`
      - `x-maze-signature: v1=<hex(HMAC-SHA256(token, `${timestamp}.${rawBody}`))>`
    - signature is verified over the exact raw request bytes with a ±5-minute
-     timestamp window (replay protection) and constant-time comparison
+     freshness window and constant-time comparison. The timestamp bounds the replay
+     window; it does not make duplicate delivery inside those five minutes impossible,
+     so callback processing must remain idempotent.
    - unsigned requests to a handle URL are rejected with `401 Invalid webhook signature`;
      the secret token no longer authenticates any URL in this mode
    - opt-in hardening in token mode: if a request carries signature headers they must
