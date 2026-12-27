@@ -54,7 +54,7 @@ export const BusinessTypePickerModal: React.FC<BusinessTypePickerModalProps> = (
         onClick={(e) => e.stopPropagation()}
         className="w-full sm:max-w-lg max-h-[82vh] flex flex-col rounded-t-[20px] sm:rounded-[20px] bg-white dark:bg-[#0A0A0A] border border-[#E5E5E7] dark:border-[#2C2C2E] overflow-hidden"
       >
-        <div className="flex items-center justify-between gap-3 px-4 py-3.5 border-b border-[#E5E5E7] dark:border-[#2C2C2E]">
+        <div className="flex items-center justify-between gap-3 px-3 py-2.5 border-b border-[#E5E5E7] dark:border-[#2C2C2E]">
           <h2
             className="text-sm font-bold text-[#141414] dark:text-white truncate whitespace-nowrap"
             title={MALL_LABELS.businessType}
@@ -71,7 +71,7 @@ export const BusinessTypePickerModal: React.FC<BusinessTypePickerModalProps> = (
           </button>
         </div>
 
-        <div className="px-4 py-3 border-b border-[#E5E5E7] dark:border-[#2C2C2E]">
+        <div className="px-3 py-2 border-b border-[#E5E5E7] dark:border-[#2C2C2E]">
           <div className="relative flex items-center">
             <Search
               className="w-4 h-4 text-[#7A7A7E] dark:text-[#B4B4BA] absolute left-3 pointer-events-none"
@@ -88,7 +88,7 @@ export const BusinessTypePickerModal: React.FC<BusinessTypePickerModalProps> = (
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-3 space-y-1">
+        <div className="flex-1 overflow-y-auto p-2 space-y-0.5">
           <button
             type="button"
             onClick={() => {
@@ -96,17 +96,17 @@ export const BusinessTypePickerModal: React.FC<BusinessTypePickerModalProps> = (
               onClose();
             }}
             title={MALL_LABELS.all}
-            className={`w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-[12px] text-left transition-colors motion-reduce:transition-none ${
+            className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 min-h-[36px] rounded-md text-left text-xs transition-colors motion-reduce:transition-none ${
               selectedCategory === 'All'
                 ? 'bg-[#141414] text-white dark:bg-white dark:text-[#141414]'
                 : 'bg-[#F0F0F2] text-[#141414] hover:bg-black/10 dark:bg-[#141414] dark:text-white dark:hover:bg-neutral-800'
             }`}
           >
             <span className="flex items-center gap-2.5 min-w-0">
-              <span className="w-8 h-8 rounded-[10px] bg-white/80 dark:bg-black/30 flex items-center justify-center shrink-0 text-[#141414] dark:text-white">
+              <span className="w-6 h-6 rounded-md bg-white/80 dark:bg-black/30 flex items-center justify-center shrink-0 text-[#141414] dark:text-white">
                 <Store className="w-4 h-4" strokeWidth={1.5} />
               </span>
-              <span className="text-xs font-semibold truncate whitespace-nowrap">
+              <span className="text-xs font-medium truncate whitespace-nowrap">
                 {MALL_LABELS.all}
               </span>
             </span>
@@ -138,7 +138,7 @@ export const BusinessTypePickerModal: React.FC<BusinessTypePickerModalProps> = (
                   }`}
                 >
                   <span className="flex items-center gap-2.5 min-w-0">
-                    <BusinessCategoryIllustration verticalId={item.id} size="sm" />
+                    <BusinessCategoryIllustration verticalId={item.id} size="xs" />
                     <span className="text-xs font-medium truncate whitespace-nowrap">
                       {item.label}
                     </span>

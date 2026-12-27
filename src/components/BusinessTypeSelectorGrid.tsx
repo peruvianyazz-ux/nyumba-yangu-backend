@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Check, ChevronRight, Search } from 'lucide-react';
+import { Check, Search } from 'lucide-react';
 import {
   BUSINESS_VERTICALS,
   type BusinessVerticalConfig,
@@ -28,7 +28,7 @@ export const VerticalIllustration: React.FC<{ id: BusinessVerticalId; accentHex:
     strokeWidth: 1.9,
     strokeLinecap: 'round' as const,
     strokeLinejoin: 'round' as const,
-    className: 'w-6 h-6',
+    className: 'w-4 h-4',
     'aria-hidden': true,
   };
 

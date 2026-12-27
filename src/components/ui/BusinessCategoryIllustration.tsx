@@ -50,7 +50,7 @@ const CATEGORY_ILLUSTRATIONS: Record<string, LucideIcon> = {
 
 interface BusinessCategoryIllustrationProps {
   verticalId: string;
-  size?: 'sm' | 'md';
+  size?: 'xs' | 'sm' | 'md';
 }
 
 /** A category-specific vector drawing, not a vendor logo or generic selector glyph. */
@@ -59,8 +59,8 @@ export const BusinessCategoryIllustration: React.FC<BusinessCategoryIllustration
   size = 'sm',
 }) => {
   const Icon = CATEGORY_ILLUSTRATIONS[verticalId] || ShoppingBasket;
-  const dimensions = size === 'md' ? 'h-12 w-12 rounded-xl' : 'h-10 w-10 rounded-lg';
-  const iconSize = size === 'md' ? 'h-6 w-6' : 'h-5 w-5';
+  const dimensions = size === 'md' ? 'h-12 w-12 rounded-xl' : size === 'xs' ? 'h-6 w-6 rounded-md' : 'h-10 w-10 rounded-lg';
+  const iconSize = size === 'md' ? 'h-6 w-6' : size === 'xs' ? 'h-3.5 w-3.5' : 'h-5 w-5';
 
   return (
     <span
