@@ -140,10 +140,10 @@ export async function verifyWebhookSignature(input: WebhookSignatureInput): Prom
   return constantTimeEqualHex(m[1].toLowerCase(), expected);
 }
 
-/** True when a request carries our webhook signature headers (opt-in HMAC layer). */
+/** True when either signature header is present; partial pairs must fail closed. */
 export function hasWebhookSignatureHeaders(
   timestampHeader: string | null,
   signatureHeader: string | null
 ): boolean {
-  return Boolean(String(timestampHeader || '').trim()) && Boolean(String(signatureHeader || '').trim());
+  return Boolean(String(timestampHeader || '').trim()) || Boolean(String(signatureHeader || '').trim());
 }
