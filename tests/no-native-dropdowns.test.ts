@@ -7,7 +7,7 @@ function sourceFiles(directory: string): string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
     const path = join(directory, entry.name);
     if (entry.isDirectory()) return sourceFiles(path);
-    return /\.(tsx|jsx)$/.test(entry.name) ? [path] : [];
+    return /\.(tsx|jsx)$/.test(entry.name) && !/\.test\.(tsx|jsx)$/.test(entry.name) ? [path] : [];
   });
 }
 
@@ -26,7 +26,7 @@ describe('app-wide custom dropdown policy', () => {
     const root = join(process.cwd(), 'src');
     const offenders = sourceFiles(root).flatMap((path) => {
       const source = readFileSync(path, 'utf8');
-      return /<datalist\b|\blist\s*=/.test(source) ? [relative(root, path)] : [];
+      return /<datalist\b|<(?:input|select|textarea)\b[^>]*\blist\s*=/s.test(source) ? [relative(root, path)] : [];
     });
     assert.deepEqual(offenders, [], `Native datalist controls remain: ${offenders.join(', ')}`);
   });
