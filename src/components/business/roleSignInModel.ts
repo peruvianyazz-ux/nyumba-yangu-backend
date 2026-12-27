@@ -12,11 +12,11 @@ export type CompanyLoginValidation =
   | { ok: false; messageKey: I18nKey };
 
 /** Format issued by the IT administrator: three letters, a dash, three characters (no 0, O, 1 or I). */
-export const COMPANY_ID_PATTERN = /^[A-Z]{3}-[A-Z2-9]{3}$/;
+export const COMPANY_ID_PATTERN = /^[A-Z]{3}-[A-HJ-NP-Z2-9]{3}$/;
 
 /** Normalizes typing and pasted IDs, inserting the separator after the three-letter role code. */
 export function formatCompanyIdInput(input: string): string {
-  const compact = input.toUpperCase().replace(/[^A-Z2-9]/g, '').slice(0, 6);
+  const compact = input.toUpperCase().replace(/[^A-Z2-9]/g, '').replace(/[OI]/g, '').slice(0, 6);
   return compact.length > 3 ? `${compact.slice(0, 3)}-${compact.slice(3)}` : compact;
 }
 
