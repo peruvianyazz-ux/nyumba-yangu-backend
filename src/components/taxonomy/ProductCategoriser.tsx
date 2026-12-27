@@ -11,12 +11,13 @@ interface Props {
   token: string | null;
   businessKey: string;
   businessTypeName: string;
+  canManageAisles: boolean;
   products: Array<{ id: string; name: string; sku_code?: string; brand?: string; description?: string; specs?: string; custom_fields?: Record<string, string> }>;
   onClose: () => void;
 }
 
 /** File many products at once: tick them, then choose one category. */
-export const ProductCategoriser: React.FC<Props> = ({ token, businessKey, businessTypeName, products, onClose }) => {
+export const ProductCategoriser: React.FC<Props> = ({ token, businessKey, businessTypeName, canManageAisles, products, onClose }) => {
   const { bySku, assign } = useProductCategories(token, businessKey);
   const [query, setQuery] = useState('');
   const [department, setDepartment] = useState('');
@@ -101,9 +102,11 @@ export const ProductCategoriser: React.FC<Props> = ({ token, businessKey, busine
           <span className="sr-only">Search products</span>
           <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search products" />
         </label>
-        <button type="button" className="tx-button min-h-11 shrink-0" onClick={() => setAislesOpen(true)}>
-          Store aisles
-        </button>
+        {canManageAisles && (
+          <button type="button" className="tx-button min-h-11 shrink-0" onClick={() => setAislesOpen(true)}>
+            Store aisles
+          </button>
+        )}
         <button type="button" className="tx-icon" onClick={onClose} aria-label="Close">
           <X className="w-5 h-5" strokeWidth={1.5} />
         </button>
@@ -154,7 +157,7 @@ export const ProductCategoriser: React.FC<Props> = ({ token, businessKey, busine
           {busy ? 'Saving' : 'Choose category'}
         </button>
       </footer>
-      {aislesOpen && (
+      {aislesOpen && canManageAisles && (
         <StoreAisleManager
           token={token}
           businessKey={businessKey}
