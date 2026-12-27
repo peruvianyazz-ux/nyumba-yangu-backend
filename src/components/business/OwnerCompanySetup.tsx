@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
+import { PasswordInput } from '../ui/PasswordInput.tsx';
 import { api, ApiHttpError } from '../../lib/api';
+import { VerificationCodeInput } from '../ui/VerificationCodeInput.tsx';
 
 /**
  * Owner company sign-in: first-time setup, or recovery (`recover`) of a lost ID or password.
@@ -113,18 +115,21 @@ export function OwnerCompanySetup({ token, recover = false, onComplete }: { toke
       <form className="mt-3 grid gap-3" onSubmit={submit}>
         <label className="grid gap-1 text-sm">
           <span>{proof.method === 'email' ? 'Emailed code' : 'Account password'}</span>
-          <input type={proof.method === 'email' ? 'text' : 'password'} inputMode={proof.method === 'email' ? 'numeric' : undefined}
-            autoComplete="off" value={proofValue} onChange={(e) => setProofValue(e.target.value)}
-            className="rounded-xl border border-[var(--maze-border)] bg-transparent px-3 py-2" required />
+          {proof.method === 'email' ? (
+            <VerificationCodeInput value={proofValue} onChange={setProofValue} label="6-digit owner verification code" />
+          ) : (
+            <PasswordInput autoComplete="current-password" value={proofValue} onChange={(e) => setProofValue(e.target.value)}
+              className="w-full rounded-xl border border-[var(--maze-border)] bg-transparent px-3 py-2" required />
+          )}
         </label>
         <label className="grid gap-1 text-sm">
           <span>Company password</span>
-          <input type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)}
+          <PasswordInput autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)}
             className="rounded-xl border border-[var(--maze-border)] bg-transparent px-3 py-2" required />
         </label>
         <label className="grid gap-1 text-sm">
           <span>Confirm password</span>
-          <input type="password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)}
+          <PasswordInput autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)}
             className="rounded-xl border border-[var(--maze-border)] bg-transparent px-3 py-2" required />
         </label>
         {error ? <p role="alert" className="text-sm text-[var(--maze-danger)]">{error}</p> : null}
