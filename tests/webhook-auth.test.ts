@@ -36,7 +36,7 @@ function sha256Hex(value: string): string {
 
 // ---------------------------------------------------------------- unit tests
 
-test('webhook signature roundtrip: valid header pair verifies, tampering and replay fail', async () => {
+test('webhook signature roundtrip: valid pair verifies, tampering and stale timestamps fail', async () => {
   const secret = 'a'.repeat(32);
   const rawBody = JSON.stringify({ TransID: 'RKT1', TransAmount: 350 });
   const headers = await buildWebhookSignatureHeaders(secret, rawBody);
