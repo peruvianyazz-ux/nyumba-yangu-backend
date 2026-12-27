@@ -1,6 +1,6 @@
 import { MazeSelect } from './MazeSelect.tsx';
 import React from 'react';
-import { Monitor, Moon, Sun } from 'lucide-react';
+import { ChevronDown, Monitor, Moon, Sun } from 'lucide-react';
 import { useLang } from '../lib/i18n.ts';
 import { useMazeUiPreferences, type MazeLanguagePreference, type MazeThemePreference } from '../lib/uiPreferences.ts';
 
@@ -22,8 +22,7 @@ export const UiPreferencesPanel: React.FC = () => {
           <span className="capitalize group-open:hidden">
             {preferences.theme} · {lang.toUpperCase()}
           </span>
-          <span className="text-sm font-semibold group-open:hidden">+</span>
-          <span className="hidden text-sm font-semibold group-open:inline">−</span>
+          <ChevronDown className="h-4 w-4 transition-transform group-open:rotate-180" aria-hidden="true" />
         </span>
       </summary>
       <div className="border-t border-[#E5E5E7] dark:border-[#2C2C2E] p-4 pt-3 space-y-3">
