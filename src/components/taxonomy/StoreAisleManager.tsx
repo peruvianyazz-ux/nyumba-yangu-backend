@@ -110,6 +110,16 @@ export function StoreAisleManager({ token, businessKey, businessTypeName, onClos
     return next;
   });
 
+  const toggleVisible = () => setSelected((previous) => {
+    const next = new Set(previous);
+    const allSelected = shownCategories.length > 0 && shownCategories.every((category) => next.has(category.id));
+    for (const category of shownCategories) {
+      if (allSelected) next.delete(category.id);
+      else next.add(category.id);
+    }
+    return next;
+  });
+
   return createPortal(
     <div className="tx tx-aisle-manager" role="dialog" aria-modal="true" aria-label="Store aisle settings">
       <header className="tx-head">
@@ -121,7 +131,7 @@ export function StoreAisleManager({ token, businessKey, businessTypeName, onClos
           <X className="w-5 h-5" strokeWidth={1.5} />
         </button>
       </header>
-      <div className="tx-main space-y-4 p-3 sm:p-5">
+      <div className="tx-main space-y-3 p-3 sm:p-4">
         {!formOpen && (
           <button type="button" className="tx-button tx-primary min-h-12 w-full sm:w-auto" onClick={startNew}>
             Add an aisle
@@ -153,7 +163,7 @@ export function StoreAisleManager({ token, businessKey, businessTypeName, onClos
             </div>
             <label className="block space-y-1">
               <span className="text-sm font-medium">Aisle name</span>
-              <input className="w-full min-h-12 rounded-lg border border-[var(--maze-border)] bg-[var(--maze-bg)] px-3 text-base" maxLength={80} value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Aisle 2 — Dairy & Chilled" />
+              <input className="w-full min-h-10 rounded-lg border border-[var(--maze-border)] bg-[var(--maze-bg)] px-3 text-sm" maxLength={80} value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Aisle 2 — Dairy & Chilled" />
             </label>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <label className="block space-y-1">
