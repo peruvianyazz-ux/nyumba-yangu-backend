@@ -254,6 +254,13 @@ export function registerProductCategoryRoutes(router: ModuleRouter): void {
     if (!name || name.length > 80 || aisleId.length > 80 || code.length > 24 || description.length > 160 || categoryIds.length > 100) {
       throw new GuardError(400, 'INVALID_AISLE', 'Enter an aisle name (up to 80 characters) and choose no more than 100 categories.');
     }
+    const duplicateAisle = await env.DB.prepare(
+      `SELECT aisle_id FROM business_store_aisles
+        WHERE business_id = ? AND LOWER(name) = LOWER(?) AND aisle_id <> ? AND active = 1 LIMIT 1`
+    ).bind(ctx.business_id, name, aisleId).first<{ aisle_id: string }>();
+    if (duplicateAisle) {
+      throw new GuardError(409, 'AISLE_NAME_EXISTS', 'An aisle with this name already exists in your shop.');
+    }
     const vertical = await businessVertical(env, ctx.business_id);
     const found = categoryIds.length
       ? await env.DB.prepare(
