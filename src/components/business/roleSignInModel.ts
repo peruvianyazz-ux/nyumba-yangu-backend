@@ -16,7 +16,7 @@ export const COMPANY_ID_PATTERN = /^[A-Z]{3}-[A-Z2-9]{3}$/;
 
 /** Formats live input as XXX-XXX, including pasted IDs, without accepting ambiguous characters. */
 export function formatCompanyIdInput(raw: string): string {
-  const compact = raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+  const compact = raw.toUpperCase().replace(/[^A-Z2-9]/g, '').slice(0, 6);
   return compact.length > 3 ? `${compact.slice(0, 3)}-${compact.slice(3)}` : compact;
 }
 
