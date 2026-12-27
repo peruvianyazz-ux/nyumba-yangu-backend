@@ -362,6 +362,7 @@ import {
 } from './BusinessModals.tsx';
 import { CompanyBrandBanner, CompanyDashboardWidget, useCompanyBranding } from './business/CompanyBrand.tsx';
 import { ProductDetails } from './taxonomy/ProductDetails.tsx';
+import { CategoryReport } from './taxonomy/CategoryReport';
 import { BrandManager } from './taxonomy/BrandManager.tsx';
 import { CategoryBrowser, useCategories } from './taxonomy/CategoryBrowser.tsx';
 import { RowCategory } from './taxonomy/RowCategory.tsx';
@@ -17140,6 +17141,14 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                         </div>
                       </div>
                     </div>
+
+                    <CategoryReport
+                      skus={skus}
+                      sales={filteredSales}
+                      restocks={filteredRestocks}
+                      etimsConfig={etimsConfig}
+                      showTax={bizSummary.tax.tax_regime === 'vat_registered'}
+                    />
 
                     {/* Elaborate Shift Settlement, Blind Close & Loss Prevention Z-Report */}
                     <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-5">
