@@ -1,6 +1,6 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, ChevronDown, LayoutGrid } from 'lucide-react';
+import { Check, ChevronDown, LayoutGrid, Search } from 'lucide-react';
 import { BUSINESS_VERTICALS } from '../shared/businessVerticals.ts';
 import type { MarketplaceDepartment } from '../lib/extraCatalog.ts';
 
@@ -26,8 +26,10 @@ export const CategoryPickerButton: React.FC<CategoryPickerButtonProps> = ({
   onSelect,
 }) => {
   const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
+  const searchRef = useRef<HTMLInputElement | null>(null);
   const [coords, setCoords] = useState<PopoverCoords>({
     left: 12,
     width: 320,
@@ -40,182 +42,135 @@ export const CategoryPickerButton: React.FC<CategoryPickerButtonProps> = ({
     const rect = triggerRef.current.getBoundingClientRect();
     const vw = document.documentElement.clientWidth || window.innerWidth;
     const vh = window.innerHeight || 720;
-    const gutter = vw < 640 ? 10 : 12;
-    const maxPreferredWidth = vw < 640 ? 360 : 440;
-    const panelWidth = Math.max(240, Math.min(maxPreferredWidth, vw - gutter * 2));
+    const gutter = 10;
+    const panelWidth = Math.max(240, Math.min(vw < 640 ? 360 : 440, vw - gutter * 2));
     const left = Math.max(gutter, Math.min(rect.left, vw - panelWidth - gutter));
-
     const spaceBelow = vh - rect.bottom - 14;
     const spaceAbove = rect.top - 14;
     const openUpwards = spaceBelow < 240 && spaceAbove > spaceBelow;
     const availableHeight = openUpwards ? spaceAbove : spaceBelow;
-    const maxBodyHeight = Math.max(180, Math.min(340, availableHeight - 58));
-
-    if (openUpwards) {
-      setCoords({
-        left,
-        width: panelWidth,
-        bottom: Math.max(10, vh - rect.top + 8),
-        maxBodyHeight,
-      });
-    } else {
-      setCoords({
-        left,
-        width: panelWidth,
-        top: Math.max(10, rect.bottom + 8),
-        maxBodyHeight,
-      });
-    }
+    const maxBodyHeight = Math.max(140, Math.min(360, availableHeight - 112));
+    setCoords(openUpwards
+      ? { left, width: panelWidth, bottom: Math.max(10, vh - rect.top + 8), maxBodyHeight }
+      : { left, width: panelWidth, top: Math.max(10, rect.bottom + 8), maxBodyHeight });
   }, []);
 
   useEffect(() => {
     if (!open) return;
     recalc();
-
     const onPointerDown = (e: PointerEvent) => {
       const target = e.target as Node;
-      if (triggerRef.current?.contains(target)) return;
-      if (panelRef.current?.contains(target)) return;
+      if (triggerRef.current?.contains(target) || panelRef.current?.contains(target)) return;
       setOpen(false);
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setOpen(false);
     };
-    const onViewportChange = () => recalc();
-
-    window.addEventListener('resize', onViewportChange);
-    window.addEventListener('scroll', onViewportChange, true);
+    window.addEventListener('resize', recalc);
+    window.addEventListener('scroll', recalc, true);
     document.addEventListener('pointerdown', onPointerDown);
     document.addEventListener('keydown', onKeyDown);
     return () => {
-      window.removeEventListener('resize', onViewportChange);
-      window.removeEventListener('scroll', onViewportChange, true);
+      window.removeEventListener('resize', recalc);
+      window.removeEventListener('scroll', recalc, true);
       document.removeEventListener('pointerdown', onPointerDown);
       document.removeEventListener('keydown', onKeyDown);
     };
   }, [open, recalc]);
 
-  const activeVertical =
-    department !== 'All'
-      ? BUSINESS_VERTICALS.find((v) => v.id === department)
-      : undefined;
+  const activeVertical = department !== 'All'
+    ? BUSINESS_VERTICALS.find((vertical) => vertical.id === department)
+    : undefined;
+  const filteredVerticals = useMemo(() => {
+    const q = query.trim().toLocaleLowerCase();
+    return BUSINESS_VERTICALS.filter((vertical) =>
+      !q || [vertical.shortLabel, vertical.gridLabel, vertical.id, vertical.businessSubtitle]
+        .some((part) => part.toLocaleLowerCase().includes(q)),
+    );
+  }, [query]);
+  const matchesAll = !query.trim() || ['all', 'everything', 'all categories'].some((term) => term.includes(query.trim().toLocaleLowerCase()));
 
-  const panelNode =
-    open && typeof document !== 'undefined'
-      ? createPortal(
-          <div
-            ref={panelRef}
-            role="listbox"
-            aria-label={`All ${BUSINESS_VERTICALS.length} marketplace categories`}
-            className="fixed z-[90] rounded-3xl p-3 shadow-[0_20px_50px_rgba(15,23,42,0.22)] border border-slate-200/90 box-border"
-            style={{
-              left: `${coords.left}px`,
-              width: `${coords.width}px`,
-              ...(coords.top !== undefined ? { top: `${coords.top}px` } : {}),
-              ...(coords.bottom !== undefined ? { bottom: `${coords.bottom}px` } : {}),
-              background: 'rgba(255, 255, 255, 0.97)',
-              backdropFilter: 'blur(22px)',
-              WebkitBackdropFilter: 'blur(22px)',
-            }}
-          >
-            <div className="flex items-center justify-between gap-2 px-1 pb-2 border-b border-slate-200/80 mb-2">
-              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600 truncate">
-                {BUSINESS_VERTICALS.length} Kenyan Categories
-              </span>
-              <span className="text-[11px] font-semibold text-slate-500 tabular-nums shrink-0">
-                {Math.max(1075, departmentCounts.All).toLocaleString()}+ items
-              </span>
+  const choose = (next: 'All' | MarketplaceDepartment) => {
+    onSelect(next);
+    setOpen(false);
+    setQuery('');
+  };
+
+  const panelNode = open && typeof document !== 'undefined'
+    ? createPortal(
+        <div
+          ref={panelRef}
+          role="dialog"
+          aria-label="Choose a marketplace category"
+          className="maze-category-popover fixed z-[90] overflow-hidden rounded-xl border"
+          style={{
+            left: `${coords.left}px`,
+            width: `${coords.width}px`,
+            ...(coords.top !== undefined ? { top: `${coords.top}px` } : {}),
+            ...(coords.bottom !== undefined ? { bottom: `${coords.bottom}px` } : {}),
+          }}
+        >
+          <div className="maze-category-popover-head">
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="text-xs font-semibold">Marketplace categories</span>
+              <span className="text-[11px] text-[var(--maze-text-muted)]">{BUSINESS_VERTICALS.length}</span>
             </div>
-
-            <div
-              className="overflow-y-auto pr-0.5 space-y-1.5"
-              style={{ maxHeight: `${coords.maxBodyHeight}px` }}
-            >
-              <button
-                type="button"
-                role="option"
-                aria-selected={department === 'All'}
-                onClick={() => {
-                  onSelect('All');
-                  setOpen(false);
-                }}
-                className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-2xl border text-left transition-all ${
-                  department === 'All'
-                    ? accentTone === 'neutral'
-                      ? 'border-[#141414] bg-[#F0F0F2] text-[#141414]'
-                      : accentTone === 'emerald'
-                        ? 'border-[#0F5132] bg-[#ECFDF5] text-[#0F5132]'
-                        : 'border-[#0284c7] bg-sky-50/90 text-[#0369A1]'
-                    : 'border-slate-200/70 bg-white/80 text-slate-700 hover:bg-slate-50'
-                }`}
-              >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className={`w-8 h-8 rounded-xl ${accentTone === "neutral" ? "bg-[#141414]" : "bg-slate-900"} text-white flex items-center justify-center shrink-0`}>
-                    <LayoutGrid className="w-4 h-4" />
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-xs font-bold truncate">All Categories</p>
-                    <p className="text-[10px] text-slate-500 truncate">Everything across Kenya</p>
-                  </div>
-                </div>
-                {department === 'All' && <Check className="w-4 h-4 shrink-0" />}
+            <span className="text-[11px] text-[var(--maze-text-muted)] tabular-nums">
+              {Math.max(1075, departmentCounts.All).toLocaleString()}+ items
+            </span>
+          </div>
+          <label className="maze-category-search">
+            <Search aria-hidden className="h-3.5 w-3.5 shrink-0" />
+            <span className="sr-only">Search marketplace categories</span>
+            <input
+              ref={searchRef}
+              type="search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Search categories"
+              autoComplete="off"
+            />
+          </label>
+          <div className="maze-category-options" style={{ maxHeight: `${coords.maxBodyHeight}px` }} role="listbox" aria-label="Marketplace categories">
+            {matchesAll && (
+              <button type="button" role="option" aria-selected={department === 'All'} onClick={() => choose('All')} className="maze-category-option">
+                <span className="maze-category-option-icon"><LayoutGrid aria-hidden className="h-3.5 w-3.5" /></span>
+                <span className="min-w-0 flex-1 text-left">
+                  <span className="block text-xs font-semibold">All categories</span>
+                  <span className="block text-[11px] text-[var(--maze-text-muted)]">Everything across the marketplace</span>
+                </span>
+                {department === 'All' && <Check aria-hidden className="h-4 w-4 shrink-0" />}
               </button>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1">
-                {BUSINESS_VERTICALS.map((v) => {
-                  const selected = department === v.id;
-                  const count = departmentCounts[v.id] ?? 0;
-                  return (
-                    <button
-                      key={v.id}
-                      type="button"
-                      role="option"
-                      aria-selected={selected}
-                      onClick={() => {
-                        onSelect(v.id);
-                        setOpen(false);
-                      }}
-                      style={
-                        selected
-                          ? {
-                              background: '#F0F0F2',
-                              borderColor: '#141414',
-                            }
-                          : undefined
-                      }
-                      className={`flex items-center gap-2.5 p-2 rounded-2xl border text-left transition-all min-w-0 ${
-                        selected
-                          ? 'shadow-xs'
-                          : 'border-slate-200/75 bg-white/85 hover:bg-white hover:border-slate-300'
-                      }`}
-                    >
-                      <img
-                        src={v.heroImage}
-                        alt={v.shortLabel}
-                        className="w-9 h-9 rounded-xl object-cover border border-white shadow-xs shrink-0"
-                        referrerPolicy="no-referrer"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <p className="text-xs font-bold text-slate-900 truncate">{v.shortLabel}</p>
-                        <p className="text-[10px] text-slate-500 truncate tabular-nums">
-                          {count.toLocaleString()} items
-                        </p>
-                      </div>
-                      {selected && (
-                        <span
-                          className="w-2 h-2 rounded-full shrink-0"
-                          style={{ background: accentTone === "neutral" ? "#141414" : "#0284c7" }}
-                        />
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </div>,
-          document.body
-        )
-      : null;
+            )}
+            {filteredVerticals.map((vertical) => {
+              const selected = department === vertical.id;
+              const count = departmentCounts[vertical.id] ?? 0;
+              return (
+                <button
+                  key={vertical.id}
+                  type="button"
+                  role="option"
+                  aria-selected={selected}
+                  onClick={() => choose(vertical.id)}
+                  className="maze-category-option"
+                >
+                  <span className="min-w-0 flex-1 text-left">
+                    <span className="block text-xs font-semibold">{vertical.shortLabel}</span>
+                    <span className="block text-[11px] text-[var(--maze-text-muted)]">{vertical.gridLabel}</span>
+                  </span>
+                  <span className="text-[11px] text-[var(--maze-text-muted)] tabular-nums">{count.toLocaleString()}</span>
+                  {selected && <Check aria-hidden className="h-4 w-4 shrink-0" />}
+                </button>
+              );
+            })}
+            {!filteredVerticals.length && !matchesAll && (
+              <p className="px-3 py-4 text-center text-xs text-[var(--maze-text-muted)]">No matching categories.</p>
+            )}
+          </div>
+        </div>,
+        document.body,
+      )
+    : null;
 
   return (
     <div className="relative inline-block shrink-0">
@@ -223,22 +178,17 @@ export const CategoryPickerButton: React.FC<CategoryPickerButtonProps> = ({
         ref={triggerRef}
         type="button"
         aria-expanded={open}
-        aria-haspopup="listbox"
+        aria-haspopup="dialog"
         aria-label="Select marketplace category"
-        onClick={() => setOpen((v) => !v)}
-        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border text-xs font-semibold min-h-[36px] whitespace-nowrap transition-all duration-150 shadow-xs ${
-          department !== 'All'
-            ? accentTone === 'neutral'
-              ? 'border-[#141414] bg-[#141414] text-white hover:bg-black/90'
-              : accentTone === 'emerald'
-                ? 'border-[#BCE6C6] bg-[#ECF9F0]/95 text-[#248F3B] hover:bg-[#DCF5E4]'
-                : 'border-sky-300/80 bg-sky-50/90 text-[#0369A1] hover:bg-sky-100/90'
-            : 'border-white/85 bg-white/85 backdrop-blur-md text-slate-700 hover:bg-white'
-        }`}
+        onClick={() => {
+          setQuery('');
+          setOpen((value) => !value);
+        }}
+        className={`maze-category-trigger ${department !== 'All' ? 'is-selected' : ''} tone-${accentTone}`}
       >
-        <LayoutGrid className="w-3.5 h-3.5 shrink-0" />
+        <LayoutGrid aria-hidden className="h-3.5 w-3.5 shrink-0" />
         <span>{department === 'All' ? 'Categories' : activeVertical?.shortLabel || department}</span>
-        <ChevronDown className={`w-3.5 h-3.5 transition-transform ${open ? 'rotate-180' : ''}`} />
+        <ChevronDown aria-hidden className={`h-3.5 w-3.5 transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
       {panelNode}
     </div>

@@ -91,7 +91,7 @@ export const ProductCategoriser: React.FC<Props> = ({ token, businessKey, busine
   };
 
   return createPortal(
-    <div className="tx" role="dialog" aria-modal="true" aria-label="Product categories">
+    <div className="tx tx-product-categoriser" role="dialog" aria-modal="true" aria-label="Product categories">
       <header className="tx-head">
         <div className="min-w-0">
           <h1>Product categories</h1>

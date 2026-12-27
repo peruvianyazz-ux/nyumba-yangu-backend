@@ -4547,7 +4547,7 @@ test('Play/MS Store policy compliance, WhatsApp receipt sharing, and CI APK/Wind
   assert.equal(workflowSrc.includes('PIL import Image'), true);
 });
 
-test('Admin-only Founding Partner pilot alignment, anonymized search demand bands, Top-8 business types, tab scroll reset/re-tap, and full Event modal', async () => {
+test('Admin-only Founding Partner pilot alignment, anonymized search demand bands, searchable all-21 business types, tab scroll reset/re-tap, and full Event modal', async () => {
   const kv = new MemoryKvClient();
   const store = new HouseholdStore(kv);
   const admin = makeTestUser({ uid: 'adm_fp_1', username: 'admin', admin: true, role: 'admin' });
@@ -4617,7 +4617,8 @@ test('Admin-only Founding Partner pilot alignment, anonymized search demand band
   const eventsSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/EventsSection.tsx'), 'utf8');
   const briefSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/PartnerBriefModal.tsx'), 'utf8');
 
-  assert.equal(gridSrc.includes('defaultExpanded = false'), true);
+  assert.equal(gridSrc.includes('BUSINESS_VERTICALS.filter'), true);
+  assert.equal(gridSrc.includes('Search all 21 business categories'), true);
   assert.equal(bizSrc.includes('selectTab(item.id)'), true);
   assert.equal(bizSrc.includes('scrollViewportToTop(true)'), true);
   assert.equal(appSrc.includes('selectMainTab(item.id)'), true);
