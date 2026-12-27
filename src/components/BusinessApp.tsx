@@ -369,6 +369,7 @@ import { CategoryBrowser, useCategories } from './taxonomy/CategoryBrowser.tsx';
 import { RowCategory } from './taxonomy/RowCategory.tsx';
 import { CategoryChips } from './taxonomy/CategoryChips.tsx';
 import { ProductCategoriser } from './taxonomy/ProductCategoriser.tsx';
+import { GuidedSort } from './taxonomy/GuidedSort.tsx';
 import { useProductCategories } from './taxonomy/useProductCategories.ts';
 import { categorySuggester, matchesDepartment, suggestionLabel } from '../shared/taxonomy/browse.ts';
 import { StaffRolesCard } from './business/StaffRolesCard.tsx';
@@ -11326,6 +11327,12 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   )}
 
                   <div className="flex flex-wrap items-center gap-2">
+                    <GuidedSort
+                      token={session.token}
+                      businessKey={session.username}
+                      businessTypeName={vertical.gridLabel}
+                      products={skus}
+                    />
                     <button
                       type="button"
                       onClick={() => setCategoriserOpen(true)}

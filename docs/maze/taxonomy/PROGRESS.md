@@ -86,3 +86,10 @@ Next step: get explicit approval to build, then release 1 of the batch 3 plan (c
 - Limits: the app marks regulated categories but enforces no age, prescription or licence rule. Field names are English only.
 - Recovery: redeploy the previous Worker. Saved values stay in the database.
 - Waiting for owner review and merge approval.
+
+## Release 9: guided adoption (27 Dec 2026)
+- Release 8 above is merged (PR 325).
+- Branch feat/taxonomy-adoption. No migration, no new routes. Inventory shows how many products have no category and steps through them by suggested category. Nothing is filed until confirmed.
+- Screen 8 (category update) is not built: only list version v1 exists. Build it, with per-business version acceptance, together with v2.
+- Recovery: redeploy the previous Worker.
+- Waiting for owner merge approval.

@@ -14,12 +14,15 @@ export function useProductCategories(token: string | null, businessKey: string) 
       return [];
     }
   });
+  // True once the server has answered, so a new device is not mistaken for an unsorted shop.
+  const [loaded, setLoaded] = useState(false);
   const load = useCallback(() => {
     if (!token) return;
     api
       .productCategories(token)
       .then((res) => {
         setAssignments(res.assignments);
+        setLoaded(true);
         try {
           localStorage.setItem(storageKey, JSON.stringify(res.assignments));
         } catch {
@@ -45,5 +48,5 @@ export function useProductCategories(token: string | null, businessKey: string) 
     },
     [token]
   );
-  return { bySku, assign };
+  return { bySku, assign, loaded };
 }
