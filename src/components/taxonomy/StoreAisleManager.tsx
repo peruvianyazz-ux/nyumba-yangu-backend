@@ -33,6 +33,7 @@ export function StoreAisleManager({ token, businessKey, businessTypeName, onClos
     try {
       const result = await api.storeAisles(token);
       setAisles(result.aisles);
+      if (!result.aisles.length) setFormOpen(true);
     } catch (e) {
       setMessage(e instanceof Error ? e.message : 'Could not load store aisles.');
     } finally {
