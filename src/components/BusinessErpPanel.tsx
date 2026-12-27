@@ -3541,13 +3541,13 @@ export const BusinessErpPanel: React.FC<BusinessErpPanelProps> = ({
               </div>
               <div className="md:col-span-3 flex flex-wrap items-center gap-2">
                 {!isReadOnlyRole && (
-                  <button
+                  <Allow need="branches.manage"><button
                     type="submit"
                     disabled={affSaving}
                     className="flex-1 px-4 py-2 rounded-lg bg-[#2EAB48] hover:bg-[#248F3B] text-white text-xs font-semibold min-h-[38px]"
                   >
                     {affSaving ? 'Saving...' : 'Save Settings'}
-                  </button>
+                  </button></Allow>
                 )}
               </div>
               <div className="md:col-span-12 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5">

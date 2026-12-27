@@ -1,3 +1,4 @@
+import { Allow } from '../Allow.tsx';
 import { MazeSelect } from '../MazeSelect.tsx';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -575,7 +576,7 @@ export const CashRunwayExtensionPanel: React.FC<CashRunwayExtensionPanelProps> =
             </MazeSelect>
           </div>
 
-          <button
+          <Allow need="reports.view"><button
             type="button"
             disabled={computing || loading || !sessionToken}
             onClick={() => void computeAndPersist(branchScope, true)}
@@ -583,7 +584,7 @@ export const CashRunwayExtensionPanel: React.FC<CashRunwayExtensionPanelProps> =
           >
             <RefreshCw className={`w-3.5 h-3.5 ${computing ? 'animate-spin' : ''}`} />
             {computing ? 'Simulating...' : 'Run & Save Forecast'}
-          </button>
+          </button></Allow>
         </div>
       </div>
 
@@ -1038,7 +1039,7 @@ export const CashRunwayExtensionPanel: React.FC<CashRunwayExtensionPanelProps> =
               </div>
 
               {showAddCommitment && !isReadOnlyRole && (
-                <form
+                <Allow need="ledger.post reports.view"><form
                   onSubmit={handleCreateCommitment}
                   className="rounded-lg border border-slate-200 bg-slate-50 p-3 grid grid-cols-1 sm:grid-cols-3 gap-2.5"
                 >
@@ -1115,7 +1116,7 @@ export const CashRunwayExtensionPanel: React.FC<CashRunwayExtensionPanelProps> =
                       {savingCommitment ? 'Saving...' : 'Save'}
                     </button>
                   </div>
-                </form>
+                </form></Allow>
               )}
 
               {commitments.length === 0 ? (
@@ -1151,14 +1152,14 @@ export const CashRunwayExtensionPanel: React.FC<CashRunwayExtensionPanelProps> =
                           </td>
                           <td className="py-1.5 pl-2 text-right">
                             {!isReadOnlyRole && c.status === 'ACTIVE' && (
-                              <button
+                              <Allow need="ledger.post reports.view"><button
                                 type="button"
                                 disabled={settlingId === c.id}
                                 onClick={() => void handleSettleCommitment(c)}
                                 className="px-2 py-0.5 rounded border border-slate-300 hover:bg-slate-100 text-[11px] font-semibold"
                               >
                                 {settlingId === c.id ? 'Posting...' : 'Post Payment'}
-                              </button>
+                              </button></Allow>
                             )}
                           </td>
                         </tr>
@@ -1221,14 +1222,14 @@ export const CashRunwayExtensionPanel: React.FC<CashRunwayExtensionPanelProps> =
                         </td>
                         <td className="py-1.5 pl-2 text-right">
                           {!isReadOnlyRole && (
-                            <button
+                            <Allow need="branches.manage reports.view"><button
                               type="button"
                               disabled={savingRuleKey === r.id}
                               onClick={() => void handleSaveRule(r, true)}
                               className="px-2 py-0.5 rounded bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-semibold"
                             >
                               {savingRuleKey === r.id ? 'Saving...' : 'Save & Verify'}
-                            </button>
+                            </button></Allow>
                           )}
                         </td>
                       </tr>

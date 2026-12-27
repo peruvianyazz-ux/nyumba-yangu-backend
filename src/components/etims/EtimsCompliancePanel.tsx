@@ -1,3 +1,4 @@
+import { Allow } from '../Allow.tsx';
 import { MazeSelect } from '../MazeSelect.tsx';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
@@ -438,7 +439,7 @@ export const EtimsCompliancePanel: React.FC<EtimsCompliancePanelProps> = ({
                     </td>
                     <td className="py-2 text-right">
                       {!isReadOnlyRole && s.status !== 'accepted' && (
-                        <button
+                        <Allow need="ledger.post"><button
                           type="button"
                           disabled={busy}
                           onClick={() => void handleDispatchOscu(s.id)}
@@ -446,7 +447,7 @@ export const EtimsCompliancePanel: React.FC<EtimsCompliancePanelProps> = ({
                         >
                           <Send className="w-3 h-3" />
                           Transmit
-                        </button>
+                        </button></Allow>
                       )}
                     </td>
                   </tr>
@@ -552,7 +553,7 @@ export const EtimsCompliancePanel: React.FC<EtimsCompliancePanelProps> = ({
       {/* 3. BUYER-INITIATED & REVERSE INVOICING */}
       {subTab === 'reverse_invoices' && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-          <form
+          <Allow need="ledger.post purchases.create"><form
             onSubmit={(e) => void handleCreateReverseInvoice(e)}
             className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5 text-xs"
           >
@@ -688,7 +689,7 @@ export const EtimsCompliancePanel: React.FC<EtimsCompliancePanelProps> = ({
                 {busy ? 'Posting...' : 'Record, Queue eTIMS & Post Journal'}
               </button>
             )}
-          </form>
+          </form></Allow>
 
           <div className="lg:col-span-2 rounded-xl border border-slate-200 bg-white p-4 overflow-x-auto">
             <h4 className="text-sm font-bold text-slate-900 mb-3">
@@ -756,7 +757,7 @@ export const EtimsCompliancePanel: React.FC<EtimsCompliancePanelProps> = ({
       {/* 4. KRA STOCK MASTER & MOVEMENTS */}
       {subTab === 'stock' && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-          <form
+          <Allow need="inventory.adjust"><form
             onSubmit={(e) => void handleRecordMovement(e)}
             className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5 text-xs"
           >
@@ -839,7 +840,7 @@ export const EtimsCompliancePanel: React.FC<EtimsCompliancePanelProps> = ({
                 Record KRA StockIO &amp; Post Adjustment
               </button>
             )}
-          </form>
+          </form></Allow>
 
           <div className="lg:col-span-2 space-y-4">
             <div className="rounded-xl border border-slate-200 bg-white p-4 overflow-x-auto">

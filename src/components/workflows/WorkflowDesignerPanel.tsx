@@ -1,3 +1,4 @@
+import { Allow } from '../Allow.tsx';
 import { MazeSelect } from '../MazeSelect.tsx';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
@@ -181,14 +182,14 @@ export const WorkflowDesignerPanel: React.FC<WorkflowDesignerPanelProps> = ({
         </div>
         <div className="flex items-center gap-2">
           {!isReadOnlyRole && (
-            <button
+            <Allow need="purchases.approve"><button
               type="button"
               disabled={busy}
               onClick={() => void handleEscalateDue()}
               className="px-3 py-1.5 rounded-lg bg-amber-600 text-white text-xs font-bold hover:bg-amber-700 flex items-center gap-1 disabled:opacity-50"
             >
               <Clock className="w-3.5 h-3.5" /> Run SLA Escalation Sweep
-            </button>
+            </button></Allow>
           )}
           <button
             type="button"
@@ -203,7 +204,7 @@ export const WorkflowDesignerPanel: React.FC<WorkflowDesignerPanelProps> = ({
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         {!isReadOnlyRole && (
-          <form
+          <Allow need="branches.manage"><form
             onSubmit={handleSaveDefinition}
             className="rounded-xl border border-slate-200 bg-white p-4 space-y-3"
           >
@@ -326,7 +327,7 @@ export const WorkflowDesignerPanel: React.FC<WorkflowDesignerPanelProps> = ({
             >
               Save Workflow Definition
             </button>
-          </form>
+          </form></Allow>
         )}
 
         <div className="space-y-4">

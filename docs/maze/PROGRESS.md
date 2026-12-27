@@ -1022,3 +1022,7 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 ## Role-based UI: ERP and industry consoles (27 Dec 2026, branch fix/role-ui-erp-verticals)
 - Done: write controls in the ERP panel modules are wrapped in <Allow need="..."> using the permission of the server route each calls (routePolicies.ts); ERP modules, industry shortcuts and the POS checkout follow permissions; last known permissions are kept for the tab so offline tills keep their buttons.
 - Open: legacy routes /api/business/erp/manual-journal, assets and depreciate have no route policy (Journal button hidden by ledger.post in the UI only); per-console browser check with real data NOT RUN.
+
+## Role-based UI follow-up (27 Dec 2026, branch fix/role-ui-followup)
+- Done: ledger.post now required for ERP manual journal, asset and depreciation routes (reports.view to list assets); opened all 50 ERP modules as auditor/accountant/manager against the real Worker and fixed what showed (sub-panels, read-only actors, shop edit, wholesale desk, gates outside the permission provider).
+- Open: shop-profile save has no server permission check; identity headers stay asserted until REQUIRE_STAFF_TOKEN is on; server.ts (local Node server) has no permission checks on these routes; desktop top navigation scrolls when it has many items.

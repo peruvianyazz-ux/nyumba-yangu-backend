@@ -17423,6 +17423,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
       if (pathname === '/api/business/erp/manual-journal' && request.method === 'POST') {
         await ensureExtendedTables(env.DB);
+        await requireLegacyPermission(request, env, 'ledger.post');
         const { user } = await requireSession(request, env, body);
         await assertNotReadOnlyStaffEdge(env.DB, request, user, env);
         const entitlements = await computeVendorEntitlementsEdge(env.DB, user);
@@ -17470,6 +17471,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
       if (pathname === '/api/business/erp/assets' && request.method === 'GET') {
         await ensureExtendedTables(env.DB);
+        await requireLegacyPermission(request, env, 'reports.view');
         const { user } = await requireSession(request, env);
         const rows = await env.DB
           .prepare('SELECT * FROM fixed_assets WHERE business_id = ? ORDER BY created_at DESC')
@@ -17480,6 +17482,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
       if (pathname === '/api/business/erp/assets' && request.method === 'POST') {
         await ensureExtendedTables(env.DB);
+        await requireLegacyPermission(request, env, 'ledger.post');
         const { user } = await requireSession(request, env, body);
         await assertNotReadOnlyStaffEdge(env.DB, request, user, env);
         const entitlements = await computeVendorEntitlementsEdge(env.DB, user);
@@ -17552,6 +17555,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
       if (pathname === '/api/business/erp/depreciate' && request.method === 'POST') {
         await ensureExtendedTables(env.DB);
+        await requireLegacyPermission(request, env, 'ledger.post');
         const { user } = await requireSession(request, env, body);
         await assertNotReadOnlyStaffEdge(env.DB, request, user, env);
         const entitlements = await computeVendorEntitlementsEdge(env.DB, user);

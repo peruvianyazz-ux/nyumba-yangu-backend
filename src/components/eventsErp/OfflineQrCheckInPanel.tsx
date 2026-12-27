@@ -1,3 +1,4 @@
+import { Allow } from '../Allow.tsx';
 import { MazeSelect } from '../MazeSelect.tsx';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
@@ -519,7 +520,7 @@ export const OfflineQrCheckInPanel: React.FC<OfflineQrCheckInPanelProps> = ({
             <Download className="w-3.5 h-3.5" />
             {downloadingManifest ? 'Caching...' : 'Cache Offline Passes'}
           </button>
-          <button
+          <Allow need="sales.create"><button
             type="button"
             onClick={() => void handleSyncQueue()}
             disabled={syncing || pendingQueue.length === 0 || !isOnline}
@@ -531,7 +532,7 @@ export const OfflineQrCheckInPanel: React.FC<OfflineQrCheckInPanelProps> = ({
               <CloudOff className="w-3.5 h-3.5" />
             )}
             Sync Queue ({pendingQueue.length})
-          </button>
+          </button></Allow>
         </div>
       </div>
 
@@ -596,7 +597,7 @@ export const OfflineQrCheckInPanel: React.FC<OfflineQrCheckInPanelProps> = ({
               </div>
             )}
 
-            <form
+            <Allow need="sales.create"><form
               onSubmit={(e) => {
                 e.preventDefault();
                 void processScan(scanInput);
@@ -624,7 +625,7 @@ export const OfflineQrCheckInPanel: React.FC<OfflineQrCheckInPanelProps> = ({
               >
                 Verify
               </button>
-            </form>
+            </form></Allow>
 
             {lastResult && (
               <div
@@ -733,13 +734,13 @@ export const OfflineQrCheckInPanel: React.FC<OfflineQrCheckInPanelProps> = ({
                             QR Pass
                           </button>
                           {tk.status === 'VALID' && !isReadOnlyRole && (
-                            <button
+                            <Allow need="sales.create"><button
                               type="button"
                               onClick={() => void processScan(tk.ticket_code)}
                               className="px-2 py-1 rounded bg-[#0F5132] hover:bg-[#0B3D26] text-white text-[11px] font-semibold"
                             >
                               Admit
-                            </button>
+                            </button></Allow>
                           )}
                         </td>
                       </tr>
@@ -760,7 +761,7 @@ export const OfflineQrCheckInPanel: React.FC<OfflineQrCheckInPanelProps> = ({
             </h3>
 
             {!isReadOnlyRole && (
-              <form onSubmit={handleSaveGuest} className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+              <Allow need="sales.create"><form onSubmit={handleSaveGuest} className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
                 <input
                   type="text"
                   required
@@ -821,7 +822,7 @@ export const OfflineQrCheckInPanel: React.FC<OfflineQrCheckInPanelProps> = ({
                   <UserPlus className="w-3.5 h-3.5" />
                   {savingGuest ? 'Saving...' : 'Add Guest to List'}
                 </button>
-              </form>
+              </form></Allow>
             )}
 
             <div className="divide-y divide-slate-100 border border-slate-200 rounded-lg max-h-[380px] overflow-y-auto">
@@ -860,7 +861,7 @@ export const OfflineQrCheckInPanel: React.FC<OfflineQrCheckInPanelProps> = ({
                         <option value="WAITLIST">Waitlist</option>
                         <option value="DECLINED">Declined</option>
                       </MazeSelect>
-                      <button
+                      <Allow need="sales.create"><button
                         type="button"
                         disabled={isReadOnlyRole}
                         onClick={() => void handleToggleGuestCheckIn(g)}
@@ -871,7 +872,7 @@ export const OfflineQrCheckInPanel: React.FC<OfflineQrCheckInPanelProps> = ({
                         }`}
                       >
                         {g.checked_in ? 'Checked In' : 'Check In'}
-                      </button>
+                      </button></Allow>
                     </div>
                   </div>
                 ))

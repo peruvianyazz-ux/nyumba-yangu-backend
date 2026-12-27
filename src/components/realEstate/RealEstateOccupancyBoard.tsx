@@ -1,3 +1,4 @@
+import { Allow } from '../Allow.tsx';
 import { MazeSelect } from '../MazeSelect.tsx';
 import React, { useMemo, useState } from 'react';
 import {
@@ -186,14 +187,14 @@ export const RealEstateOccupancyBoard: React.FC<RealEstateOccupancyBoardProps> =
               occupancy, leases, meter billing, and landlord remittances visually.
             </p>
           </div>
-          <button
+          <Allow need="ledger.post"><button
             type="button"
             onClick={onManageProperties}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#0F5132] text-white text-xs font-bold hover:bg-[#0B3D26]"
           >
             <Home className="w-3.5 h-3.5" />
             Register Property &amp; Units
-          </button>
+          </button></Allow>
         </div>
       )}
 

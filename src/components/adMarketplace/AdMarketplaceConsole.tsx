@@ -491,7 +491,7 @@ export const AdMarketplaceConsole: React.FC<AdMarketplaceConsoleProps> = ({
               Refresh
             </button>
             {!isReadOnlyRole && (
-              <button
+              <Allow need="branches.manage"><button
                 type="button"
                 onClick={() => {
                   setSubTab('campaigns');
@@ -501,7 +501,7 @@ export const AdMarketplaceConsole: React.FC<AdMarketplaceConsoleProps> = ({
               >
                 <Plus className="w-4 h-4" />
                 New Campaign
-              </button>
+              </button></Allow>
             )}
           </div>
         </div>

@@ -7874,6 +7874,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       : 0;
 
   return (
+    <PermissionContext.Provider value={can}>
     <div
       data-company-brand={branding?.colors.length ? '' : undefined}
       style={brandCssVars(branding?.colors ?? []) as React.CSSProperties}
@@ -8141,7 +8142,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   Home
                 </ActionButton>
               )}
-              <ActionButton
+              <Allow need="branches.manage"><ActionButton
                 type="button"
                 hint="Edit your shop name and storefront location."
                 onClick={() => setEditingLocation((v) => !v)}
@@ -8149,7 +8150,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                 className="px-2.5 py-1 rounded-[6px] hover:opacity-90 text-white font-semibold text-[11px] whitespace-nowrap transition-opacity"
               >
                 {editingLocation ? 'Close' : locationComplete ? 'Edit Shop' : 'Set Location'}
-              </ActionButton>
+              </ActionButton></Allow>
             </div>
           )}
         </div>
@@ -11023,22 +11024,22 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           Verify EFT Holds
                         </button>
                       )}
-                      <button
+                      <Allow need="sales.create"><button
                         type="button"
                         onClick={() => setWholesaleDeskState({ open: true, tab: 'quote' })}
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] bg-[#111827] text-white text-xs font-semibold hover:bg-[#1F2937]"
                       >
                         <BarChart3 className="w-3.5 h-3.5" />
                         Bulk Tier Quote
-                      </button>
-                      <button
+                      </button></Allow>
+                      <Allow need="inventory.adjust"><button
                         type="button"
                         onClick={() => setWholesaleDeskState({ open: true, tab: 'van' })}
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[6px] border border-[#E5E7EB] bg-[#FFFFFF] text-[#111827] text-xs font-semibold hover:bg-[#F6F6F4]"
                       >
                         <Truck className="w-3.5 h-3.5" />
                         Van Route Loadouts
-                      </button>
+                      </button></Allow>
                     </div>
                   </section>
                 )}
@@ -12964,20 +12965,20 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           Show EFT Holds ({wholesaleExposure.pendingBankClearanceCount})
                         </button>
                       )}
-                      <button
+                      <Allow need="sales.create"><button
                         type="button"
                         onClick={() => setWholesaleDeskState({ open: true, tab: 'quote' })}
                         className="px-2.5 py-1 rounded-lg bg-slate-900 text-white font-bold hover:bg-slate-800"
                       >
                         Tier Quote
-                      </button>
-                      <button
+                      </button></Allow>
+                      <Allow need="inventory.adjust"><button
                         type="button"
                         onClick={() => setWholesaleDeskState({ open: true, tab: 'van' })}
                         className="px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-slate-800 font-bold hover:bg-slate-100"
                       >
                         Van Loadouts
-                      </button>
+                      </button></Allow>
                     </div>
                   </div>
                 )}
@@ -18225,7 +18226,6 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
             )}
 
             {tab === 'erp' && !isCashierLocked && (
-              <PermissionContext.Provider value={can}>
               <BusinessErpPanel
                 sessionToken={session.token}
                 businessUid={session.uid}
@@ -18255,7 +18255,6 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                 onNotify={(msg, tone) => onNotify(msg, tone)}
                 onOpenUpgradeTab={!isStoreApp ? () => selectTab('more') : undefined}
               />
-              </PermissionContext.Provider>
             )}
 
             {categoriserOpen && !isCashierLocked && (
@@ -18338,13 +18337,13 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       </p>
                     </div>
                   </div>
-                  <button
+                  <Allow need="branches.manage"><button
                     type="button"
                     onClick={() => setEditingLocation(true)}
                     className="px-3.5 py-2 rounded-[6px] border border-[#E2E8F0] bg-[#FFFFFF] text-[#0F172A] text-xs font-semibold hover:bg-[#F8FAFC] shrink-0 min-h-[38px] transition-colors"
                   >
                     Edit Shop
-                  </button>
+                  </button></Allow>
                 </section>
 
                 {/* Primary Shortcuts — Crisp 2-col Mobile Grid */}
@@ -21038,5 +21037,6 @@ Body:
         }}
       />
     </div>
+    </PermissionContext.Provider>
   );
 };

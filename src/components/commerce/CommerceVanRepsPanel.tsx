@@ -1,3 +1,4 @@
+import { Allow } from '../Allow.tsx';
 import { MazeSelect } from '../MazeSelect.tsx';
 import React, { useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, MapPin, Plus, RefreshCw, Truck, Users } from 'lucide-react';
@@ -346,7 +347,7 @@ export const CommerceVanRepsPanel: React.FC<CommerceVanRepsPanelProps> = ({
             </h4>
           </div>
           {!isReadOnlyRole && (
-            <form onSubmit={handleCreateTerritory} className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <Allow need="branches.manage"><form onSubmit={handleCreateTerritory} className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <input
                 value={terrCode}
                 onChange={(e) => setTerrCode(e.target.value)}
@@ -376,7 +377,7 @@ export const CommerceVanRepsPanel: React.FC<CommerceVanRepsPanelProps> = ({
                   <Plus className="h-3.5 w-3.5" />
                 </button>
               </div>
-            </form>
+            </form></Allow>
           )}
           <div className="max-h-40 overflow-y-auto divide-y divide-slate-100 text-xs">
             {territories.map((t) => (
@@ -401,7 +402,7 @@ export const CommerceVanRepsPanel: React.FC<CommerceVanRepsPanelProps> = ({
             </h4>
           </div>
           {!isReadOnlyRole && (
-            <form onSubmit={handleCreateRep} className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <Allow need="staff.manage"><form onSubmit={handleCreateRep} className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               <input
                 value={repCode}
                 onChange={(e) => setRepCode(e.target.value)}
@@ -443,7 +444,7 @@ export const CommerceVanRepsPanel: React.FC<CommerceVanRepsPanelProps> = ({
                   <Plus className="h-3.5 w-3.5" />
                 </button>
               </div>
-            </form>
+            </form></Allow>
           )}
           <div className="max-h-40 overflow-y-auto divide-y divide-slate-100 text-xs">
             {reps.map((r) => (
@@ -468,7 +469,7 @@ export const CommerceVanRepsPanel: React.FC<CommerceVanRepsPanelProps> = ({
             Salesperson Commission Rules &amp; Payouts
           </h4>
           {!isReadOnlyRole && (
-            <form onSubmit={handleCreateCommRule} className="flex flex-wrap items-center gap-2">
+            <Allow need="staff.manage"><form onSubmit={handleCreateCommRule} className="flex flex-wrap items-center gap-2">
               <input
                 value={ruleName}
                 onChange={(e) => setRuleName(e.target.value)}
@@ -511,7 +512,7 @@ export const CommerceVanRepsPanel: React.FC<CommerceVanRepsPanelProps> = ({
               >
                 Add Rule
               </button>
-            </form>
+            </form></Allow>
           )}
         </div>
         <div className="text-[11px] text-slate-500">
@@ -548,7 +549,7 @@ export const CommerceVanRepsPanel: React.FC<CommerceVanRepsPanelProps> = ({
                     <td className="px-3 py-2">{c.status}</td>
                     <td className="px-3 py-2 text-right">
                       {c.status === 'ACCRUED' && !isReadOnlyRole && (
-                        <button
+                        <Allow need="ledger.post"><button
                           type="button"
                           disabled={busy}
                           onClick={() => void handlePayCommission(c.id)}
@@ -556,7 +557,7 @@ export const CommerceVanRepsPanel: React.FC<CommerceVanRepsPanelProps> = ({
                         >
                           <CheckCircle2 className="h-3 w-3" />
                           Pay M-Pesa
-                        </button>
+                        </button></Allow>
                       )}
                     </td>
                   </tr>
@@ -585,7 +586,7 @@ export const CommerceVanRepsPanel: React.FC<CommerceVanRepsPanelProps> = ({
 
         {!isReadOnlyRole && (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 bg-slate-50 p-3 rounded border border-slate-200">
-            <form onSubmit={handleCreateRoute} className="space-y-2">
+            <Allow need="branches.manage"><form onSubmit={handleCreateRoute} className="space-y-2">
               <div className="text-xs font-medium text-slate-700">Register Van Route</div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <input
@@ -628,9 +629,9 @@ export const CommerceVanRepsPanel: React.FC<CommerceVanRepsPanelProps> = ({
               >
                 Save Route
               </button>
-            </form>
+            </form></Allow>
 
-            <form onSubmit={handleCreateVanLoad} className="space-y-2">
+            <Allow need="sales.create"><form onSubmit={handleCreateVanLoad} className="space-y-2">
               <div className="text-xs font-medium text-slate-700">Dispatch New Van Load</div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <MazeSelect
@@ -689,7 +690,7 @@ export const CommerceVanRepsPanel: React.FC<CommerceVanRepsPanelProps> = ({
               >
                 Load Stock onto Van
               </button>
-            </form>
+            </form></Allow>
           </div>
         )}
 
@@ -750,14 +751,14 @@ export const CommerceVanRepsPanel: React.FC<CommerceVanRepsPanelProps> = ({
                           <option value="mpesa">M-Pesa</option>
                           <option value="credit">Credit (AR)</option>
                         </MazeSelect>
-                        <button
+                        <Allow need="sales.create"><button
                           type="button"
                           disabled={busy}
                           onClick={() => void handleVanSell(ld)}
                           className="rounded bg-slate-900 px-2.5 py-1 text-xs font-medium text-white hover:bg-slate-800"
                         >
                           Record Sale
-                        </button>
+                        </button></Allow>
                       </>
                     )}
                     {ld.status !== 'RETURNED' && remainingQty > 0 && (
@@ -782,14 +783,14 @@ export const CommerceVanRepsPanel: React.FC<CommerceVanRepsPanelProps> = ({
                           }
                           className="w-14 rounded border border-slate-300 px-2 py-1 text-xs tabular-nums"
                         />
-                        <button
+                        <Allow need="inventory.adjust"><button
                           type="button"
                           disabled={busy}
                           onClick={() => void handleVanReturn(ld)}
                           className="rounded border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
                         >
                           Return Unsold
-                        </button>
+                        </button></Allow>
                       </>
                     )}
                     <input
@@ -805,14 +806,14 @@ export const CommerceVanRepsPanel: React.FC<CommerceVanRepsPanelProps> = ({
                       }
                       className="w-24 rounded border border-slate-300 px-2 py-1 text-xs tabular-nums"
                     />
-                    <button
+                    <Allow need="ledger.post"><button
                       type="button"
                       disabled={busy}
                       onClick={() => void handleVanReconcile(ld)}
                       className="rounded bg-emerald-700 px-2.5 py-1 text-xs font-medium text-white hover:bg-emerald-800"
                     >
                       Reconcile Route
-                    </button>
+                    </button></Allow>
                   </div>
                 )}
               </div>

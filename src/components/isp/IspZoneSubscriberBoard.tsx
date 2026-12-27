@@ -1,3 +1,4 @@
+import { Allow } from '../Allow.tsx';
 import { MazeSelect } from '../MazeSelect.tsx';
 import React, { useMemo, useState } from 'react';
 import {
@@ -265,14 +266,14 @@ export const IspZoneSubscriberBoard: React.FC<IspZoneSubscriberBoardProps> = ({
               serial numbers, and manage deferred billing and SLA tickets visually by estate zone.
             </p>
           </div>
-          <button
+          <Allow need="inventory.adjust"><button
             type="button"
             onClick={onManagePlansAndSubs}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#0891B2] text-white text-xs font-bold hover:bg-[#0E7490]"
           >
             <Plus className="w-3.5 h-3.5" />
             Add Bandwidth Plan &amp; Subscriber
-          </button>
+          </button></Allow>
         </div>
       )}
 
