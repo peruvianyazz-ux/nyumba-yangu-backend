@@ -1,3 +1,4 @@
+import { MazeSelect } from './MazeSelect.tsx';
 import React, { useMemo, useState } from 'react';
 import {
   CalendarDays,
@@ -242,7 +243,7 @@ export const EventsSection: React.FC<EventsSectionProps> = ({
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
-            <select
+            <MazeSelect
               value={countyFilter}
               onChange={(e) => setCountyFilter(e.target.value)}
               aria-label="Filter events by county"
@@ -254,7 +255,7 @@ export const EventsSection: React.FC<EventsSectionProps> = ({
                   {c.name}
                 </option>
               ))}
-            </select>
+            </MazeSelect>
 
             <button
               type="button"
@@ -530,7 +531,7 @@ export const EventsSection: React.FC<EventsSectionProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-semibold text-[var(--maze-text)] mb-1">Category</label>
-                  <select
+                  <MazeSelect
                     value={category}
                     onChange={(e) => setCategory(e.target.value)}
                     className="w-full px-3 py-2 rounded-xl border border-[var(--maze-border)] bg-[var(--maze-surface)] text-sm text-[var(--maze-text)]"
@@ -540,12 +541,12 @@ export const EventsSection: React.FC<EventsSectionProps> = ({
                         {c}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </div>
 
                 <div>
                   <label className="block font-semibold text-[var(--maze-text)] mb-1">County</label>
-                  <select
+                  <MazeSelect
                     value={county}
                     onChange={(e) => setCounty(e.target.value)}
                     className="w-full px-3 py-2 rounded-xl border border-[var(--maze-border)] bg-[var(--maze-surface)] text-sm text-[var(--maze-text)]"
@@ -555,7 +556,7 @@ export const EventsSection: React.FC<EventsSectionProps> = ({
                         {c.name}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 </div>
               </div>
 

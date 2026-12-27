@@ -1,3 +1,4 @@
+import { MazeSelect } from './MazeSelect.tsx';
 import React from 'react';
 import { Monitor, Moon, Sun } from 'lucide-react';
 import { useLang } from '../lib/i18n.ts';
@@ -54,7 +55,7 @@ export const UiPreferencesPanel: React.FC = () => {
 
         <div className="space-y-2">
           <label htmlFor="maze-language-preference" className="block text-xs font-semibold text-[#141414] dark:text-white">{t('preferences.language')}</label>
-          <select
+          <MazeSelect
             id="maze-language-preference"
             value={lang}
             onChange={(event) => setLang(event.target.value as MazeLanguagePreference)}
@@ -62,7 +63,7 @@ export const UiPreferencesPanel: React.FC = () => {
           >
             <option value="en">{t('preferences.english')}</option>
             <option value="sw">{t('preferences.swahili')}</option>
-          </select>
+          </MazeSelect>
         </div>
 
         <p className="text-[11px] leading-relaxed text-[#7A7A7E] dark:text-[#B4B4BA]">{t('preferences.note')}</p>

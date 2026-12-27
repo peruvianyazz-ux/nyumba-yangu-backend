@@ -1,3 +1,4 @@
+import { MazeSelect } from './MazeSelect.tsx';
 import React, { useEffect, useState } from 'react';
 import {
   BookOpen,
@@ -1129,7 +1130,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                       <label className="block text-xs font-medium text-white/85 mb-1">
                         County (47 Kenyan Counties) *
                       </label>
-                      <select
+                      <MazeSelect
                         value={county}
                         onChange={(e) => {
                           const c = e.target.value;
@@ -1144,7 +1145,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                             {c.name}
                           </option>
                         ))}
-                      </select>
+                      </MazeSelect>
                     </div>
                     <div>
                       <label className="block text-xs font-medium text-white/85 mb-1">
@@ -1577,7 +1578,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                     <label className="block text-xs font-medium text-white/85 mb-1">
                       County (47 Kenyan Counties) *
                     </label>
-                    <select
+                    <MazeSelect
                       value={county}
                       onChange={(e) => {
                         const c = e.target.value;
@@ -1592,7 +1593,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                           {c.name}
                         </option>
                       ))}
-                    </select>
+                    </MazeSelect>
                   </div>
                   <div>
                     <label className="block text-xs font-medium text-white/85 mb-1">

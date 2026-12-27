@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
@@ -380,7 +381,7 @@ export const AgrovetInlineWorkbench: React.FC<AgrovetInlineWorkbenchProps> = ({
           {quickMode === 'batch_sale' && (
             <form onSubmit={(e) => void handleQuickSale(e)} className="space-y-2.5">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <select
+                <MazeSelect
                   value={saleBatchId}
                   onChange={(e) => setSaleBatchId(e.target.value)}
                   className="px-2.5 py-1.5 text-xs border border-slate-300 rounded bg-white"
@@ -394,8 +395,8 @@ export const AgrovetInlineWorkbench: React.FC<AgrovetInlineWorkbenchProps> = ({
                       </option>
                     );
                   })}
-                </select>
-                <select
+                </MazeSelect>
+                <MazeSelect
                   value={saleFarmerId}
                   onChange={(e) => {
                     setSaleFarmerId(e.target.value);
@@ -413,7 +414,7 @@ export const AgrovetInlineWorkbench: React.FC<AgrovetInlineWorkbenchProps> = ({
                       {f.full_name} ({f.farmer_no})
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
 
               {isBatchBlocked && selectedBatch && (
@@ -440,7 +441,7 @@ export const AgrovetInlineWorkbench: React.FC<AgrovetInlineWorkbenchProps> = ({
                   placeholder="Qty"
                   className="px-2.5 py-1.5 text-xs border border-slate-300 rounded font-mono"
                 />
-                <select
+                <MazeSelect
                   value={saleMethod}
                   onChange={(e) => setSaleMethod(e.target.value as AgrovetSalePaymentMethod)}
                   className="px-2.5 py-1.5 text-xs border border-slate-300 rounded bg-white"
@@ -449,7 +450,7 @@ export const AgrovetInlineWorkbench: React.FC<AgrovetInlineWorkbenchProps> = ({
                   <option value="cash">Cash</option>
                   <option value="bank">Bank</option>
                   <option value="seasonal_credit">Seasonal Credit</option>
-                </select>
+                </MazeSelect>
                 <button
                   type="submit"
                   disabled={saving || isBatchBlocked || !saleBatchId}
@@ -487,7 +488,7 @@ export const AgrovetInlineWorkbench: React.FC<AgrovetInlineWorkbenchProps> = ({
 
           {quickMode === 'receive_batch' && (
             <form onSubmit={(e) => void handleQuickIntake(e)} className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-              <select
+              <MazeSelect
                 value={inProductId}
                 onChange={(e) => setInProductId(e.target.value)}
                 className="px-2.5 py-1.5 text-xs border border-slate-300 rounded bg-white col-span-2 sm:col-span-3"
@@ -498,7 +499,7 @@ export const AgrovetInlineWorkbench: React.FC<AgrovetInlineWorkbenchProps> = ({
                     {p.product_code} · {p.product_name}
                   </option>
                 ))}
-              </select>
+              </MazeSelect>
               <input
                 value={inBatchNo}
                 onChange={(e) => setInBatchNo(e.target.value)}
@@ -519,7 +520,7 @@ export const AgrovetInlineWorkbench: React.FC<AgrovetInlineWorkbenchProps> = ({
                 placeholder="Qty"
                 className="px-2.5 py-1.5 text-xs border border-slate-300 rounded font-mono"
               />
-              <select
+              <MazeSelect
                 value={inMethod}
                 onChange={(e) => setInMethod(e.target.value as AgrovetIntakePaymentMethod)}
                 className="px-2.5 py-1.5 text-xs border border-slate-300 rounded bg-white"
@@ -527,7 +528,7 @@ export const AgrovetInlineWorkbench: React.FC<AgrovetInlineWorkbenchProps> = ({
                 <option value="mpesa">M-Pesa</option>
                 <option value="cash">Cash</option>
                 <option value="credit">Supplier Credit</option>
-              </select>
+              </MazeSelect>
               <button
                 type="submit"
                 disabled={saving || !inProductId}
@@ -540,7 +541,7 @@ export const AgrovetInlineWorkbench: React.FC<AgrovetInlineWorkbenchProps> = ({
 
           {quickMode === 'harvest_repay' && (
             <form onSubmit={(e) => void handleQuickRepay(e)} className="grid grid-cols-1 sm:grid-cols-4 gap-2">
-              <select
+              <MazeSelect
                 value={repayCreditId}
                 onChange={(e) => {
                   setRepayCreditId(e.target.value);
@@ -560,7 +561,7 @@ export const AgrovetInlineWorkbench: React.FC<AgrovetInlineWorkbenchProps> = ({
                       </option>
                     );
                   })}
-              </select>
+              </MazeSelect>
               <input
                 type="number"
                 min="1"
@@ -570,7 +571,7 @@ export const AgrovetInlineWorkbench: React.FC<AgrovetInlineWorkbenchProps> = ({
                 className="px-2.5 py-1.5 text-xs border border-slate-300 rounded font-mono"
               />
               <div className="flex gap-1.5">
-                <select
+                <MazeSelect
                   value={repayMethod}
                   onChange={(e) => setRepayMethod(e.target.value as AgrovetCashMethod)}
                   className="px-2 py-1.5 text-xs border border-slate-300 rounded bg-white flex-1"
@@ -578,7 +579,7 @@ export const AgrovetInlineWorkbench: React.FC<AgrovetInlineWorkbenchProps> = ({
                   <option value="mpesa">M-Pesa</option>
                   <option value="cash">Cash</option>
                   <option value="bank">Bank</option>
-                </select>
+                </MazeSelect>
                 <button
                   type="submit"
                   disabled={saving || !repayCreditId}

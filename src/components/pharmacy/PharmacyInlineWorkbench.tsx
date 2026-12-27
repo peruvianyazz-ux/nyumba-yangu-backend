@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
@@ -373,7 +374,7 @@ export const PharmacyInlineWorkbench: React.FC<PharmacyInlineWorkbenchProps> = (
           {quickMode === 'dispense' && (
             <form onSubmit={(e) => void handleQuickDispense(e)} className="space-y-2.5 text-xs">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <select
+                <MazeSelect
                   value={dispMedId}
                   onChange={(e) => setDispMedId(e.target.value)}
                   className="px-2.5 py-1.5 border border-slate-300 rounded bg-white"
@@ -384,8 +385,8 @@ export const PharmacyInlineWorkbench: React.FC<PharmacyInlineWorkbenchProps> = (
                       {m.brand_name} ({m.generic_name} {m.strength}) · {m.dispense_schedule}
                     </option>
                   ))}
-                </select>
-                <select
+                </MazeSelect>
+                <MazeSelect
                   value={dispPatientId}
                   onChange={(e) => setDispPatientId(e.target.value)}
                   className="px-2.5 py-1.5 border border-slate-300 rounded bg-white"
@@ -396,7 +397,7 @@ export const PharmacyInlineWorkbench: React.FC<PharmacyInlineWorkbenchProps> = (
                       {p.full_name} {p.allergens_csv || p.allergy_notes ? '(Allergy Note)' : ''}
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
               </div>
 
               {preview?.allocations?.[0] && (
@@ -436,7 +437,7 @@ export const PharmacyInlineWorkbench: React.FC<PharmacyInlineWorkbenchProps> = (
                     className="px-2.5 py-1.5 border border-slate-300 rounded"
                   />
                 ) : (
-                  <select
+                  <MazeSelect
                     value={dispRxId}
                     onChange={(e) => setDispRxId(e.target.value)}
                     className="px-2.5 py-1.5 border border-slate-300 rounded bg-white"
@@ -447,7 +448,7 @@ export const PharmacyInlineWorkbench: React.FC<PharmacyInlineWorkbenchProps> = (
                         {rx.rx_no}
                       </option>
                     ))}
-                  </select>
+                  </MazeSelect>
                 )}
                 <input
                   type="number"
@@ -456,7 +457,7 @@ export const PharmacyInlineWorkbench: React.FC<PharmacyInlineWorkbenchProps> = (
                   onChange={(e) => setDispQty(e.target.value)}
                   className="px-2.5 py-1.5 border border-slate-300 rounded font-mono"
                 />
-                <select
+                <MazeSelect
                   value={dispMethod}
                   onChange={(e) => setDispMethod(e.target.value as PharmacyDispensePaymentMethod)}
                   className="px-2.5 py-1.5 border border-slate-300 rounded bg-white"
@@ -465,7 +466,7 @@ export const PharmacyInlineWorkbench: React.FC<PharmacyInlineWorkbenchProps> = (
                   <option value="cash">Cash</option>
                   <option value="bank">Bank</option>
                   <option value="credit">Credit</option>
-                </select>
+                </MazeSelect>
                 <button
                   type="submit"
                   disabled={
@@ -483,7 +484,7 @@ export const PharmacyInlineWorkbench: React.FC<PharmacyInlineWorkbenchProps> = (
 
           {quickMode === 'receive_batch' && (
             <form onSubmit={(e) => void handleQuickIntake(e)} className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
-              <select
+              <MazeSelect
                 value={inMedId}
                 onChange={(e) => setInMedId(e.target.value)}
                 className="px-2.5 py-1.5 border border-slate-300 rounded bg-white col-span-2 sm:col-span-3"
@@ -494,7 +495,7 @@ export const PharmacyInlineWorkbench: React.FC<PharmacyInlineWorkbenchProps> = (
                     {m.brand_name} ({m.generic_name} {m.strength})
                   </option>
                 ))}
-              </select>
+              </MazeSelect>
               <input
                 value={inBatchNo}
                 onChange={(e) => setInBatchNo(e.target.value)}
@@ -515,7 +516,7 @@ export const PharmacyInlineWorkbench: React.FC<PharmacyInlineWorkbenchProps> = (
                 placeholder="Qty"
                 className="px-2.5 py-1.5 border border-slate-300 rounded font-mono"
               />
-              <select
+              <MazeSelect
                 value={inMethod}
                 onChange={(e) => setInMethod(e.target.value as PharmacyIntakePaymentMethod)}
                 className="px-2.5 py-1.5 border border-slate-300 rounded bg-white"
@@ -523,7 +524,7 @@ export const PharmacyInlineWorkbench: React.FC<PharmacyInlineWorkbenchProps> = (
                 <option value="mpesa">M-Pesa</option>
                 <option value="cash">Cash</option>
                 <option value="credit">Supplier Credit</option>
-              </select>
+              </MazeSelect>
               <button
                 type="submit"
                 disabled={saving || !inMedId}

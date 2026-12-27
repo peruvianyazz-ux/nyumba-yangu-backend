@@ -1,3 +1,4 @@
+import { MazeSelect } from '../MazeSelect.tsx';
 import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { PasswordInput } from '../ui/PasswordInput.tsx';
@@ -841,7 +842,7 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
                   placeholder="Code (auto if blank)"
                   className="px-2.5 py-1.5 rounded-lg border border-slate-300 font-mono uppercase"
                 />
-                <select
+                <MazeSelect
                   value={planConnType}
                   onChange={(e) => setPlanConnType(e.target.value as IspConnectionType)}
                   className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
@@ -850,7 +851,7 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
                   <option value="WISP">Fixed Wireless (WISP)</option>
                   <option value="DEDICATED_DIA">Dedicated DIA</option>
                   <option value="HOTSPOT">Hotspot Tier</option>
-                </select>
+                </MazeSelect>
                 <input
                   type="text"
                   required
@@ -971,7 +972,7 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
                   placeholder="Phone (07xx...)"
                   className="px-2.5 py-1.5 rounded-lg border border-slate-300"
                 />
-                <select
+                <MazeSelect
                   value={subPlanId}
                   onChange={(e) => setPlanIdForSub(e.target.value)}
                   className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
@@ -982,7 +983,7 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
                       {p.name} ({p.download_mbps}M · {fmtKes(p.recurring_fee_minor)})
                     </option>
                   ))}
-                </select>
+                </MazeSelect>
                 <input
                   type="text"
                   value={subPppoe}
@@ -1148,7 +1149,7 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
               <h3 className="text-sm font-bold text-slate-900">
                 Recurring &amp; Installation Fee Invoice
               </h3>
-              <select
+              <MazeSelect
                 required
                 value={billSubId}
                 onChange={(e) => setBillSubId(e.target.value)}
@@ -1160,7 +1161,7 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
                     {s.full_name} ({s.account_no})
                   </option>
                 ))}
-              </select>
+              </MazeSelect>
               <div className="space-y-1.5">
                 <label className="flex items-center gap-2">
                   <input
@@ -1216,7 +1217,7 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
               className="rounded-xl border border-slate-200 bg-white p-4 space-y-3 text-xs"
             >
               <h3 className="text-sm font-bold text-slate-900">Collect Subscriber Payment</h3>
-              <select
+              <MazeSelect
                 required
                 value={payInvId}
                 onChange={(e) => {
@@ -1235,7 +1236,7 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
                       {fmtKes(i.balance_minor)}
                     </option>
                   ))}
-              </select>
+              </MazeSelect>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <input
                   type="number"
@@ -1247,7 +1248,7 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
                   placeholder="Amount KES"
                   className="px-2.5 py-1.5 rounded-lg border border-slate-300 font-mono"
                 />
-                <select
+                <MazeSelect
                   value={payMethod}
                   onChange={(e) => setPayMethod(e.target.value as IspPaymentMethod)}
                   className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
@@ -1255,7 +1256,7 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
                   <option value="mpesa">M-Pesa (1020)</option>
                   <option value="bank">Bank (1030)</option>
                   <option value="cash">Cash (1010)</option>
-                </select>
+                </MazeSelect>
               </div>
               <input
                 type="text"
@@ -1370,7 +1371,7 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
               className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 font-mono uppercase"
             />
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <select
+              <MazeSelect
                 value={cpeType}
                 onChange={(e) => setCpeType(e.target.value as IspCpeDeviceType)}
                 className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
@@ -1380,7 +1381,7 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
                 <option value="CPE_RADIO">WISP CPE Radio</option>
                 <option value="AP">Hotspot AP</option>
                 <option value="MESH_NODE">Mesh Node</option>
-              </select>
+              </MazeSelect>
               <input
                 type="number"
                 min="0"
@@ -1435,7 +1436,7 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
                     </span>
                     {!isReadOnlyRole && cpe.status === 'IN_STOCK' && (
                       <>
-                        <select
+                        <MazeSelect
                           value={cpeAssignTargets[cpe.id] || data?.subscribers[0]?.id || ''}
                           onChange={(e) =>
                             setCpeAssignTargets((prev) => ({ ...prev, [cpe.id]: e.target.value }))
@@ -1447,7 +1448,7 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
                               {s.full_name}
                             </option>
                           ))}
-                        </select>
+                        </MazeSelect>
                         <Allow need="inventory.adjust"><button
                           type="button"
                           onClick={() => void handleAssignCpe(cpe.id)}
@@ -1543,7 +1544,7 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
                   />
                 </label>
               </div>
-              <select
+              <MazeSelect
                 value={hsPayMethod}
                 onChange={(e) => setHsPayMethod(e.target.value as IspPaymentMethod)}
                 className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
@@ -1551,7 +1552,7 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
                 <option value="mpesa">M-Pesa (1020)</option>
                 <option value="cash">Cash (1010)</option>
                 <option value="bank">Bank (1030)</option>
-              </select>
+              </MazeSelect>
               <button
                 type="submit"
                 disabled={saving || isReadOnlyRole}
@@ -1593,7 +1594,7 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
                 placeholder="https://your-radius-or-mikrotik-bridge/webhook"
                 className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 font-mono"
               />
-              <select
+              <MazeSelect
                 value={whProtocol}
                 onChange={(e) => setWhProtocol(e.target.value as IspWebhookProtocol)}
                 className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
@@ -1601,7 +1602,7 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
                 <option value="GENERIC_WEBHOOK">Generic Signed Webhook</option>
                 <option value="MIKROTIK_BRIDGE">MikroTik RouterOS Bridge</option>
                 <option value="RADIUS_BRIDGE">FreeRADIUS / CoA Bridge</option>
-              </select>
+              </MazeSelect>
               <PasswordInput
                 value={whSecret}
                 onChange={(e) => setWhSecret(e.target.value)}
@@ -1697,7 +1698,7 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
               className="rounded-xl border border-slate-200 bg-white p-4 space-y-3 text-xs"
             >
               <h3 className="text-sm font-bold text-slate-900">Open Service Ticket (SLA)</h3>
-              <select
+              <MazeSelect
                 required
                 value={tktSubId}
                 onChange={(e) => setTktSubId(e.target.value)}
@@ -1709,9 +1710,9 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
                     {s.full_name} ({s.account_no})
                   </option>
                 ))}
-              </select>
+              </MazeSelect>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <select
+                <MazeSelect
                   value={tktCat}
                   onChange={(e) => setTktCat(e.target.value as IspTicketCategory)}
                   className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
@@ -1722,8 +1723,8 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
                   <option value="CPE_FAULT">Router/ONT Fault</option>
                   <option value="INSTALLATION">Installation</option>
                   <option value="BILLING">Billing Query</option>
-                </select>
-                <select
+                </MazeSelect>
+                <MazeSelect
                   value={tktPriority}
                   onChange={(e) => setTktPriority(e.target.value as IspTicketPriority)}
                   className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
@@ -1732,7 +1733,7 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
                   <option value="MEDIUM">Medium</option>
                   <option value="HIGH">High</option>
                   <option value="CRITICAL">Critical</option>
-                </select>
+                </MazeSelect>
               </div>
               <input
                 type="text"
@@ -1985,7 +1986,7 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
               <h3 className="text-sm font-bold text-slate-900">
                 Effective-Dated ISP Tax &amp; Policy Rules
               </h3>
-              <select
+              <MazeSelect
                 value={polKey}
                 onChange={(e) => setPolKey(e.target.value as IspPolicyRuleKey)}
                 className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
@@ -1997,7 +1998,7 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
                 <option value="DEFAULT_SLA_RESPONSE_MINS">DEFAULT_SLA_RESPONSE_MINS</option>
                 <option value="DEFAULT_SLA_RESOLUTION_HOURS">DEFAULT_SLA_RESOLUTION_HOURS</option>
                 <option value="DEFAULT_DEFERRED_REVENUE_DAYS">DEFAULT_DEFERRED_REVENUE_DAYS</option>
-              </select>
+              </MazeSelect>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <input
                   type="number"
@@ -2014,14 +2015,14 @@ export const IspFibreConsole: React.FC<IspFibreConsoleProps> = ({
                   className="px-2.5 py-1.5 rounded-lg border border-slate-300 font-mono"
                 />
               </div>
-              <select
+              <MazeSelect
                 value={polVerStatus}
                 onChange={(e) => setPolVerStatus(e.target.value as IspPolicyVerificationStatus)}
                 className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white"
               >
                 <option value="NEEDS_VERIFICATION">NEEDS_VERIFICATION</option>
                 <option value="VERIFIED">VERIFIED</option>
-              </select>
+              </MazeSelect>
               <button
                 type="submit"
                 disabled={saving || isReadOnlyRole}
