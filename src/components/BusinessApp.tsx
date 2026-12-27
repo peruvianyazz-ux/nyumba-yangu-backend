@@ -2152,7 +2152,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       };
       const res = await api.updateProfileSettings(session.token, {
         vendor_profile: cleanProfile,
-      });
+      }, staffActorHeaders);
       setProfile(res.vendor_profile || cleanProfile);
       onUpdateSessionProfile({
         role: res.role,
@@ -2205,7 +2205,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     try {
       const res = await api.updateProfileSettings(session.token, {
         vendor_profile: nextProfile,
-      });
+      }, staffActorHeaders);
       const persisted = res.vendor_profile || nextProfile;
       setProfile(persisted);
       onUpdateSessionProfile({
@@ -2266,7 +2266,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     try {
       const res = await api.updateProfileSettings(session.token, {
         vendor_profile: nextProfile,
-      });
+      }, staffActorHeaders);
       const persisted = res.vendor_profile || nextProfile;
       setProfile(persisted);
       onUpdateSessionProfile({
@@ -2303,7 +2303,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     try {
       const res = await api.updateProfileSettings(session.token, {
         vendor_profile: nextProfile,
-      });
+      }, staffActorHeaders);
       setProfile(res.vendor_profile || nextProfile);
       onUpdateSessionProfile({
         role: res.role,
@@ -7866,6 +7866,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const DESKTOP_NAV_ITEMS = ALL_DESKTOP_NAV_ITEMS.filter((item) => isNavAllowed(item.id));
   const MOBILE_NAV_ITEMS = ALL_MOBILE_NAV_ITEMS.filter((item) => isNavAllowed(item.id));
 
+  // A long menu cannot share one row with the shop name and actions, so it gets a full row of its own.
+  const desktopNavOwnRow = !isCashierLocked && DESKTOP_NAV_ITEMS.length > 4;
+
   const cashChangeDue =
     salePaymentMethod === 'cash' &&
     tenderedCash !== '' &&
@@ -7882,7 +7885,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     >
       {/* Top Bar: Crisp 3-Zone Floating Navigation */}
       <FloatingNav barClassName="maze-header-shell maze-glass" spacerClassName="h-[70px]">
-        <div className="maze-header-inner">
+        <div className={`maze-header-inner ${desktopNavOwnRow ? 'maze-header-stacked' : ''}`}>
           {/* Zone 1: Brand Left */}
           <div className="flex items-center gap-2.5 min-w-0 flex-1 lg:flex-none">
             {branding?.logo ? (
@@ -7916,7 +7919,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
             </div>
           </div>
 
-          {/* Zone 2: Flexible / Scrollable Center Nav */}
+          {/* Zone 2: Center Nav (own row on desktop when long, never scrolled out of view) */}
           {!isCashierLocked && (
             <div className="hidden lg:flex maze-header-center">
               <nav
@@ -8160,7 +8163,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       <main className="maze-container company-dashboard-main px-3 sm:px-6 pt-5 sm:pt-7 flex-1 space-y-6 sm:space-y-7">
         <CompanyBrandBanner branding={branding} />
         {/* Mandatory Shop Location Card (Hidden in Cashier Lock Mode) */}
-        {!isCashierLocked && (!locationComplete || editingLocation) && (
+        {!isCashierLocked && can('branches.manage') && (!locationComplete || editingLocation) && (
           <section className="bento-glass border-[#BCE6C6] p-5 space-y-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
@@ -8454,6 +8457,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                 />
               </div>
 
+              <Allow need="branches.manage">
               <div className="sm:col-span-2 lg:col-span-3 rounded-xl border border-slate-200 bg-slate-50/80 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                 <div>
                   <p className="text-xs font-bold text-slate-900">Buyer Stock Display Mode</p>
@@ -8488,6 +8492,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   </button>
                 </div>
               </div>
+              </Allow>
 
               {/* Phantom Inventory Safety Buffer & Anti-Scraping Price Controls */}
               <div className="sm:col-span-2 lg:col-span-3 grid grid-cols-1 md:grid-cols-2 gap-3 rounded-xl border border-emerald-200 bg-emerald-50/60 p-3.5">
@@ -8576,7 +8581,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         ) : (
           <>
             {/* Legacy account onboarding: prompt business type if none saved yet */}
-            {!isCashierLocked && !profile.business_type && (
+            {!isCashierLocked && can('branches.manage') && !profile.business_type && (
               <BusinessTypeSelectorGrid
                 activeType=""
                 saving={saving}
@@ -11256,6 +11261,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       </label>
                     </div>
 
+                    <Allow need="branches.manage">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
                         Shelf Publish Mode:
@@ -11297,6 +11303,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                         </button>
                       </div>
                     </div>
+                    </Allow>
                   </div>
 
                   {selectedSkuIds.length > 0 && (
@@ -14583,7 +14590,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                     <label className="font-semibold text-slate-700">
                                       Receiving Bank Account
                                     </label>
-                                    {!isCashierLocked && (
+                                    {!isCashierLocked && can('branches.manage') && (
                                       <button
                                         type="button"
                                         onClick={() => {
@@ -20008,6 +20015,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                 <p className="text-[11px] text-slate-600">
                   <strong>E2EE Isolation:</strong> Cost prices &amp; private ledgers stay encrypted; only public availability is cached.
                 </p>
+                <Allow need="branches.manage">
                 <button
                   type="button"
                   disabled={saving}
@@ -20024,6 +20032,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                 >
                   Save Connector Policy
                 </button>
+                </Allow>
               </div>
             </div>
 

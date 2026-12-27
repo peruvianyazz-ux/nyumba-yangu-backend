@@ -1174,8 +1174,9 @@ function normalizeVendorProfile(raw: unknown, requireFields = false): VendorProf
 
 // Legacy business routes were gated only by "is a vendor account". When a staff identity is presented (a till locked
 // to a staff member), that member's permission is now required. A request with no staff identity is the business
-// account holder itself, who resolves to the owner anyway, so it passes as before. Staff identity is still
-// header-asserted until REQUIRE_STAFF_TOKEN is on (see docs/maze/UI_ACCESS_AUDIT.md).
+// account holder itself, who resolves to the owner anyway, so it passes as before. Header-only staff identity is
+// refused (the signed x-staff-token is required), but a caller holding the business session can send no staff
+// headers at all and is then treated as the owner.
 async function requireLegacyPermission(
   request: Request,
   env: Env,
@@ -5512,6 +5513,11 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
         if ((body.enable_vendor === true || 'vendor_profile' in body) && nextRole !== 'vendor' && !user.admin) {
           return json({ error: 'Household accounts cannot be promoted to Business accounts. Sign in or register with a separate Business account.', code: 'BUSINESS_ACCOUNT_REQUIRED' }, 403);
+        }
+        // Shop settings are business-wide. A signed-in staff member needs branches.manage to change them;
+        // the username visibility switch is not part of the shop profile.
+        if ('vendor_profile' in body || body.enable_vendor === true) {
+          await requireLegacyPermission(request, env, 'branches.manage');
         }
         if (typeof body.msg_visible === 'boolean') nextVisible = body.msg_visible;
         const existingProf = parseVendorProfile(user.vendor_profile);

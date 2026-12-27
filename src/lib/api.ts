@@ -753,13 +753,14 @@ export const api = {
     payload: {
       msg_visible?: boolean;
       vendor_profile?: VendorProfile | null;
-    }
+    },
+    staffHeaders?: Record<string, string>
   ) =>
     requestJson<{
       msg_visible: boolean;
       role: 'consumer' | 'vendor' | 'admin';
       vendor_profile: VendorProfile | null;
-    }>('POST', '/api/profile/settings', payload, token),
+    }>('POST', '/api/profile/settings', payload, token, staffHeaders),
 
   listSessions: (token: string | null) =>
     requestJson<{ sessions: ActiveSessionInfo[] }>('GET', '/api/sessions', undefined, token),

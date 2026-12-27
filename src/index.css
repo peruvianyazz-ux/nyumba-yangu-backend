@@ -257,6 +257,35 @@
   display: none;
 }
 
+@media (min-width: 1024px) {
+  .maze-header-stacked {
+    flex-wrap: wrap;
+  }
+
+  .maze-header-stacked .maze-header-center {
+    order: 3;
+    flex-basis: 100%;
+    overflow: visible;
+  }
+
+  .maze-header-stacked .maze-header-center nav {
+    width: 100%;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+
+  .maze-header-stacked .maze-header-center nav > * {
+    flex: 1 0 auto;
+    justify-content: center;
+  }
+
+  .maze-header-stacked .maze-header-center .maze-nav-pill {
+    width: 100%;
+    justify-content: center;
+    padding-inline: 6px;
+  }
+}
+
 .maze-header-right {
   display: flex;
   align-items: center;

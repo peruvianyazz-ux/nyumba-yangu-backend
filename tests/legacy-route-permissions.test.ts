@@ -312,3 +312,28 @@ test('ERP journal, asset and depreciation writes need ledger.post', async () => 
     }
   }
 });
+
+test('shop profile saves need branches.manage for signed-in staff; the owner is unaffected', async () => {
+  const { env, sqlite } = setup();
+  seedScopedStaff(sqlite, { businessId: LP_UID, staffId: 'stf_lp_manager', name: 'Manager', role: 'manager', scopeType: 'business', scopeId: LP_UID });
+  seedScopedStaff(sqlite, { businessId: LP_UID, staffId: 'stf_lp_accountant', name: 'Accountant', role: 'accountant', scopeType: 'business', scopeId: LP_UID });
+  const path = '/api/profile/settings';
+  const save = (staffId: string | undefined, body: Record<string, unknown>) =>
+    reqJson(env, { method: 'POST', path, token: LP_TOKEN, staffId, body });
+  const profile = () => (sqlite.prepare('SELECT vendor_profile FROM users WHERE uid = ?').get(LP_UID) as { vendor_profile: string | null }).vendor_profile;
+
+  const before = profile();
+  for (const staffId of ['stf_lp_cashier', 'stf_lp_accountant']) {
+    for (const body of [{ vendor_profile: { shop_name: 'Changed by staff' } }, { vendor_profile: null }, { enable_vendor: true }]) {
+      const res = await save(staffId, body);
+      assert.equal(res.status, 403, `${staffId} ${JSON.stringify(body)}: ${JSON.stringify(res.json)}`);
+    }
+  }
+  assert.equal(profile(), before);
+  assert.equal((await save('stf_lp_cashier', { msg_visible: true })).status, 200);
+
+  for (const staffId of ['stf_lp_manager', undefined]) {
+    const res = await save(staffId, { vendor_profile: { ...JSON.parse(before || '{}'), shop_name: 'Renamed shop', county: 'Nairobi', town: 'Westlands', exact_location: 'Synthetic test street' } });
+    assert.equal(res.status, 200, `${staffId ?? 'owner'}: ${JSON.stringify(res.json)}`);
+  }
+});
