@@ -1,3 +1,4 @@
+import { Allow } from '../Allow.tsx';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
@@ -394,7 +395,7 @@ export const AboutThisNumberDrawer: React.FC<AboutThisNumberDrawerProps> = ({
                   </p>
                 </div>
                 {!isReadOnlyRole && (
-                  <button
+                  <Allow need="reports.view"><button
                     type="button"
                     disabled={submitting}
                     onClick={handleRevertOverride}
@@ -402,7 +403,7 @@ export const AboutThisNumberDrawer: React.FC<AboutThisNumberDrawerProps> = ({
                   >
                     <RotateCcw className="h-3.5 w-3.5" />
                     Revert
-                  </button>
+                  </button></Allow>
                 )}
               </div>
             </div>
@@ -612,7 +613,7 @@ export const AboutThisNumberDrawer: React.FC<AboutThisNumberDrawerProps> = ({
                 Sign in with an active business session to record an audited override.
               </p>
             ) : (
-              <form onSubmit={handleSaveOverride} className="mt-2.5 space-y-2.5">
+              <Allow need="reports.view"><form onSubmit={handleSaveOverride} className="mt-2.5 space-y-2.5">
                 <div>
                   <label className="block text-[11px] font-medium text-slate-600">
                     Override Value (e.g. KES 480,000 or 78%)
@@ -647,7 +648,7 @@ export const AboutThisNumberDrawer: React.FC<AboutThisNumberDrawerProps> = ({
                 >
                   {submitting ? 'Saving...' : activeOverride ? 'Update Override' : 'Record Override'}
                 </button>
-              </form>
+              </form></Allow>
             )}
           </div>
 

@@ -106,6 +106,7 @@
 /* Rows that share the available width, so hidden (unpermitted) buttons leave no gaps. */
 @layer components {
   .maze-fit { display: flex; flex-wrap: wrap; }
+  @media (min-width: 1024px) { .maze-fit.lg\:hidden { display: none; } }
   .maze-fit > * { flex: 1 1 9rem; min-width: 0; }
   .maze-fit-wide > * { flex-basis: 14rem; }
   @media (min-width: 1024px) {

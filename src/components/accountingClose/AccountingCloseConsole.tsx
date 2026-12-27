@@ -1,3 +1,4 @@
+import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
@@ -616,14 +617,14 @@ export const AccountingCloseConsole: React.FC<AccountingCloseConsoleProps> = ({
                   placeholder="Optional handover notes"
                   className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs"
                 />
-                <button
+                <Allow need="ledger.post"><button
                   type="button"
                   disabled={busy || isReadOnlyRole}
                   onClick={() => void handleDailyClose()}
                   className="w-full px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white text-xs font-semibold"
                 >
                   Close Day ({dailyDate})
-                </button>
+                </button></Allow>
                 <div className="space-y-1 max-h-36 overflow-y-auto text-[11px] text-slate-600">
                   {(overview?.daily_closes || []).slice(0, 5).map((dc) => (
                     <div key={dc.id} className="flex justify-between py-1 border-b border-slate-100 font-mono">
@@ -646,30 +647,30 @@ export const AccountingCloseConsole: React.FC<AccountingCloseConsoleProps> = ({
                   Auto-release due accruals/prepayments/deferred revenue first
                 </label>
                 <div className="grid grid-cols-3 gap-2">
-                  <button
+                  <Allow need="ledger.post"><button
                     type="button"
                     disabled={busy || isReadOnlyRole}
                     onClick={() => void handleMonthlyTransition('OPEN')}
                     className="px-2.5 py-2 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center justify-center gap-1"
                   >
                     <Unlock className="w-3.5 h-3.5" /> Open
-                  </button>
-                  <button
+                  </button></Allow>
+                  <Allow need="ledger.post"><button
                     type="button"
                     disabled={busy || isReadOnlyRole}
                     onClick={() => void handleMonthlyTransition('SOFT_LOCKED')}
                     className="px-2.5 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-xs font-semibold"
                   >
                     Soft Close
-                  </button>
-                  <button
+                  </button></Allow>
+                  <Allow need="ledger.post"><button
                     type="button"
                     disabled={busy || isReadOnlyRole}
                     onClick={() => void handleMonthlyTransition('LOCKED')}
                     className="px-2.5 py-2 rounded-lg bg-red-600 hover:bg-red-700 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center justify-center gap-1"
                   >
                     <Lock className="w-3.5 h-3.5" /> Lock
-                  </button>
+                  </button></Allow>
                 </div>
                 <div className="space-y-1 max-h-36 overflow-y-auto text-[11px]">
                   {(overview?.periods || []).slice(0, 6).map((p) => (
@@ -692,14 +693,14 @@ export const AccountingCloseConsole: React.FC<AccountingCloseConsoleProps> = ({
                   onChange={(e) => setAnnualYear(Number(e.target.value))}
                   className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs font-mono"
                 />
-                <button
+                <Allow need="ledger.post"><button
                   type="button"
                   disabled={busy || isReadOnlyRole}
                   onClick={() => void handleAnnualClose()}
                   className="w-full px-3 py-2 rounded-lg bg-[#2EAB48] hover:bg-[#248F3B] disabled:opacity-50 text-white text-xs font-semibold"
                 >
                   Close FY{annualYear} → Roll to 3020 &amp; Open {annualYear + 1}
-                </button>
+                </button></Allow>
                 <div className="space-y-1 max-h-36 overflow-y-auto text-[11px] text-slate-600">
                   {(overview?.annual_closes || []).map((ac) => (
                     <div key={ac.id} className="py-1 border-b border-slate-100 font-mono">
@@ -746,7 +747,7 @@ export const AccountingCloseConsole: React.FC<AccountingCloseConsoleProps> = ({
                           </td>
                           <td className="py-1.5 text-right">
                             {r.verification_status !== 'VERIFIED' && !isReadOnlyRole && (
-                              <button
+                              <Allow need="ledger.post"><button
                                 type="button"
                                 onClick={() =>
                                   void accountingCloseApi
@@ -766,7 +767,7 @@ export const AccountingCloseConsole: React.FC<AccountingCloseConsoleProps> = ({
                                 className="text-xs font-semibold text-emerald-700 hover:underline"
                               >
                                 Mark Verified
-                              </button>
+                              </button></Allow>
                             )}
                           </td>
                         </tr>
@@ -782,7 +783,7 @@ export const AccountingCloseConsole: React.FC<AccountingCloseConsoleProps> = ({
         {/* TAB 2: PRIOR-PERIOD ADJUSTMENTS */}
         {tab === 'prior_period' && (
           <div className="space-y-4">
-            <form onSubmit={handleCreatePpa} className="grid grid-cols-1 md:grid-cols-6 gap-3 rounded-lg border border-slate-200 p-4 text-xs">
+            <Allow need="ledger.post"><form onSubmit={handleCreatePpa} className="grid grid-cols-1 md:grid-cols-6 gap-3 rounded-lg border border-slate-200 p-4 text-xs">
               <div>
                 <label className="block text-slate-600 mb-1">Affected Period</label>
                 <input
@@ -869,7 +870,7 @@ export const AccountingCloseConsole: React.FC<AccountingCloseConsoleProps> = ({
               >
                 Post Adjustment
               </button>
-            </form>
+            </form></Allow>
 
             <div className="overflow-x-auto border border-slate-200 rounded-lg">
               <table className="w-full text-xs">
@@ -916,17 +917,17 @@ export const AccountingCloseConsole: React.FC<AccountingCloseConsoleProps> = ({
               <p className="text-xs text-slate-600">
                 Schedules amortize evenly in integer minor units and release automatically on schedule or via manual run.
               </p>
-              <button
+              <Allow need="ledger.post"><button
                 type="button"
                 disabled={busy || isReadOnlyRole}
                 onClick={() => void handleReleaseDue()}
                 className="px-3 py-1.5 rounded-lg bg-[#2EAB48] hover:bg-[#248F3B] text-white text-xs font-semibold inline-flex items-center gap-1"
               >
                 <Play className="w-3.5 h-3.5" /> Release Due Lines Now
-              </button>
+              </button></Allow>
             </div>
 
-            <form onSubmit={handleCreateSchedule} className="grid grid-cols-1 md:grid-cols-5 gap-3 rounded-lg border border-slate-200 p-4 text-xs">
+            <Allow need="ledger.post"><form onSubmit={handleCreateSchedule} className="grid grid-cols-1 md:grid-cols-5 gap-3 rounded-lg border border-slate-200 p-4 text-xs">
               <div>
                 <label className="block text-slate-600 mb-1">Schedule Type</label>
                 <select
@@ -1029,7 +1030,7 @@ export const AccountingCloseConsole: React.FC<AccountingCloseConsoleProps> = ({
                   <Plus className="w-3.5 h-3.5" /> Create Schedule
                 </button>
               </div>
-            </form>
+            </form></Allow>
 
             <div className="overflow-x-auto border border-slate-200 rounded-lg">
               <table className="w-full text-xs">
@@ -1059,13 +1060,13 @@ export const AccountingCloseConsole: React.FC<AccountingCloseConsoleProps> = ({
                       <td className="py-2 px-3 font-mono">{s.status}</td>
                       <td className="py-2 px-3 text-right">
                         {s.status === 'ACTIVE' && !isReadOnlyRole && (
-                          <button
+                          <Allow need="ledger.post"><button
                             type="button"
                             onClick={() => void handleReleaseDue(s.id)}
                             className="text-emerald-700 font-semibold hover:underline"
                           >
                             Release Due
-                          </button>
+                          </button></Allow>
                         )}
                       </td>
                     </tr>
@@ -1086,7 +1087,7 @@ export const AccountingCloseConsole: React.FC<AccountingCloseConsoleProps> = ({
         {/* TAB 4: PROVISIONS & CONTINGENCIES */}
         {tab === 'provisions' && (
           <div className="space-y-4">
-            <form onSubmit={handleCreateProvision} className="grid grid-cols-1 md:grid-cols-6 gap-3 rounded-lg border border-slate-200 p-4 text-xs">
+            <Allow need="ledger.post"><form onSubmit={handleCreateProvision} className="grid grid-cols-1 md:grid-cols-6 gap-3 rounded-lg border border-slate-200 p-4 text-xs">
               <div>
                 <label className="block text-slate-600 mb-1">Classification</label>
                 <select
@@ -1156,10 +1157,10 @@ export const AccountingCloseConsole: React.FC<AccountingCloseConsoleProps> = ({
                   Create
                 </button>
               </div>
-            </form>
+            </form></Allow>
 
             {activeMoveProv && (
-              <form onSubmit={handleMoveProvision} className="rounded-lg border border-amber-200 bg-amber-50/40 p-4 grid grid-cols-1 md:grid-cols-5 gap-3 text-xs">
+              <Allow need="ledger.post"><form onSubmit={handleMoveProvision} className="rounded-lg border border-amber-200 bg-amber-50/40 p-4 grid grid-cols-1 md:grid-cols-5 gap-3 text-xs">
                 <div className="md:col-span-5 flex justify-between items-center font-bold text-slate-900">
                   <span>
                     Move Provision: {activeMoveProv.title} (Remaining: {fmtMinorKes(activeMoveProv.remaining_minor)})
@@ -1215,7 +1216,7 @@ export const AccountingCloseConsole: React.FC<AccountingCloseConsoleProps> = ({
                 >
                   Post {moveType}
                 </button>
-              </form>
+              </form></Allow>
             )}
 
             <div className="overflow-x-auto border border-slate-200 rounded-lg">
@@ -1244,7 +1245,7 @@ export const AccountingCloseConsole: React.FC<AccountingCloseConsoleProps> = ({
                       <td className="py-2 px-3 font-mono">{p.status}</td>
                       <td className="py-2 px-3 text-right">
                         {p.status === 'ACTIVE' && p.remaining_minor > 0 && !isReadOnlyRole && (
-                          <button
+                          <Allow need="ledger.post"><button
                             type="button"
                             onClick={() => {
                               setActiveMoveProv(p);
@@ -1255,7 +1256,7 @@ export const AccountingCloseConsole: React.FC<AccountingCloseConsoleProps> = ({
                             className="text-slate-900 font-semibold hover:underline"
                           >
                             Utilise / Release
-                          </button>
+                          </button></Allow>
                         )}
                       </td>
                     </tr>
@@ -1281,7 +1282,7 @@ export const AccountingCloseConsole: React.FC<AccountingCloseConsoleProps> = ({
               ))}
             </div>
 
-            <form onSubmit={handlePostEquity} className="grid grid-cols-1 md:grid-cols-6 gap-3 rounded-lg border border-slate-200 p-4 text-xs">
+            <Allow need="ledger.post"><form onSubmit={handlePostEquity} className="grid grid-cols-1 md:grid-cols-6 gap-3 rounded-lg border border-slate-200 p-4 text-xs">
               <div>
                 <label className="block text-slate-600 mb-1">Equity Action</label>
                 <select
@@ -1357,7 +1358,7 @@ export const AccountingCloseConsole: React.FC<AccountingCloseConsoleProps> = ({
                   Post
                 </button>
               </div>
-            </form>
+            </form></Allow>
 
             <div className="overflow-x-auto border border-slate-200 rounded-lg">
               <table className="w-full text-xs">
@@ -1393,7 +1394,7 @@ export const AccountingCloseConsole: React.FC<AccountingCloseConsoleProps> = ({
         {/* TAB 6: SUSPENSE CLEARING */}
         {tab === 'suspense' && (
           <div className="space-y-4">
-            <form onSubmit={handleParkSuspense} className="grid grid-cols-1 md:grid-cols-6 gap-3 rounded-lg border border-slate-200 p-4 text-xs">
+            <Allow need="ledger.post"><form onSubmit={handleParkSuspense} className="grid grid-cols-1 md:grid-cols-6 gap-3 rounded-lg border border-slate-200 p-4 text-xs">
               <div>
                 <label className="block text-slate-600 mb-1">Direction</label>
                 <select
@@ -1455,10 +1456,10 @@ export const AccountingCloseConsole: React.FC<AccountingCloseConsoleProps> = ({
                   Park to Suspense
                 </button>
               </div>
-            </form>
+            </form></Allow>
 
             {clearingRow && (
-              <form onSubmit={handleClearSuspense} className="rounded-lg border border-emerald-200 bg-emerald-50/40 p-4 space-y-3 text-xs">
+              <Allow need="ledger.post"><form onSubmit={handleClearSuspense} className="rounded-lg border border-emerald-200 bg-emerald-50/40 p-4 space-y-3 text-xs">
                 <div className="flex justify-between items-center">
                   <span className="font-bold text-slate-900">
                     Clear Suspense Entry {clearingRow.id} ({fmtMinorKes(clearingRow.total_debit_minor || Math.round(clearingRow.total_debit_kes * 100))})
@@ -1544,7 +1545,7 @@ export const AccountingCloseConsole: React.FC<AccountingCloseConsoleProps> = ({
                 >
                   Post Suspense Clearance Journal
                 </button>
-              </form>
+              </form></Allow>
             )}
 
             <div className="flex items-center justify-between text-xs">

@@ -1,3 +1,4 @@
+import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
@@ -839,7 +840,7 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
 
           <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
             {/* Register Fabric Roll */}
-            <form onSubmit={handleCreateRoll} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+            <Allow need="inventory.adjust"><form onSubmit={handleCreateRoll} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
                   <Plus className="w-4 h-4 text-rose-600" />
@@ -947,10 +948,10 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
               >
                 {saving ? 'Saving...' : 'Save Fabric Roll'}
               </button>
-            </form>
+            </form></Allow>
 
             {/* Cut & Offcut Yield Desk */}
-            <form onSubmit={handleCutRoll} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+            <Allow need="inventory.adjust"><form onSubmit={handleCutRoll} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
                   <Scissors className="w-4 h-4 text-[#0F5132]" />
@@ -1090,7 +1091,7 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
               >
                 {saving ? 'Recording Cut...' : 'Record Cut & Post Yield GL'}
               </button>
-            </form>
+            </form></Allow>
           </div>
 
           {/* Rolls & Offcuts Registry Table */}
@@ -1176,7 +1177,7 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
         <div className="space-y-4">
           <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
             {/* Bedding Size Sets */}
-            <form onSubmit={handleSaveBeddingSet} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+            <Allow need="inventory.adjust"><form onSubmit={handleSaveBeddingSet} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
               <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
                 <BedDouble className="w-4 h-4 text-rose-600" />
                 Add Bedding Size Set (3x6 – 7x7)
@@ -1287,10 +1288,10 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
               >
                 Save Bedding Size Set
               </button>
-            </form>
+            </form></Allow>
 
             {/* Custom Curtain & Linen Order Builder */}
-            <form onSubmit={handleCreateLinenOrder} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+            <Allow need="sales.create"><form onSubmit={handleCreateLinenOrder} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
                   <Ruler className="w-4 h-4 text-[#0F5132]" />
@@ -1466,7 +1467,7 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
               >
                 Create Custom Order &amp; Post Deposit
               </button>
-            </form>
+            </form></Allow>
           </div>
 
           {/* Bedding Size Sets Catalog Cards */}
@@ -1550,21 +1551,21 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
                         {o.status !== 'COMPLETED' && o.status !== 'CANCELLED' && !isReadOnlyRole && (
                           <div className="flex flex-wrap gap-1">
                             {o.status !== 'READY' && (
-                              <button
+                              <Allow need="sales.create"><button
                                 type="button"
                                 onClick={() => void handleAdvanceLinenOrder(o.id, 'READY')}
                                 className="px-2 py-1 rounded border border-slate-200 hover:bg-slate-50 text-[10px] font-semibold"
                               >
                                 Mark Ready
-                              </button>
+                              </button></Allow>
                             )}
-                            <button
+                            <Allow need="sales.create"><button
                               type="button"
                               onClick={() => void handleAdvanceLinenOrder(o.id, 'COMPLETED')}
                               className="px-2 py-1 rounded bg-[#0F5132] text-white text-[10px] font-bold"
                             >
                               Complete &amp; Settle GL
-                            </button>
+                            </button></Allow>
                           </div>
                         )}
                       </td>
@@ -1596,7 +1597,7 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
             <KpiCard label="Low Component Bottlenecks" value={String(report?.kitchen_sets_summary.low_component_sets_count || 0)} tone="amber" />
           </div>
 
-          <form onSubmit={handleCreateKitchenSet} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+          <Allow need="inventory.adjust"><form onSubmit={handleCreateKitchenSet} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
                 <Utensils className="w-4 h-4 text-amber-700" />
@@ -1779,7 +1780,7 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
                 Save Kitchen Set
               </button>
             </div>
-          </form>
+          </form></Allow>
 
           {/* Existing Kitchen Sets List */}
           <div className="space-y-3">
@@ -1811,20 +1812,20 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
                     </span>
                     {!isReadOnlyRole && (
                       <>
-                        <button
+                        <Allow need="inventory.adjust"><button
                           type="button"
                           onClick={() => void handleAssembleKitchenSet(ks.id, 'ASSEMBLE')}
                           className="px-2.5 py-1.5 rounded-lg bg-[#0F5132] text-white font-bold"
                         >
                           + Assemble 1 Set
-                        </button>
-                        <button
+                        </button></Allow>
+                        <Allow need="inventory.adjust"><button
                           type="button"
                           onClick={() => void handleAssembleKitchenSet(ks.id, 'DISASSEMBLE')}
                           className="px-2.5 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 font-semibold"
                         >
                           Unpack 1 to Loose
-                        </button>
+                        </button></Allow>
                       </>
                     )}
                   </div>
@@ -1874,7 +1875,7 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
       {/* =================================================================== */}
       {subTab === 'kitchen_breakage' && (
         <div className="space-y-4">
-          <form onSubmit={handleLogBreakage} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+          <Allow need="inventory.adjust"><form onSubmit={handleLogBreakage} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
             <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
               <AlertTriangle className="w-4 h-4 text-amber-600" />
               Log Kitchen Breakage &amp; Replacement Resolution
@@ -1992,7 +1993,7 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
             >
               Record Breakage &amp; Post Balanced Journal
             </button>
-          </form>
+          </form></Allow>
 
           <section className="rounded-xl border border-slate-200 bg-white overflow-hidden">
             <div className="px-4 py-3 border-b border-slate-100">
@@ -2049,7 +2050,7 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
       {/* =================================================================== */}
       {subTab === 'furniture_workshop' && (
         <div className="space-y-4">
-          <form onSubmit={handleCreateFurnitureOrder} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+          <Allow need="inventory.adjust"><form onSubmit={handleCreateFurnitureOrder} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
                 <Hammer className="w-4 h-4 text-teal-700" />
@@ -2234,7 +2235,7 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
             >
               Create Custom Build (BOM + WIP Project + Deposit GL)
             </button>
-          </form>
+          </form></Allow>
 
           {/* Workshop Orders & Stage Runner */}
           <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
@@ -2289,7 +2290,7 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
             </div>
 
             {/* Stage Progression & WIP Costing Panel */}
-            <form onSubmit={handleAdvanceFurnitureStage} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+            <Allow need="inventory.adjust"><form onSubmit={handleAdvanceFurnitureStage} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
               <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
                 <Layers className="w-4 h-4 text-[#0F5132]" />
                 Log Stage Work &amp; WIP (1345)
@@ -2385,7 +2386,7 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
               ) : (
                 <p className="text-xs text-slate-500 py-4 text-center">Select a furniture order from the queue.</p>
               )}
-            </form>
+            </form></Allow>
           </div>
         </div>
       )}
@@ -2396,7 +2397,7 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
       {subTab === 'furniture_delivery_warranty' && (
         <div className="space-y-4">
           <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-            <form onSubmit={handleScheduleDelivery} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+            <Allow need="sales.create"><form onSubmit={handleScheduleDelivery} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
               <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
                 <Truck className="w-4 h-4 text-teal-700" />
                 Delivery &amp; Site Installation Scheduler
@@ -2477,7 +2478,7 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
               >
                 Schedule Delivery &amp; Installation Crew
               </button>
-            </form>
+            </form></Allow>
 
             {/* Final Sign-Off, Variance Posting & Warranty Activation */}
             <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
@@ -2510,7 +2511,7 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
                       className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300"
                     />
                   </Field>
-                  <button
+                  <Allow need="inventory.adjust"><button
                     type="button"
                     disabled={
                       saving ||
@@ -2524,7 +2525,7 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
                     {selectedFurnOrder.stage === 'INSTALLED_COMPLETED'
                       ? `Installed & Warranty Active until ${selectedFurnOrder.warranty_end_date}`
                       : 'Complete Install, Post BOM Variances (5112) & Activate Warranty'}
-                  </button>
+                  </button></Allow>
                 </div>
               ) : (
                 <p className="text-xs text-slate-500 py-6 text-center">Select a furniture order.</p>
@@ -2778,14 +2779,14 @@ export const HomeKitchenFurnitureConsole: React.FC<HomeKitchenFurnitureConsolePr
                       </td>
                       <td className="px-3 py-2">
                         {p.verification_status !== 'VERIFIED' && !isReadOnlyRole && (
-                          <button
+                          <Allow need="branches.manage"><button
                             type="button"
                             onClick={() => void handleVerifyPolicy(p)}
                             className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#0F5132] text-white text-[10px] font-bold"
                           >
                             <CheckCircle2 className="w-3 h-3" />
                             Verify Rule
-                          </button>
+                          </button></Allow>
                         )}
                       </td>
                     </tr>

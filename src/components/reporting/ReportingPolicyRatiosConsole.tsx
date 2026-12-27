@@ -1,3 +1,4 @@
+import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
@@ -876,7 +877,7 @@ export const ReportingPolicyRatiosConsole: React.FC<ReportingPolicyRatiosConsole
                         </button>
                       )}
                       {!isReadOnlyRole && (
-                        <button
+                        <Allow need="ledger.post"><button
                           type="button"
                           onClick={() => {
                             setEditingNote(n);
@@ -887,7 +888,7 @@ export const ReportingPolicyRatiosConsole: React.FC<ReportingPolicyRatiosConsole
                           className="px-2.5 py-1 rounded bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-800"
                         >
                           Edit Note
-                        </button>
+                        </button></Allow>
                       )}
                     </div>
                   </div>
@@ -1012,7 +1013,7 @@ export const ReportingPolicyRatiosConsole: React.FC<ReportingPolicyRatiosConsole
           {/* 5. ACCOUNTING POLICY & EFFECTIVE-DATED RULES */}
           {subTab === 'policy' && (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              <form
+              <Allow need="ledger.post"><form
                 onSubmit={handleSavePolicy}
                 className="rounded-xl border border-slate-200 bg-white p-4 space-y-3"
               >
@@ -1174,7 +1175,7 @@ export const ReportingPolicyRatiosConsole: React.FC<ReportingPolicyRatiosConsole
                     ))}
                   </div>
                 )}
-              </form>
+              </form></Allow>
 
               <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
                 <h4 className="text-sm font-bold text-slate-900">
@@ -1218,7 +1219,7 @@ export const ReportingPolicyRatiosConsole: React.FC<ReportingPolicyRatiosConsole
                 </div>
 
                 {!isReadOnlyRole && (
-                  <form onSubmit={handleSaveRule} className="pt-2 border-t border-slate-100 space-y-2 text-xs">
+                  <Allow need="ledger.post"><form onSubmit={handleSaveRule} className="pt-2 border-t border-slate-100 space-y-2 text-xs">
                     <p className="font-semibold text-slate-700">Add / Update Effective-Dated Rule</p>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       <input
@@ -1282,7 +1283,7 @@ export const ReportingPolicyRatiosConsole: React.FC<ReportingPolicyRatiosConsole
                         {ruleSaving ? 'Saving...' : 'Save Rule'}
                       </button>
                     </div>
-                  </form>
+                  </form></Allow>
                 )}
               </div>
             </div>
@@ -1293,7 +1294,7 @@ export const ReportingPolicyRatiosConsole: React.FC<ReportingPolicyRatiosConsole
       {/* Note Disclosure Modal */}
       {editingNote && (
         <div className="fixed inset-0 z-50 w-full h-full bg-[#F8F8F8] dark:bg-black flex flex-col overflow-y-auto p-4 sm:p-8">
-          <form
+          <Allow need="ledger.post"><form
             onSubmit={handleSaveNote}
             className="bg-white dark:bg-[#0A0A0A] rounded-2xl border border-slate-200 dark:border-neutral-800 max-w-2xl mx-auto my-auto w-full p-5 sm:p-6 space-y-3"
           >
@@ -1340,7 +1341,7 @@ export const ReportingPolicyRatiosConsole: React.FC<ReportingPolicyRatiosConsole
                 {noteSaving ? 'Saving...' : 'Save Disclosure'}
               </button>
             </div>
-          </form>
+          </form></Allow>
         </div>
       )}
 

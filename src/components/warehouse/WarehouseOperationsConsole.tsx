@@ -1,3 +1,4 @@
+import { Allow } from '../Allow.tsx';
 import { useProductCategories } from '../taxonomy/useProductCategories.ts';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
@@ -394,26 +395,26 @@ export const WarehouseOperationsConsole: React.FC<WarehouseOperationsConsoleProp
             </div>
             {!isReadOnlyRole && (
               <div className="flex items-center gap-2">
-                <button
+                <Allow need="branches.manage"><button
                   type="button"
                   onClick={() => setShowNewWh((v) => !v)}
                   className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 font-semibold text-slate-700 hover:bg-slate-50"
                 >
                   <Plus className="w-3.5 h-3.5" /> Add Warehouse
-                </button>
-                <button
+                </button></Allow>
+                <Allow need="inventory.adjust"><button
                   type="button"
                   onClick={() => setShowRuleForm((v) => !v)}
                   className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-900 text-white font-semibold"
                 >
                   <Plus className="w-3.5 h-3.5" /> Set Reorder Rule
-                </button>
+                </button></Allow>
               </div>
             )}
           </div>
 
           {showNewWh && (
-            <form
+            <Allow need="branches.manage"><form
               onSubmit={handleSaveWarehouse}
               className="p-3 rounded-lg border border-slate-200 bg-slate-50 grid grid-cols-1 md:grid-cols-4 gap-2 text-xs"
             >
@@ -451,11 +452,11 @@ export const WarehouseOperationsConsole: React.FC<WarehouseOperationsConsoleProp
               >
                 Save Warehouse
               </button>
-            </form>
+            </form></Allow>
           )}
 
           {showRuleForm && (
-            <form
+            <Allow need="inventory.adjust"><form
               onSubmit={handleSaveRule}
               className="p-3 rounded-lg border border-slate-200 bg-slate-50 grid grid-cols-2 md:grid-cols-6 gap-2 text-xs"
             >
@@ -513,7 +514,7 @@ export const WarehouseOperationsConsole: React.FC<WarehouseOperationsConsoleProp
               >
                 Save Rule
               </button>
-            </form>
+            </form></Allow>
           )}
 
           <div className="overflow-x-auto">
@@ -589,7 +590,7 @@ export const WarehouseOperationsConsole: React.FC<WarehouseOperationsConsoleProp
       {tab === 'reservations' && (
         <div className="space-y-4">
           {!isReadOnlyRole && (
-            <form
+            <Allow need="inventory.adjust"><form
               onSubmit={handleCreateReservation}
               className="p-3 rounded-lg border border-slate-200 bg-slate-50 grid grid-cols-2 md:grid-cols-7 gap-2 text-xs items-end"
             >
@@ -658,7 +659,7 @@ export const WarehouseOperationsConsole: React.FC<WarehouseOperationsConsoleProp
               >
                 <Lock className="w-3.5 h-3.5" /> Reserve
               </button>
-            </form>
+            </form></Allow>
           )}
 
           <div className="overflow-x-auto">
@@ -697,20 +698,20 @@ export const WarehouseOperationsConsole: React.FC<WarehouseOperationsConsoleProp
                       <td className="py-2 text-right space-x-1.5">
                         {!isReadOnlyRole && (
                           <>
-                            <button
+                            <Allow need="inventory.adjust"><button
                               type="button"
                               onClick={() => void handleReservationAction(r.id, 'FULFILL')}
                               className="px-2 py-0.5 rounded bg-emerald-700 text-white text-[11px] font-semibold"
                             >
                               Fulfill
-                            </button>
-                            <button
+                            </button></Allow>
+                            <Allow need="inventory.adjust"><button
                               type="button"
                               onClick={() => void handleReservationAction(r.id, 'RELEASE')}
                               className="px-2 py-0.5 rounded border border-slate-300 text-slate-700 text-[11px] font-semibold"
                             >
                               Release
-                            </button>
+                            </button></Allow>
                           </>
                         )}
                       </td>
@@ -727,7 +728,7 @@ export const WarehouseOperationsConsole: React.FC<WarehouseOperationsConsoleProp
       {tab === 'transfers' && (
         <div className="space-y-4">
           {!isReadOnlyRole && (
-            <form
+            <Allow need="inventory.adjust"><form
               onSubmit={handleCreateTransfer}
               className="p-3 rounded-lg border border-slate-200 bg-slate-50 grid grid-cols-2 md:grid-cols-7 gap-2 text-xs items-end"
             >
@@ -810,7 +811,7 @@ export const WarehouseOperationsConsole: React.FC<WarehouseOperationsConsoleProp
               >
                 <ArrowLeftRight className="w-3.5 h-3.5" /> Draft Transfer
               </button>
-            </form>
+            </form></Allow>
           )}
 
           <div className="overflow-x-auto">
@@ -854,32 +855,32 @@ export const WarehouseOperationsConsole: React.FC<WarehouseOperationsConsoleProp
                       <td className="py-2 pl-3 font-semibold">{trf.status}</td>
                       <td className="py-2 text-right space-x-1.5">
                         {!isReadOnlyRole && trf.status === 'DRAFT' && (
-                          <button
+                          <Allow need="inventory.adjust"><button
                             type="button"
                             onClick={() => void handleDispatchTransfer(trf.id)}
                             className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-blue-700 text-white text-[11px] font-semibold"
                           >
                             <Truck className="w-3 h-3" /> Dispatch (GIT)
-                          </button>
+                          </button></Allow>
                         )}
                         {!isReadOnlyRole &&
                           (trf.status === 'IN_TRANSIT' ||
                             trf.status === 'PARTIALLY_RECEIVED') && (
                             <>
-                              <button
+                              <Allow need="inventory.adjust"><button
                                 type="button"
                                 onClick={() => void handleReceiveTransfer(trf, true)}
                                 className="px-2 py-1 rounded border border-slate-300 text-slate-700 text-[11px] font-semibold"
                               >
                                 Partial Rcv
-                              </button>
-                              <button
+                              </button></Allow>
+                              <Allow need="inventory.adjust"><button
                                 type="button"
                                 onClick={() => void handleReceiveTransfer(trf, false)}
                                 className="px-2.5 py-1 rounded bg-emerald-700 text-white text-[11px] font-semibold"
                               >
                                 Receive All
-                              </button>
+                              </button></Allow>
                             </>
                           )}
                       </td>
@@ -896,7 +897,7 @@ export const WarehouseOperationsConsole: React.FC<WarehouseOperationsConsoleProp
       {tab === 'stocktakes' && (
         <div className="space-y-4">
           {!isReadOnlyRole && (
-            <form
+            <Allow need="inventory.adjust"><form
               onSubmit={handleCreateStocktake}
               className="p-3 rounded-lg border border-slate-200 bg-slate-50 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-2 text-xs items-end"
             >
@@ -965,7 +966,7 @@ export const WarehouseOperationsConsole: React.FC<WarehouseOperationsConsoleProp
               >
                 <ClipboardCheck className="w-3.5 h-3.5" /> Start Count
               </button>
-            </form>
+            </form></Allow>
           )}
 
           {activeCountSession && (
@@ -1027,7 +1028,7 @@ export const WarehouseOperationsConsole: React.FC<WarehouseOperationsConsoleProp
                         </button>
                         {!isReadOnlyRole &&
                           (s.status === 'COUNTING' || s.status === 'VARIANCE_REVIEW') && (
-                            <button
+                            <Allow need="inventory.adjust"><button
                               type="button"
                               onClick={async () => {
                                 try {
@@ -1044,11 +1045,11 @@ export const WarehouseOperationsConsole: React.FC<WarehouseOperationsConsoleProp
                               className="inline-flex items-center gap-1 px-2 py-1 rounded bg-amber-600 text-white text-[11px] font-semibold"
                             >
                               <Send className="w-3 h-3" /> Submit Review
-                            </button>
+                            </button></Allow>
                           )}
                         {!isReadOnlyRole && s.status === 'PENDING_APPROVAL' && (
                           <>
-                            <button
+                            <Allow need="purchases.approve"><button
                               type="button"
                               onClick={async () => {
                                 try {
@@ -1069,8 +1070,8 @@ export const WarehouseOperationsConsole: React.FC<WarehouseOperationsConsoleProp
                               className="inline-flex items-center gap-1 px-2 py-1 rounded bg-emerald-700 text-white text-[11px] font-semibold"
                             >
                               <Check className="w-3 h-3" /> Approve
-                            </button>
-                            <button
+                            </button></Allow>
+                            <Allow need="purchases.approve"><button
                               type="button"
                               onClick={async () => {
                                 try {
@@ -1091,11 +1092,11 @@ export const WarehouseOperationsConsole: React.FC<WarehouseOperationsConsoleProp
                               className="inline-flex items-center gap-1 px-2 py-1 rounded border border-rose-300 text-rose-700 text-[11px] font-semibold"
                             >
                               <X className="w-3 h-3" /> Reject
-                            </button>
+                            </button></Allow>
                           </>
                         )}
                         {!isReadOnlyRole && s.status === 'APPROVED' && (
-                          <button
+                          <Allow need="inventory.adjust"><button
                             type="button"
                             onClick={async () => {
                               try {
@@ -1116,7 +1117,7 @@ export const WarehouseOperationsConsole: React.FC<WarehouseOperationsConsoleProp
                             className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-slate-900 text-white text-[11px] font-semibold"
                           >
                             <ShieldCheck className="w-3 h-3" /> Post Adjustment
-                          </button>
+                          </button></Allow>
                         )}
                       </td>
                     </tr>

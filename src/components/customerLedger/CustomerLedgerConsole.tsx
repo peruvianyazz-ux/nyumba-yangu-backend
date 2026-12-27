@@ -1,3 +1,4 @@
+import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { t } from '../../lib/i18n';
 import {
@@ -792,14 +793,14 @@ export const CustomerLedgerConsole: React.FC<CustomerLedgerConsoleProps> = ({
                 className="sm:col-span-2 px-3 py-2 rounded-lg border border-slate-200 bg-white"
               />
             </div>
-            <button
+            <Allow need="sales.create"><button
               type="button"
               disabled={busy || isReadOnlyRole}
               onClick={() => void handleSaveCustomer()}
               className="w-full px-3 py-2 rounded-lg bg-[#2EAB48] hover:bg-[#248F3B] disabled:opacity-50 text-white text-xs font-semibold"
             >
               {editingCustomerId ? 'Update Customer Account' : 'Save Customer Account'}
-            </button>
+            </button></Allow>
           </div>
 
           <div className="lg:col-span-7 overflow-x-auto">
@@ -1081,14 +1082,14 @@ export const CustomerLedgerConsole: React.FC<CustomerLedgerConsoleProps> = ({
                 onChange={(e) => setInvNotes(e.target.value)}
                 className="flex-1 min-w-[220px] px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs"
               />
-              <button
+              <Allow need="ledger.post"><button
                 type="button"
                 disabled={busy || isReadOnlyRole}
                 onClick={() => void handleCreateInvoice()}
                 className="px-4 py-2 rounded-lg bg-[#2EAB48] hover:bg-[#248F3B] disabled:opacity-50 text-white text-xs font-semibold"
               >
                 Post Credit Invoice to AR &amp; GL
-              </button>
+              </button></Allow>
             </div>
           </div>
 
@@ -1288,14 +1289,14 @@ export const CustomerLedgerConsole: React.FC<CustomerLedgerConsoleProps> = ({
               onChange={(e) => setRcptNotes(e.target.value)}
               className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs"
             />
-            <button
+            <Allow need="ledger.post"><button
               type="button"
               disabled={busy || isReadOnlyRole}
               onClick={() => void handleCreateReceipt()}
               className="w-full px-3 py-2 rounded-lg bg-[#2EAB48] hover:bg-[#248F3B] disabled:opacity-50 text-white text-xs font-semibold"
             >
               Post Customer Receipt to GL
-            </button>
+            </button></Allow>
           </div>
 
           <div className="lg:col-span-6 overflow-x-auto">
@@ -1466,14 +1467,14 @@ export const CustomerLedgerConsole: React.FC<CustomerLedgerConsoleProps> = ({
                 className="sm:col-span-2 px-3 py-2 rounded-lg border border-slate-200 bg-white"
               />
             </div>
-            <button
+            <Allow need="ledger.post"><button
               type="button"
               disabled={busy || isReadOnlyRole}
               onClick={() => void handleCreateNote()}
               className="w-full px-3 py-2 rounded-lg bg-[#2EAB48] hover:bg-[#248F3B] disabled:opacity-50 text-white text-xs font-semibold"
             >
               Post {noteType === 'CREDIT_NOTE' ? 'Credit Note' : 'Debit Note'}
-            </button>
+            </button></Allow>
           </div>
 
           <div className="lg:col-span-7 overflow-x-auto">
@@ -1594,14 +1595,14 @@ export const CustomerLedgerConsole: React.FC<CustomerLedgerConsoleProps> = ({
                 className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white"
               />
             </div>
-            <button
+            <Allow need="ledger.post"><button
               type="button"
               disabled={busy || isReadOnlyRole}
               onClick={() => void handleRequestWriteOff()}
               className="w-full px-3 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-xs font-semibold"
             >
               Submit Write-Off for Approval
-            </button>
+            </button></Allow>
           </div>
 
           <div className="lg:col-span-7 overflow-x-auto">
@@ -1649,22 +1650,22 @@ export const CustomerLedgerConsole: React.FC<CustomerLedgerConsoleProps> = ({
                     <td className="py-2 px-2.5 text-right">
                       {w.approval_status === 'PENDING_APPROVAL' && w.approval_id && !isReadOnlyRole ? (
                         <div className="inline-flex gap-1.5">
-                          <button
+                          <Allow need="purchases.approve"><button
                             type="button"
                             disabled={busy}
                             onClick={() => void handleDecideWriteOff(w.approval_id!, 'APPROVE')}
                             className="px-2 py-1 rounded bg-emerald-600 text-white text-[11px] font-semibold inline-flex items-center gap-1"
                           >
                             <CheckCircle2 className="w-3 h-3" /> Approve
-                          </button>
-                          <button
+                          </button></Allow>
+                          <Allow need="purchases.approve"><button
                             type="button"
                             disabled={busy}
                             onClick={() => void handleDecideWriteOff(w.approval_id!, 'REJECT')}
                             className="px-2 py-1 rounded border border-red-200 text-red-700 text-[11px] font-semibold inline-flex items-center gap-1"
                           >
                             <XCircle className="w-3 h-3" /> Reject
-                          </button>
+                          </button></Allow>
                         </div>
                       ) : (
                         <span className="font-mono text-[10px] text-slate-500">
@@ -1808,14 +1809,14 @@ export const CustomerLedgerConsole: React.FC<CustomerLedgerConsoleProps> = ({
                   <option value="whatsapp_link">WhatsApp Link + Text</option>
                   <option value="sms">SMS Text</option>
                 </select>
-                <button
+                <Allow need="sales.create"><button
                   type="button"
                   disabled={busy || isReadOnlyRole}
                   onClick={() => void handleQueueDunning()}
                   className="px-3 py-2 rounded-lg bg-[#2EAB48] hover:bg-[#248F3B] disabled:opacity-50 text-white font-semibold"
                 >
                   Queue Overdue Jobs
-                </button>
+                </button></Allow>
               </div>
               <div className="space-y-2 max-h-56 overflow-y-auto">
                 {dunningLogs.length === 0 && (
@@ -1909,14 +1910,14 @@ export const CustomerLedgerConsole: React.FC<CustomerLedgerConsoleProps> = ({
                   onChange={(e) => setRuleEffFrom(e.target.value)}
                   className="px-2 py-1.5 rounded border border-slate-200"
                 />
-                <button
+                <Allow need="branches.manage"><button
                   type="button"
                   disabled={busy || isReadOnlyRole}
                   onClick={() => void handleSaveDunningRule()}
                   className="sm:col-span-2 px-3 py-1.5 rounded bg-slate-900 text-white font-semibold"
                 >
                   Save Rule
-                </button>
+                </button></Allow>
               </div>
               <textarea
                 rows={2}

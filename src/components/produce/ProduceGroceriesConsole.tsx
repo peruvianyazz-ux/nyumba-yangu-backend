@@ -1,3 +1,4 @@
+import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -714,7 +715,7 @@ export const ProduceGroceriesConsole: React.FC<ProduceGroceriesConsoleProps> = (
               Variable-Weight Produce Items &amp; Grades
             </h4>
 
-            <form onSubmit={handleSaveVariableItem} className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+            <Allow need="inventory.adjust"><form onSubmit={handleSaveVariableItem} className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
               <div className="col-span-2">
                 <label className="block font-medium text-[#475569] mb-1">Catalog SKU (optional)</label>
                 <select
@@ -825,10 +826,10 @@ export const ProduceGroceriesConsole: React.FC<ProduceGroceriesConsoleProps> = (
                   Save Per-Kg Item
                 </button>
               </div>
-            </form>
+            </form></Allow>
 
             {/* Grades inline manager */}
-            <form onSubmit={handleSaveGrade} className="pt-3 border-t border-[#E2E8F0] grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
+            <Allow need="inventory.adjust"><form onSubmit={handleSaveGrade} className="pt-3 border-t border-[#E2E8F0] grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
               <input
                 type="text"
                 required
@@ -869,7 +870,7 @@ export const ProduceGroceriesConsole: React.FC<ProduceGroceriesConsoleProps> = (
                   + Grade
                 </button>
               </div>
-            </form>
+            </form></Allow>
 
             <div className="overflow-x-auto border border-[#E2E8F0] rounded-[6px]">
               <table className="w-full text-xs">
@@ -913,7 +914,7 @@ export const ProduceGroceriesConsole: React.FC<ProduceGroceriesConsoleProps> = (
             <h4 className="text-xs font-bold uppercase tracking-wider text-[#475569]">
               Record Farm-to-Shop Sourcing Batch
             </h4>
-            <form onSubmit={handleCreateBatch} className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+            <Allow need="purchases.create"><form onSubmit={handleCreateBatch} className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
               <div>
                 <label className="block font-medium text-[#475569] mb-1">Produce SKU</label>
                 <select
@@ -1082,7 +1083,7 @@ export const ProduceGroceriesConsole: React.FC<ProduceGroceriesConsoleProps> = (
                   Receive Farm Batch &amp; Post Journal
                 </button>
               </div>
-            </form>
+            </form></Allow>
           </section>
 
           {/* Freshness & Shelf-Life Board */}
@@ -1184,14 +1185,14 @@ export const ProduceGroceriesConsole: React.FC<ProduceGroceriesConsoleProps> = (
                 placeholder="Reason (e.g. Wakulima morning rate)"
                 className="px-2.5 py-1.5 rounded-[6px] border border-[#E2E8F0] w-52"
               />
-              <button
+              <Allow need="inventory.adjust"><button
                 type="button"
                 disabled={busy || isReadOnlyRole}
                 onClick={() => void handleApplyDailyReprice()}
                 className="px-4 py-1.5 rounded-[6px] bg-[#0F5132] hover:bg-[#0B3D26] disabled:opacity-50 text-white font-semibold"
               >
                 Apply Price Changes
-              </button>
+              </button></Allow>
             </div>
           </div>
 
@@ -1291,7 +1292,7 @@ export const ProduceGroceriesConsole: React.FC<ProduceGroceriesConsoleProps> = (
                 Wastage &amp; Shrinkage Capture (Posts to Account 5105)
               </h4>
             </div>
-            <form onSubmit={handleRecordWastage} className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+            <Allow need="inventory.adjust"><form onSubmit={handleRecordWastage} className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
               <div className="col-span-2">
                 <label className="block font-medium text-[#475569] mb-1">Sourcing Batch (FEFO)</label>
                 <select
@@ -1408,7 +1409,7 @@ export const ProduceGroceriesConsole: React.FC<ProduceGroceriesConsoleProps> = (
                   Record Wastage &amp; Post to 5105
                 </button>
               </div>
-            </form>
+            </form></Allow>
           </section>
 
           <section className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] p-4 space-y-2">
@@ -1463,7 +1464,7 @@ export const ProduceGroceriesConsole: React.FC<ProduceGroceriesConsoleProps> = (
             <h4 className="text-xs font-bold uppercase tracking-wider text-[#475569]">
               Settle Unpaid Produce Sourcing Batches
             </h4>
-            <form onSubmit={handleSettleSuppliers} className="space-y-3 text-xs">
+            <Allow need="purchases.approve"><form onSubmit={handleSettleSuppliers} className="space-y-3 text-xs">
               <div className="overflow-x-auto border border-[#E2E8F0] rounded-[6px] max-h-60">
                 <table className="w-full text-xs">
                   <thead className="bg-[#F8FAFC] border-b border-[#E2E8F0] text-[#475569]">
@@ -1562,7 +1563,7 @@ export const ProduceGroceriesConsole: React.FC<ProduceGroceriesConsoleProps> = (
                   Settle {fmtKes(selectedSettleTotalMinor)}
                 </button>
               </div>
-            </form>
+            </form></Allow>
           </section>
 
           {(data?.settlements || []).length > 0 && (
@@ -1606,7 +1607,7 @@ export const ProduceGroceriesConsole: React.FC<ProduceGroceriesConsoleProps> = (
             <h4 className="text-xs font-bold uppercase tracking-wider text-[#475569]">
               Market Price Comparison Input (Feeds market_prices Table)
             </h4>
-            <form onSubmit={handleRecordMarketPrice} className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+            <Allow need="reports.view"><form onSubmit={handleRecordMarketPrice} className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
               <div>
                 <label className="block font-medium text-[#475569] mb-1">Compare Shop SKU</label>
                 <select
@@ -1712,7 +1713,7 @@ export const ProduceGroceriesConsole: React.FC<ProduceGroceriesConsoleProps> = (
                   Save &amp; Feed Market Index
                 </button>
               </div>
-            </form>
+            </form></Allow>
 
             {marketCompPreview && (
               <div className="rounded-[6px] border border-[#E2E8F0] bg-[#F8FAFC] p-2.5 text-xs flex items-center justify-between">

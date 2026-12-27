@@ -1,3 +1,4 @@
+import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
@@ -467,7 +468,7 @@ export const TaxComplianceConsole: React.FC<TaxComplianceConsoleProps> = ({
                         </td>
                         <td className="py-2">
                           {!isReadOnlyRole && (
-                            <button
+                            <Allow need="ledger.post"><button
                               type="button"
                               onClick={() => {
                                 setRateId(r.id);
@@ -484,7 +485,7 @@ export const TaxComplianceConsole: React.FC<TaxComplianceConsoleProps> = ({
                               className="text-emerald-700 font-semibold hover:underline"
                             >
                               Edit / Verify
-                            </button>
+                            </button></Allow>
                           )}
                         </td>
                       </tr>
@@ -495,7 +496,7 @@ export const TaxComplianceConsole: React.FC<TaxComplianceConsoleProps> = ({
             </div>
           </div>
 
-          <form onSubmit={handleSaveRate} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+          <Allow need="ledger.post"><form onSubmit={handleSaveRate} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
             <h4 className="text-sm font-bold text-slate-900">
               {rateId ? 'Update / Version Tax Rate' : 'Add Effective-Dated Rate'}
             </h4>
@@ -626,13 +627,13 @@ export const TaxComplianceConsole: React.FC<TaxComplianceConsoleProps> = ({
                 </button>
               )}
             </div>
-          </form>
+          </form></Allow>
         </div>
       )}
 
       {tab === 'products' && overview && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <form onSubmit={handleSaveClassification} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+          <Allow need="ledger.post"><form onSubmit={handleSaveClassification} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
             <h4 className="text-sm font-bold text-slate-900">Per-Product Tax Classification (SKU)</h4>
             <p className="text-xs text-slate-500">
               Classification is strictly per product SKU (never inferred from product category alone).
@@ -769,9 +770,9 @@ export const TaxComplianceConsole: React.FC<TaxComplianceConsoleProps> = ({
                 ))}
               </div>
             </div>
-          </form>
+          </form></Allow>
 
-          <form onSubmit={handleSaveExemption} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+          <Allow need="ledger.post"><form onSubmit={handleSaveExemption} className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
             <h4 className="text-sm font-bold text-slate-900">Effective-Dated Tax Exemptions</h4>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <div>
@@ -877,7 +878,7 @@ export const TaxComplianceConsole: React.FC<TaxComplianceConsoleProps> = ({
                 </div>
               ))}
             </div>
-          </form>
+          </form></Allow>
         </div>
       )}
 
@@ -887,14 +888,14 @@ export const TaxComplianceConsole: React.FC<TaxComplianceConsoleProps> = ({
             <div className="flex items-center justify-between">
               <h4 className="text-sm font-bold text-slate-900">VAT Return Preparation ({periodYm})</h4>
               {!isReadOnlyRole && (
-                <button
+                <Allow need="ledger.post"><button
                   type="button"
                   onClick={() => void handlePrepareVatReturn()}
                   disabled={busy}
                   className="rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 text-xs font-semibold"
                 >
                   Prepare Draft Return
-                </button>
+                </button></Allow>
               )}
             </div>
             <div className="grid grid-cols-2 gap-2 text-xs">
@@ -947,14 +948,14 @@ export const TaxComplianceConsole: React.FC<TaxComplianceConsoleProps> = ({
                     </div>
                   </div>
                   {vr.status !== 'POSTED' && !isReadOnlyRole ? (
-                    <button
+                    <Allow need="ledger.post"><button
                       type="button"
                       onClick={() => void handlePostVatReturn(vr.id)}
                       disabled={busy}
                       className="rounded-lg bg-slate-900 text-white px-2.5 py-1 font-semibold"
                     >
                       Post Netting Journal
-                    </button>
+                    </button></Allow>
                   ) : (
                     <span className="font-mono text-[11px] text-emerald-700">{vr.journal_id || vr.status}</span>
                   )}
@@ -1038,23 +1039,23 @@ export const TaxComplianceConsole: React.FC<TaxComplianceConsoleProps> = ({
               </div>
             )}
             <div className="flex gap-2">
-              <button
+              <Allow need="reports.view|ledger.post"><button
                 type="button"
                 onClick={() => void handleRunEstimate(false)}
                 disabled={busy}
                 className="flex-1 rounded-lg border border-slate-300 py-2 text-xs font-semibold text-slate-800"
               >
                 Compute Estimate
-              </button>
+              </button></Allow>
               {!isReadOnlyRole && (
-                <button
+                <Allow need="reports.view|ledger.post"><button
                   type="button"
                   onClick={() => void handleRunEstimate(true)}
                   disabled={busy}
                   className="flex-1 rounded-lg bg-emerald-600 text-white py-2 text-xs font-semibold"
                 >
                   Post Provision Journal
-                </button>
+                </button></Allow>
               )}
             </div>
             {estResult && (
@@ -1076,14 +1077,14 @@ export const TaxComplianceConsole: React.FC<TaxComplianceConsoleProps> = ({
               </p>
             </div>
             {!isReadOnlyRole && (
-              <button
+              <Allow need="ledger.post"><button
                 type="button"
                 onClick={() => void handleSaveRecon()}
                 disabled={busy}
                 className="rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 text-xs font-semibold"
               >
                 Snapshot Reconciliation Run
-              </button>
+              </button></Allow>
             )}
           </div>
           <div className="grid grid-cols-5 gap-2 text-xs">
@@ -1277,23 +1278,23 @@ export const TaxComplianceConsole: React.FC<TaxComplianceConsoleProps> = ({
               </label>
             </div>
             <div className="flex gap-2">
-              <button
+              <Allow need="reports.view|ledger.post"><button
                 type="button"
                 onClick={() => void handleCalculateTx(false, false)}
                 disabled={busy}
                 className="flex-1 rounded-lg border border-slate-300 py-2 text-xs font-semibold text-slate-800"
               >
                 Preview
-              </button>
+              </button></Allow>
               {!isReadOnlyRole && (
-                <button
+                <Allow need="reports.view|ledger.post"><button
                   type="button"
                   onClick={() => void handleCalculateTx(true, true)}
                   disabled={busy}
                   className="flex-1 rounded-lg bg-emerald-600 text-white py-2 text-xs font-semibold"
                 >
                   Commit &amp; Post
-                </button>
+                </button></Allow>
               )}
             </div>
             {calcPreview && (

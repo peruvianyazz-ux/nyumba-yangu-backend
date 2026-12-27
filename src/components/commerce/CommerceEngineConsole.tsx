@@ -1,3 +1,4 @@
+import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   CheckCircle2,
@@ -742,7 +743,7 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
               )}
             </div>
 
-            <form onSubmit={handleSavePublishSwitch} className="grid grid-cols-1 md:grid-cols-6 gap-3 items-end">
+            <Allow need="branches.manage"><form onSubmit={handleSavePublishSwitch} className="grid grid-cols-1 md:grid-cols-6 gap-3 items-end">
               <label className="flex items-center gap-2 text-xs text-slate-800 border border-slate-200 rounded px-2.5 py-2">
                 <input
                   type="checkbox"
@@ -805,7 +806,7 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
               >
                 Save &amp; Sync Feed
               </button>
-            </form>
+            </form></Allow>
 
             {consumerPreview.length > 0 && (
               <div className="overflow-x-auto border-t border-slate-200 pt-2">
@@ -863,7 +864,7 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
                   Price Levels ({priceLevels.length})
                 </h3>
               </div>
-              <form onSubmit={handleCreatePriceLevel} className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+              <Allow need="branches.manage"><form onSubmit={handleCreatePriceLevel} className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                 <input
                   value={lvlCode}
                   onChange={(e) => setLvlCode(e.target.value)}
@@ -911,7 +912,7 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
                   <Plus className="w-3.5 h-3.5" />
                   Save Level
                 </button>
-              </form>
+              </form></Allow>
 
               <div className="space-y-1.5 max-h-48 overflow-y-auto">
                 {priceLevels.map((l) => (
@@ -937,7 +938,7 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
               <h3 className="text-sm font-semibold text-slate-900">
                 SKU Volume / Tier Prices ({skuTiers.length})
               </h3>
-              <form onSubmit={handleCreateSkuTier} className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <Allow need="sales.discount"><form onSubmit={handleCreateSkuTier} className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 <select
                   value={tierLevelId}
                   onChange={(e) => setTierLevelId(e.target.value)}
@@ -989,7 +990,7 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
                     Add
                   </button>
                 </div>
-              </form>
+              </form></Allow>
 
               <div className="space-y-1.5 max-h-48 overflow-y-auto">
                 {skuTiers.map((t) => {
@@ -1020,7 +1021,7 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
               <h3 className="text-sm font-semibold text-slate-900">
                 Customer Credit Limits, Terms &amp; Commercial Profile
               </h3>
-              <form onSubmit={handleSaveCommercialProfile} className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+              <Allow need="sales.create"><form onSubmit={handleSaveCommercialProfile} className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                 <select
                   value={cpCustId}
                   onChange={(e) => setCpCustId(e.target.value)}
@@ -1106,14 +1107,14 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
                 >
                   Save Customer Commercial Terms
                 </button>
-              </form>
+              </form></Allow>
             </div>
 
             <div className="border border-slate-200 bg-white rounded-lg p-4 space-y-3">
               <h3 className="text-sm font-semibold text-slate-900">
                 Customer-Specific Contract Prices ({customerPrices.length})
               </h3>
-              <form onSubmit={handleCreateCustomerPrice} className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <Allow need="sales.discount"><form onSubmit={handleCreateCustomerPrice} className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 <select
                   value={cpCustId}
                   onChange={(e) => setCpCustId(e.target.value)}
@@ -1170,7 +1171,7 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
                 >
                   Save Override
                 </button>
-              </form>
+              </form></Allow>
 
               <div className="space-y-1.5 max-h-40 overflow-y-auto">
                 {customerPrices.map((cp) => {
@@ -1205,7 +1206,7 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
             <h3 className="text-sm font-semibold text-slate-900">
               Create Retail / Wholesale Order (Quote &amp; Balanced Checkout)
             </h3>
-            <form onSubmit={handleCreateOrder} className="space-y-3">
+            <Allow need="sales.create"><form onSubmit={handleCreateOrder} className="space-y-3">
               <div className="grid grid-cols-2 md:grid-cols-5 gap-2">
                 <select
                   value={ordChannel}
@@ -1428,14 +1429,14 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
                   Immediate Counter Fulfilment
                 </label>
                 <div className="flex items-center gap-2">
-                  <button
+                  <Allow need="sales.read"><button
                     type="button"
                     onClick={() => void handlePreviewQuote()}
                     disabled={busy}
                     className="px-3 py-1.5 text-xs font-medium border border-slate-300 rounded text-slate-700 hover:bg-slate-50"
                   >
                     Preview Quote
-                  </button>
+                  </button></Allow>
                   <button
                     type="submit"
                     disabled={busy || isReadOnlyRole}
@@ -1445,7 +1446,7 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
                   </button>
                 </div>
               </div>
-            </form>
+            </form></Allow>
 
             {quoteResult && (
               <div className="border border-slate-200 bg-slate-50 rounded p-3 text-xs grid grid-cols-2 sm:grid-cols-6 gap-2 tabular-nums">
@@ -1527,7 +1528,7 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
                       <td className="py-2 flex gap-1.5">
                         {o.fulfillment_status === 'PENDING' && (
                           <>
-                            <button
+                            <Allow need="sales.create"><button
                               type="button"
                               disabled={busy || isReadOnlyRole}
                               onClick={() => void handleFulfill(o.id, 'CREATE_PICK_LIST')}
@@ -1535,8 +1536,8 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
                             >
                               <PackageCheck className="w-3 h-3" />
                               Pick List
-                            </button>
-                            <button
+                            </button></Allow>
+                            <Allow need="sales.create"><button
                               type="button"
                               disabled={busy || isReadOnlyRole}
                               onClick={() => void handleFulfill(o.id, 'COUNTER_HANDOVER')}
@@ -1544,7 +1545,7 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
                             >
                               <CheckCircle2 className="w-3 h-3" />
                               Handover
-                            </button>
+                            </button></Allow>
                           </>
                         )}
                       </td>
@@ -1570,7 +1571,7 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
             <h3 className="text-sm font-semibold text-slate-900">
               Date-Bounded Promotions ({promotions.length})
             </h3>
-            <form onSubmit={handleCreatePromo} className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <Allow need="sales.discount"><form onSubmit={handleCreatePromo} className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <input
                 value={promoCode}
                 onChange={(e) => setPromoCode(e.target.value)}
@@ -1744,7 +1745,7 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
               >
                 Save Promotion
               </button>
-            </form>
+            </form></Allow>
 
             <div className="space-y-1.5 max-h-56 overflow-y-auto">
               {promotions.map((p) => {
@@ -1775,7 +1776,7 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
                             ? `Buy ${p.buy_qty} Get ${p.get_qty}`
                             : `${(p.discount_bps / 100).toFixed(1)}% off`}
                       </div>
-                      <button
+                      <Allow need="sales.discount"><button
                         type="button"
                         disabled={busy || isReadOnlyRole}
                         onClick={() => handleTogglePromo(p)}
@@ -1786,7 +1787,7 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
                         }`}
                       >
                         {isActive ? 'Live' : 'Paused'}
-                      </button>
+                      </button></Allow>
                     </div>
                   </div>
                 );
@@ -1798,7 +1799,7 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
             <h3 className="text-sm font-semibold text-slate-900">
               Coupons ({coupons.length})
             </h3>
-            <form onSubmit={handleCreateCoupon} className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <Allow need="sales.discount"><form onSubmit={handleCreateCoupon} className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <input
                 value={cpnCode}
                 onChange={(e) => setCpnCode(e.target.value)}
@@ -1870,7 +1871,7 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
               >
                 Save Coupon
               </button>
-            </form>
+            </form></Allow>
 
             <div className="space-y-1.5 max-h-56 overflow-y-auto">
               {coupons.map((c) => (
@@ -1905,7 +1906,7 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
             <h3 className="text-sm font-semibold text-slate-900">
               Process Return or Exchange (Reason Codes &amp; Shrinkage / Restock Posting)
             </h3>
-            <form onSubmit={handleCreateReturn} className="grid grid-cols-1 md:grid-cols-4 gap-2.5">
+            <Allow need="sales.void"><form onSubmit={handleCreateReturn} className="grid grid-cols-1 md:grid-cols-4 gap-2.5">
               <select
                 value={retKind}
                 onChange={(e) => setRetKind(e.target.value as 'RETURN' | 'EXCHANGE')}
@@ -2020,7 +2021,7 @@ export const CommerceEngineConsole: React.FC<CommerceEngineConsoleProps> = ({
               >
                 Post Return / Exchange
               </button>
-            </form>
+            </form></Allow>
           </div>
 
           <div className="border border-slate-200 bg-white rounded-lg p-4 space-y-2">

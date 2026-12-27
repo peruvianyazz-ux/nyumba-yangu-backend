@@ -1,3 +1,4 @@
+import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   CheckCircle2,
@@ -276,7 +277,7 @@ export const BomProductionConsole: React.FC<BomProductionConsoleProps> = ({
         </div>
         <div className="flex items-center gap-2">
           {!isReadOnlyRole && (
-            <button
+            <Allow need="branches.manage"><button
               type="button"
               disabled={busy}
               onClick={() => void handleToggleEngine()}
@@ -287,7 +288,7 @@ export const BomProductionConsole: React.FC<BomProductionConsoleProps> = ({
               }`}
             >
               Production: {engineEnabled ? 'ON' : 'OFF'}
-            </button>
+            </button></Allow>
           )}
           <button
             type="button"
@@ -331,7 +332,7 @@ export const BomProductionConsole: React.FC<BomProductionConsoleProps> = ({
       {tab === 'production_orders' && (
         <div className="space-y-4">
           {!isReadOnlyRole && engineEnabled && (
-            <form
+            <Allow need="inventory.adjust"><form
               onSubmit={handleCreateOrder}
               className="rounded-xl border border-slate-200 bg-white p-4 grid grid-cols-1 md:grid-cols-4 gap-3 items-end"
             >
@@ -369,11 +370,11 @@ export const BomProductionConsole: React.FC<BomProductionConsoleProps> = ({
                 <Plus className="w-3.5 h-3.5" />
                 Release Order
               </button>
-            </form>
+            </form></Allow>
           )}
 
           {labOrderId && !isReadOnlyRole && (
-            <form
+            <Allow need="ledger.post"><form
               onSubmit={handleRecordLabour}
               className="rounded-xl border border-amber-300 bg-amber-50 p-4 grid grid-cols-1 md:grid-cols-5 gap-3 items-end"
             >
@@ -418,7 +419,7 @@ export const BomProductionConsole: React.FC<BomProductionConsoleProps> = ({
               >
                 Cancel
               </button>
-            </form>
+            </form></Allow>
           )}
 
           <div className="rounded-xl border border-slate-200 bg-white divide-y divide-slate-100">
@@ -444,7 +445,7 @@ export const BomProductionConsole: React.FC<BomProductionConsoleProps> = ({
                     </div>
                     {!isReadOnlyRole && engineEnabled && ord.status !== 'COMPLETED' && ord.status !== 'CLOSED' && (
                       <div className="flex flex-wrap items-center gap-2">
-                        <button
+                        <Allow need="inventory.adjust"><button
                           type="button"
                           disabled={busy}
                           onClick={() => void handleIssueMaterials(ord.id)}
@@ -452,7 +453,7 @@ export const BomProductionConsole: React.FC<BomProductionConsoleProps> = ({
                         >
                           <Play className="w-3.5 h-3.5" />
                           Issue Raw Materials
-                        </button>
+                        </button></Allow>
                         <button
                           type="button"
                           disabled={busy}
@@ -463,7 +464,7 @@ export const BomProductionConsole: React.FC<BomProductionConsoleProps> = ({
                           Record Labour
                         </button>
                         {Number(ord.wip_balance_minor) > 0 && (
-                          <button
+                          <Allow need="inventory.adjust"><button
                             type="button"
                             disabled={busy}
                             onClick={() => void handleCompleteOrder(ord)}
@@ -471,7 +472,7 @@ export const BomProductionConsole: React.FC<BomProductionConsoleProps> = ({
                           >
                             <CheckCircle2 className="w-3.5 h-3.5" />
                             Complete to FG
-                          </button>
+                          </button></Allow>
                         )}
                       </div>
                     )}
@@ -495,7 +496,7 @@ export const BomProductionConsole: React.FC<BomProductionConsoleProps> = ({
       {tab === 'boms' && (
         <div className="space-y-4">
           {!isReadOnlyRole && engineEnabled && (
-            <form
+            <Allow need="inventory.adjust"><form
               onSubmit={handleCreateBom}
               className="rounded-xl border border-slate-200 bg-white p-4 grid grid-cols-1 md:grid-cols-6 gap-3 items-end"
             >
@@ -572,7 +573,7 @@ export const BomProductionConsole: React.FC<BomProductionConsoleProps> = ({
                 <Plus className="w-3.5 h-3.5" />
                 Save BOM
               </button>
-            </form>
+            </form></Allow>
           )}
 
           <div className="rounded-xl border border-slate-200 bg-white divide-y divide-slate-100">

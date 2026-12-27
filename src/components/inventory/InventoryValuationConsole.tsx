@@ -1,3 +1,4 @@
+import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Boxes,
@@ -484,7 +485,7 @@ export const InventoryValuationConsole: React.FC<InventoryValuationConsoleProps>
             <h4 className="text-sm font-bold text-slate-900">
               Effective-Dated Valuation Policy
             </h4>
-            <form
+            <Allow need="inventory.adjust"><form
               onSubmit={(e) => {
                 e.preventDefault();
                 void runAction(
@@ -564,7 +565,7 @@ export const InventoryValuationConsole: React.FC<InventoryValuationConsoleProps>
                   {busy ? 'Saving…' : 'Save Valuation Policy'}
                 </button>
               )}
-            </form>
+            </form></Allow>
 
             {policiesData && policiesData.policies.length > 0 && (
               <div className="overflow-x-auto border border-slate-200 rounded-lg">
@@ -606,7 +607,7 @@ export const InventoryValuationConsole: React.FC<InventoryValuationConsoleProps>
             <h4 className="text-sm font-bold text-slate-900">
               SKU Standard Costs (PPV Variance Tracking)
             </h4>
-            <form
+            <Allow need="inventory.adjust"><form
               onSubmit={(e) => {
                 e.preventDefault();
                 if (!stdSkuId) {
@@ -694,7 +695,7 @@ export const InventoryValuationConsole: React.FC<InventoryValuationConsoleProps>
                   {busy ? 'Saving…' : 'Set Standard Cost'}
                 </button>
               )}
-            </form>
+            </form></Allow>
 
             {policiesData && policiesData.standard_costs.length > 0 && (
               <div className="overflow-x-auto border border-slate-200 rounded-lg">
@@ -761,7 +762,7 @@ export const InventoryValuationConsole: React.FC<InventoryValuationConsoleProps>
                 <PackageCheck className="w-4 h-4 text-emerald-600" />
                 Post Inventory Receipt (Cost Layer)
               </h4>
-              <form
+              <Allow need="purchases.create"><form
                 onSubmit={(e) => {
                   e.preventDefault();
                   if (!opSkuId) return onNotify('Select a SKU first.', 'err');
@@ -837,7 +838,7 @@ export const InventoryValuationConsole: React.FC<InventoryValuationConsoleProps>
                     Post Receipt to Ledger
                   </button>
                 )}
-              </form>
+              </form></Allow>
             </section>
 
             {/* Post Issue / COGS */}
@@ -846,7 +847,7 @@ export const InventoryValuationConsole: React.FC<InventoryValuationConsoleProps>
                 <CheckCircle2 className="w-4 h-4 text-slate-600" />
                 Post Inventory Issue / COGS
               </h4>
-              <form
+              <Allow need="inventory.adjust"><form
                 onSubmit={(e) => {
                   e.preventDefault();
                   if (!opSkuId) return onNotify('Select a SKU first.', 'err');
@@ -896,7 +897,7 @@ export const InventoryValuationConsole: React.FC<InventoryValuationConsoleProps>
                     Issue Stock &amp; Recognize COGS
                   </button>
                 )}
-              </form>
+              </form></Allow>
             </section>
 
             {/* Landed Cost Allocation */}
@@ -904,7 +905,7 @@ export const InventoryValuationConsole: React.FC<InventoryValuationConsoleProps>
               <h4 className="text-sm font-bold text-slate-900">
                 Allocate Landed Costs (Freight / Customs)
               </h4>
-              <form
+              <Allow need="purchases.create"><form
                 onSubmit={(e) => {
                   e.preventDefault();
                   if (!opSkuId) return onNotify('Select a SKU first.', 'err');
@@ -1014,7 +1015,7 @@ export const InventoryValuationConsole: React.FC<InventoryValuationConsoleProps>
                     Allocate Landed Cost
                   </button>
                 )}
-              </form>
+              </form></Allow>
             </section>
 
             {/* Stock Adjustment & NRV Write-Down */}
@@ -1023,7 +1024,7 @@ export const InventoryValuationConsole: React.FC<InventoryValuationConsoleProps>
                 <TrendingDown className="w-4 h-4 text-amber-600" />
                 Stock Adjustment &amp; NRV Write-Down
               </h4>
-              <form
+              <Allow need="inventory.adjust"><form
                 onSubmit={(e) => {
                   e.preventDefault();
                   if (!opSkuId) return onNotify('Select a SKU first.', 'err');
@@ -1090,9 +1091,9 @@ export const InventoryValuationConsole: React.FC<InventoryValuationConsoleProps>
                     Post Stock Adjustment
                   </button>
                 )}
-              </form>
+              </form></Allow>
 
-              <form
+              <Allow need="inventory.adjust"><form
                 onSubmit={(e) => {
                   e.preventDefault();
                   if (!opSkuId) return onNotify('Select a SKU first.', 'err');
@@ -1156,7 +1157,7 @@ export const InventoryValuationConsole: React.FC<InventoryValuationConsoleProps>
                     Evaluate &amp; Post NRV Write-Down
                   </button>
                 )}
-              </form>
+              </form></Allow>
             </section>
           </div>
         </div>
@@ -1169,7 +1170,7 @@ export const InventoryValuationConsole: React.FC<InventoryValuationConsoleProps>
             <h4 className="text-sm font-bold text-slate-900">
               Goods in Transit (GIT Dispatch &amp; Receive)
             </h4>
-            <form
+            <Allow need="purchases.create"><form
               onSubmit={(e) => {
                 e.preventDefault();
                 if (!opSkuId) return onNotify('Select a SKU first.', 'err');
@@ -1260,9 +1261,9 @@ export const InventoryValuationConsole: React.FC<InventoryValuationConsoleProps>
                   Dispatch Goods in Transit
                 </button>
               )}
-            </form>
+            </form></Allow>
 
-            <form
+            <Allow need="purchases.create"><form
               onSubmit={(e) => {
                 e.preventDefault();
                 void runAction(
@@ -1325,14 +1326,14 @@ export const InventoryValuationConsole: React.FC<InventoryValuationConsoleProps>
                   Receive GIT into Warehouse Valuation
                 </button>
               )}
-            </form>
+            </form></Allow>
           </section>
 
           <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
             <h4 className="text-sm font-bold text-slate-900">
               Consignment Stock (Consignor / Consignee)
             </h4>
-            <form
+            <Allow need="inventory.adjust"><form
               onSubmit={(e) => {
                 e.preventDefault();
                 void runAction(
@@ -1441,7 +1442,7 @@ export const InventoryValuationConsole: React.FC<InventoryValuationConsoleProps>
                   Submit Consignment Entry
                 </button>
               )}
-            </form>
+            </form></Allow>
           </section>
         </div>
       )}

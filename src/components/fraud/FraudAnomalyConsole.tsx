@@ -1,3 +1,4 @@
+import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -764,7 +765,7 @@ export const FraudAnomalyConsole: React.FC<FraudAnomalyConsoleProps> = ({
               Refresh
             </button>
 
-            <button
+            <Allow need="reports.view"><button
               type="button"
               onClick={() => void handleRunAnomalyScan()}
               disabled={scanning || isReadOnlyRole}
@@ -772,7 +773,7 @@ export const FraudAnomalyConsole: React.FC<FraudAnomalyConsoleProps> = ({
             >
               <Play className={`w-3.5 h-3.5 ${scanning ? 'animate-pulse' : ''}`} />
               {scanning ? 'Scanning…' : 'Run Anomaly Scan'}
-            </button>
+            </button></Allow>
           </div>
         </div>
 
@@ -1132,7 +1133,7 @@ export const FraudAnomalyConsole: React.FC<FraudAnomalyConsoleProps> = ({
                         className="w-full px-3 py-1.5 rounded-lg border border-slate-200 text-xs bg-white"
                       />
                       <div className="flex flex-wrap gap-2">
-                        <button
+                        <Allow need="reports.view"><button
                           type="button"
                           disabled={saving}
                           onClick={() => void handleTransitionStatus(selectedAlert, 'reviewed')}
@@ -1140,8 +1141,8 @@ export const FraudAnomalyConsole: React.FC<FraudAnomalyConsoleProps> = ({
                         >
                           <Eye className="w-3.5 h-3.5" />
                           Mark Reviewed
-                        </button>
-                        <button
+                        </button></Allow>
+                        <Allow need="reports.view"><button
                           type="button"
                           disabled={saving}
                           onClick={() => void handleTransitionStatus(selectedAlert, 'confirmed')}
@@ -1149,8 +1150,8 @@ export const FraudAnomalyConsole: React.FC<FraudAnomalyConsoleProps> = ({
                         >
                           <CheckCircle2 className="w-3.5 h-3.5" />
                           Confirm Incident
-                        </button>
-                        <button
+                        </button></Allow>
+                        <Allow need="reports.view"><button
                           type="button"
                           disabled={saving}
                           onClick={() => void handleTransitionStatus(selectedAlert, 'dismissed')}
@@ -1158,9 +1159,9 @@ export const FraudAnomalyConsole: React.FC<FraudAnomalyConsoleProps> = ({
                         >
                           <XCircle className="w-3.5 h-3.5" />
                           Dismiss
-                        </button>
+                        </button></Allow>
                         {selectedAlert.status !== 'open' && (
-                          <button
+                          <Allow need="reports.view"><button
                             type="button"
                             disabled={saving}
                             onClick={() => void handleTransitionStatus(selectedAlert, 'open')}
@@ -1168,7 +1169,7 @@ export const FraudAnomalyConsole: React.FC<FraudAnomalyConsoleProps> = ({
                           >
                             <RotateCcw className="w-3.5 h-3.5" />
                             Reopen
-                          </button>
+                          </button></Allow>
                         )}
                       </div>
                     </>
@@ -1312,13 +1313,13 @@ export const FraudAnomalyConsole: React.FC<FraudAnomalyConsoleProps> = ({
                         </td>
                         <td className="py-2.5 px-3 text-right">
                           {!isReadOnlyRole && (
-                            <button
+                            <Allow need="branches.manage"><button
                               type="button"
                               onClick={() => startEditRule(def.key)}
                               className="px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-100 text-[11px] font-bold text-slate-700"
                             >
                               Adjust
-                            </button>
+                            </button></Allow>
                           )}
                         </td>
                       </tr>
@@ -1329,7 +1330,7 @@ export const FraudAnomalyConsole: React.FC<FraudAnomalyConsoleProps> = ({
             </div>
           </div>
 
-          <form
+          <Allow need="branches.manage"><form
             onSubmit={handleSaveRule}
             className="lg:col-span-4 rounded-[8px] border border-[#E2E8F0] bg-slate-50/70 p-4 space-y-3 h-fit"
           >
@@ -1417,7 +1418,7 @@ export const FraudAnomalyConsole: React.FC<FraudAnomalyConsoleProps> = ({
                 </div>
               </>
             )}
-          </form>
+          </form></Allow>
         </div>
       )}
       <AboutThisNumberDrawer {...drawerProps} />

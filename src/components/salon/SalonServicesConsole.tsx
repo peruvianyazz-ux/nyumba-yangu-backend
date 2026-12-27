@@ -1,3 +1,4 @@
+import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   CalendarClock,
@@ -609,7 +610,7 @@ export const SalonServicesConsole: React.FC<SalonServicesConsoleProps> = ({
 
       {subTab === 'appointments' && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-          <form
+          <Allow need="sales.create"><form
             onSubmit={handleBookAppointment}
             className="bg-[#FFFFFF] border border-[#E2E8F0] rounded-[8px] p-4 space-y-3"
           >
@@ -731,7 +732,7 @@ export const SalonServicesConsole: React.FC<SalonServicesConsoleProps> = ({
             >
               Confirm Booking
             </button>
-          </form>
+          </form></Allow>
 
           <div className="lg:col-span-2 bg-[#FFFFFF] border border-[#E2E8F0] rounded-[8px] p-4 space-y-3">
             <h4 className="text-sm font-bold text-[#0F172A]">
@@ -794,14 +795,14 @@ export const SalonServicesConsole: React.FC<SalonServicesConsoleProps> = ({
                           }
                           className="w-24 px-2 py-1 text-[11px] border border-[#E2E8F0] rounded-[4px]"
                         />
-                        <button
+                        <Allow need="sales.create"><button
                           type="button"
                           disabled={busy}
                           onClick={() => void handleCollectDeposit(a.id)}
                           className="px-2 py-1 rounded-[4px] border border-[#E2E8F0] text-[11px] font-semibold hover:bg-[#F5F5F4]"
                         >
                           + Deposit
-                        </button>
+                        </button></Allow>
 
                         <input
                           type="date"
@@ -819,14 +820,14 @@ export const SalonServicesConsole: React.FC<SalonServicesConsoleProps> = ({
                           }
                           className="px-1.5 py-1 text-[11px] border border-[#E2E8F0] rounded-[4px]"
                         />
-                        <button
+                        <Allow need="sales.create"><button
                           type="button"
                           disabled={busy}
                           onClick={() => void handleReschedule(a.id)}
                           className="px-2 py-1 rounded-[4px] border border-[#E2E8F0] text-[11px] font-semibold hover:bg-[#F5F5F4]"
                         >
                           Reschedule
-                        </button>
+                        </button></Allow>
 
                         {activeCustPkgs.length > 0 && (
                           <select
@@ -861,23 +862,23 @@ export const SalonServicesConsole: React.FC<SalonServicesConsoleProps> = ({
                           <option value="credit">Credit</option>
                         </select>
 
-                        <button
+                        <Allow need="sales.create"><button
                           type="button"
                           disabled={busy}
                           onClick={() => void handleCompleteAppointment(a.id)}
                           className="px-2.5 py-1 rounded-[4px] bg-[#0F5132] text-white text-[11px] font-semibold inline-flex items-center gap-1"
                         >
                           <CheckCircle2 className="w-3 h-3" /> Complete &amp; Post
-                        </button>
+                        </button></Allow>
 
-                        <button
+                        <Allow need="sales.create"><button
                           type="button"
                           disabled={busy}
                           onClick={() => void handleNoShow(a.id)}
                           className="px-2 py-1 rounded-[4px] border border-red-200 text-red-700 text-[11px] font-semibold hover:bg-red-50"
                         >
                           No-Show
-                        </button>
+                        </button></Allow>
                       </div>
                     )}
                   </div>
@@ -893,7 +894,7 @@ export const SalonServicesConsole: React.FC<SalonServicesConsoleProps> = ({
 
       {subTab === 'catalogue' && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-          <form
+          <Allow need="inventory.adjust"><form
             onSubmit={handleSaveService}
             className="bg-[#FFFFFF] border border-[#E2E8F0] rounded-[8px] p-4 space-y-3"
           >
@@ -1015,7 +1016,7 @@ export const SalonServicesConsole: React.FC<SalonServicesConsoleProps> = ({
             >
               Save Service
             </button>
-          </form>
+          </form></Allow>
 
           <div className="lg:col-span-2 bg-[#FFFFFF] border border-[#E2E8F0] rounded-[8px] p-4 space-y-2">
             <h4 className="text-sm font-bold text-[#0F172A]">
@@ -1067,7 +1068,7 @@ export const SalonServicesConsole: React.FC<SalonServicesConsoleProps> = ({
 
       {subTab === 'staff_stations' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <form
+          <Allow need="branches.manage"><form
             onSubmit={handleSaveStaff}
             className="bg-[#FFFFFF] border border-[#E2E8F0] rounded-[8px] p-4 space-y-2.5"
           >
@@ -1131,9 +1132,9 @@ export const SalonServicesConsole: React.FC<SalonServicesConsoleProps> = ({
                 </div>
               ))}
             </div>
-          </form>
+          </form></Allow>
 
-          <form
+          <Allow need="branches.manage"><form
             onSubmit={handleSaveStation}
             className="bg-[#FFFFFF] border border-[#E2E8F0] rounded-[8px] p-4 space-y-2.5"
           >
@@ -1194,9 +1195,9 @@ export const SalonServicesConsole: React.FC<SalonServicesConsoleProps> = ({
                 </div>
               ))}
             </div>
-          </form>
+          </form></Allow>
 
-          <form
+          <Allow need="sales.create"><form
             onSubmit={handleSaveSchedule}
             className="bg-[#FFFFFF] border border-[#E2E8F0] rounded-[8px] p-4 space-y-2.5"
           >
@@ -1272,9 +1273,9 @@ export const SalonServicesConsole: React.FC<SalonServicesConsoleProps> = ({
                 </div>
               ))}
             </div>
-          </form>
+          </form></Allow>
 
-          <form
+          <Allow need="branches.manage"><form
             onSubmit={handleSaveCommissionRule}
             className="bg-[#FFFFFF] border border-[#E2E8F0] rounded-[8px] p-4 space-y-2.5"
           >
@@ -1357,13 +1358,13 @@ export const SalonServicesConsole: React.FC<SalonServicesConsoleProps> = ({
                 </div>
               ))}
             </div>
-          </form>
+          </form></Allow>
         </div>
       )}
 
       {subTab === 'packages_history' && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-          <form
+          <Allow need="inventory.adjust"><form
             onSubmit={handleSavePackage}
             className="bg-[#FFFFFF] border border-[#E2E8F0] rounded-[8px] p-4 space-y-2.5"
           >
@@ -1439,9 +1440,9 @@ export const SalonServicesConsole: React.FC<SalonServicesConsoleProps> = ({
             >
               Save Package
             </button>
-          </form>
+          </form></Allow>
 
-          <form
+          <Allow need="sales.create"><form
             onSubmit={handleSellPackage}
             className="bg-[#FFFFFF] border border-[#E2E8F0] rounded-[8px] p-4 space-y-2.5"
           >
@@ -1505,7 +1506,7 @@ export const SalonServicesConsole: React.FC<SalonServicesConsoleProps> = ({
                 </div>
               ))}
             </div>
-          </form>
+          </form></Allow>
 
           <div className="bg-[#FFFFFF] border border-[#E2E8F0] rounded-[8px] p-4 space-y-2.5">
             <h4 className="text-sm font-bold text-[#0F172A] flex items-center gap-1.5">
@@ -1627,7 +1628,7 @@ export const SalonServicesConsole: React.FC<SalonServicesConsoleProps> = ({
           )}
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <form
+            <Allow need="branches.manage"><form
               onSubmit={handleSaveTaxRule}
               className="bg-[#FFFFFF] border border-[#E2E8F0] rounded-[8px] p-4 space-y-2.5"
             >
@@ -1681,7 +1682,7 @@ export const SalonServicesConsole: React.FC<SalonServicesConsoleProps> = ({
               >
                 Verify &amp; Save Tax Rule
               </button>
-            </form>
+            </form></Allow>
 
             <div className="bg-[#FFFFFF] border border-[#E2E8F0] rounded-[8px] p-4 space-y-2">
               <h4 className="text-sm font-bold text-[#0F172A]">

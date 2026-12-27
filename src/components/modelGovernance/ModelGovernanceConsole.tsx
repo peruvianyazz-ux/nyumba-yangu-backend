@@ -1,3 +1,4 @@
+import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Activity,
@@ -298,7 +299,7 @@ export const ModelGovernanceConsole: React.FC<ModelGovernanceConsoleProps> = ({
             Refresh
           </button>
           {!isReadOnlyRole && (
-            <button
+            <Allow need="reports.view"><button
               type="button"
               onClick={() => void handleRunBacktestNow()}
               disabled={busyAction}
@@ -306,7 +307,7 @@ export const ModelGovernanceConsole: React.FC<ModelGovernanceConsoleProps> = ({
             >
               <Play className="h-3.5 w-3.5" />
               Run Monthly Backtest
-            </button>
+            </button></Allow>
           )}
         </div>
       </div>
@@ -387,7 +388,7 @@ export const ModelGovernanceConsole: React.FC<ModelGovernanceConsoleProps> = ({
 
       {/* Inline Fallback Toggle Modal */}
       {toggleTarget && (
-        <form
+        <Allow need="reports.view"><form
           onSubmit={handleConfirmToggleMode}
           className="rounded-xl border border-amber-300 bg-amber-50 p-4 space-y-2.5"
         >
@@ -423,7 +424,7 @@ export const ModelGovernanceConsole: React.FC<ModelGovernanceConsoleProps> = ({
               Cancel
             </button>
           </div>
-        </form>
+        </form></Allow>
       )}
 
       {/* TAB 1: Models */}
@@ -644,7 +645,7 @@ export const ModelGovernanceConsole: React.FC<ModelGovernanceConsoleProps> = ({
                   </td>
                   <td className="px-3 py-2.5 text-right">
                     {ovr.status === 'ACTIVE' && !isReadOnlyRole ? (
-                      <button
+                      <Allow need="reports.view"><button
                         type="button"
                         disabled={busyAction}
                         onClick={() => void handleRevertOverride(ovr.id, ovr.figure_label)}
@@ -652,7 +653,7 @@ export const ModelGovernanceConsole: React.FC<ModelGovernanceConsoleProps> = ({
                       >
                         <RotateCcw className="h-3 w-3" />
                         Revert
-                      </button>
+                      </button></Allow>
                     ) : (
                       <span className="text-[11px] text-slate-400">
                         {ovr.revert_reason || '—'}
@@ -774,7 +775,7 @@ export const ModelGovernanceConsole: React.FC<ModelGovernanceConsoleProps> = ({
       {subTab === 'rules' && (
         <div className="space-y-3">
           {editingRuleKey && (
-            <form
+            <Allow need="reports.view"><form
               onSubmit={handleSaveRule}
               className="rounded-xl border border-slate-300 bg-slate-50 p-4 space-y-3"
             >
@@ -843,7 +844,7 @@ export const ModelGovernanceConsole: React.FC<ModelGovernanceConsoleProps> = ({
                   Cancel
                 </button>
               </div>
-            </form>
+            </form></Allow>
           )}
 
           <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-sm">
@@ -895,7 +896,7 @@ export const ModelGovernanceConsole: React.FC<ModelGovernanceConsoleProps> = ({
                     </td>
                     <td className="px-3 py-2.5 text-right">
                       {!isReadOnlyRole && (
-                        <button
+                        <Allow need="reports.view"><button
                           type="button"
                           onClick={() => {
                             setEditingRuleKey(rule.rule_key);
@@ -907,7 +908,7 @@ export const ModelGovernanceConsole: React.FC<ModelGovernanceConsoleProps> = ({
                           className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
                         >
                           Edit
-                        </button>
+                        </button></Allow>
                       )}
                     </td>
                   </tr>

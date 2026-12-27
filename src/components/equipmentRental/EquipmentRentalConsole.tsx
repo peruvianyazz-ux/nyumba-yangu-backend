@@ -1,3 +1,4 @@
+import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
@@ -1160,7 +1161,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
       {subTab === 'register' && (
         <div className="grid grid-cols-1 xl:grid-cols-[380px_1fr] gap-4 items-start">
           {/* Register / Edit Form */}
-          <form
+          <Allow need="inventory.adjust"><form
             onSubmit={handleSaveEquipment}
             className="rounded-[10px] border border-stone-200 bg-white p-4 space-y-3 text-xs"
           >
@@ -1439,7 +1440,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
               <Plus className="w-4 h-4" />
               <span>{busy ? 'Saving...' : editingEqId ? 'Update Equipment Unit' : 'Register Equipment Unit'}</span>
             </button>
-          </form>
+          </form></Allow>
 
           {/* Serialized Fleet Directory */}
           <div className="space-y-3">
@@ -1596,7 +1597,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                               Cost: <strong className="font-mono">{fmtKes(eq.purchase_cost_minor)}</strong> · Not linked to Fixed Assets
                             </span>
                             {!isReadOnlyRole && (
-                              <button
+                              <Allow need="ledger.post"><button
                                 type="button"
                                 onClick={() => {
                                   setLinkFaEquip(eq);
@@ -1606,7 +1607,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                                 className="px-2 py-1 rounded bg-stone-900 text-white font-semibold hover:bg-stone-800 shrink-0"
                               >
                                 Capitalize / Link Asset
-                              </button>
+                              </button></Allow>
                             )}
                           </div>
                         )}
@@ -1615,7 +1616,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                       {/* Card Actions */}
                       <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-stone-100 text-xs">
                         {!isReadOnlyRole && eq.status !== 'RETIRED' && (
-                          <button
+                          <Allow need="sales.create"><button
                             type="button"
                             onClick={() => {
                               handleSelectEquipmentForContract(eq.id);
@@ -1624,11 +1625,11 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                             className="px-2.5 py-1.5 rounded-lg bg-[#C2410C] hover:bg-[#9A3412] text-white font-bold"
                           >
                             Rent / Reserve
-                          </button>
+                          </button></Allow>
                         )}
                         {!isReadOnlyRole && (
                           <>
-                            <button
+                            <Allow need="inventory.adjust"><button
                               type="button"
                               onClick={() => {
                                 setMntEqId(eq.id);
@@ -1638,14 +1639,14 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                               className="px-2.5 py-1.5 rounded-lg border border-stone-200 bg-white hover:bg-stone-50 text-stone-700 font-semibold"
                             >
                               Service / Meter
-                            </button>
-                            <button
+                            </button></Allow>
+                            <Allow need="inventory.adjust"><button
                               type="button"
                               onClick={() => handleEditEquipment(eq)}
                               className="px-2.5 py-1.5 rounded-lg border border-stone-200 bg-white hover:bg-stone-50 text-stone-700 font-semibold"
                             >
                               Edit
-                            </button>
+                            </button></Allow>
                           </>
                         )}
                       </div>
@@ -1788,7 +1789,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
 
                         return (
                           <td key={day} className="p-1 text-center">
-                            <button
+                            <Allow need="sales.create"><button
                               type="button"
                               onClick={() => {
                                 if (!first && !isMaint && !isReadOnlyRole) {
@@ -1808,7 +1809,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                               className={`w-full py-1.5 rounded text-[10px] font-mono font-bold transition-colors ${cellCls}`}
                             >
                               {cellText}
-                            </button>
+                            </button></Allow>
                           </td>
                         );
                       })}
@@ -1842,7 +1843,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
       {subTab === 'contracts' && (
         <div className="grid grid-cols-1 xl:grid-cols-[410px_1fr] gap-4 items-start">
           {/* New Rental Contract / Checkout Form */}
-          <form
+          <Allow need="sales.create"><form
             onSubmit={handleCreateContract}
             className="rounded-[10px] border border-stone-200 bg-white p-4 space-y-3 text-xs"
           >
@@ -2117,7 +2118,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                     : 'Checkout Tool & Hold Deposit (2310)'}
               </span>
             </button>
-          </form>
+          </form></Allow>
 
           {/* Contracts Register */}
           <div className="space-y-3">
@@ -2247,48 +2248,48 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                       {!isReadOnlyRole && (c.status === 'RESERVED' || c.status === 'ACTIVE_OUT') && (
                         <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-stone-100">
                           {c.status === 'RESERVED' && (
-                            <button
+                            <Allow need="sales.create"><button
                               type="button"
                               disabled={busy}
                               onClick={() => void handleDispatchContract(c)}
                               className="px-3 py-1.5 rounded-lg bg-[#0F5132] hover:bg-[#0B3D26] text-white font-bold"
                             >
                               Dispatch Checkout
-                            </button>
+                            </button></Allow>
                           )}
-                          <button
+                          <Allow need="sales.create"><button
                             type="button"
                             disabled={busy}
                             onClick={() => openReturnModal(c)}
                             className="px-3 py-1.5 rounded-lg bg-[#C2410C] hover:bg-[#9A3412] text-white font-bold"
                           >
                             Return Inspection &amp; Settle
-                          </button>
-                          <button
+                          </button></Allow>
+                          <Allow need="sales.create"><button
                             type="button"
                             disabled={busy}
                             onClick={() => setAddConTarget(c)}
                             className="px-3 py-1.5 rounded-lg border border-stone-200 bg-white hover:bg-stone-50 font-semibold text-stone-800"
                           >
                             + Add Consumable
-                          </button>
-                          <button
+                          </button></Allow>
+                          <Allow need="sales.create"><button
                             type="button"
                             disabled={busy}
                             onClick={() => void handleExtendContractPlusOne(c)}
                             className="px-3 py-1.5 rounded-lg border border-stone-200 bg-white hover:bg-stone-50 font-semibold text-stone-800"
                           >
                             Extend +1 {c.rate_unit}
-                          </button>
+                          </button></Allow>
                           {c.status === 'RESERVED' && (
-                            <button
+                            <Allow need="sales.create"><button
                               type="button"
                               disabled={busy}
                               onClick={() => void handleCancelContract(c)}
                               className="px-3 py-1.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 font-semibold text-rose-800"
                             >
                               Cancel &amp; Refund Deposit
-                            </button>
+                            </button></Allow>
                           )}
                         </div>
                       )}
@@ -2336,7 +2337,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                             {a.alert_level}: {a.reason}
                           </p>
                         </div>
-                        <button
+                        <Allow need="inventory.adjust"><button
                           type="button"
                           onClick={() => {
                             setMntEqId(eq.id);
@@ -2346,7 +2347,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                           className="px-2.5 py-1 rounded bg-[#292524] text-white text-[11px] font-bold shrink-0"
                         >
                           Log Service
-                        </button>
+                        </button></Allow>
                       </div>
                     );
                   })}
@@ -2356,7 +2357,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
 
           <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-start">
             {/* Schedule / Complete Maintenance Form */}
-            <form
+            <Allow need="inventory.adjust"><form
               onSubmit={handleSaveMaintenance}
               className="rounded-[10px] border border-stone-200 bg-white p-4 space-y-3 text-xs"
             >
@@ -2492,11 +2493,11 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
               >
                 {busy ? 'Saving...' : 'Save Maintenance Work Order'}
               </button>
-            </form>
+            </form></Allow>
 
             {/* Quick Meter Logger + Maintenance History */}
             <div className="space-y-4">
-              <form
+              <Allow need="inventory.adjust"><form
                 onSubmit={handleLogMeter}
                 className="rounded-[10px] border border-stone-200 bg-white p-4 space-y-2.5 text-xs"
               >
@@ -2542,7 +2543,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                   placeholder="Optional inspection or hour-meter note"
                   className="w-full px-2.5 py-1.5 rounded-lg border border-stone-200"
                 />
-              </form>
+              </form></Allow>
 
               <div className="rounded-[10px] border border-stone-200 bg-white p-4 space-y-2.5 text-xs">
                 <h3 className="text-sm font-bold text-stone-900">
@@ -2578,13 +2579,13 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                             {m.status}
                           </span>
                           {!isReadOnlyRole && m.status !== 'COMPLETED' && (
-                            <button
+                            <Allow need="inventory.adjust"><button
                               type="button"
                               onClick={() => void handleCompleteMaintenanceRow(m)}
                               className="px-2 py-1 rounded bg-[#0F5132] text-white text-[10px] font-bold"
                             >
                               Mark Done
-                            </button>
+                            </button></Allow>
                           )}
                         </div>
                       </div>
@@ -2835,14 +2836,14 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                         <option value="VERIFIED">VERIFIED</option>
                       </select>
                       {!isReadOnlyRole && (
-                        <button
+                        <Allow need="branches.manage"><button
                           type="button"
                           disabled={busy}
                           onClick={() => void handleSavePolicyRow(p.id)}
                           className="px-2.5 py-1 rounded bg-[#292524] text-white font-bold"
                         >
                           Save
-                        </button>
+                        </button></Allow>
                       )}
                     </div>
                   </div>
@@ -2883,7 +2884,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
               </button>
             </div>
 
-            <form onSubmit={handleReturnSubmit} className="p-5 overflow-y-auto space-y-3.5 text-xs">
+            <Allow need="sales.create"><form onSubmit={handleReturnSubmit} className="p-5 overflow-y-auto space-y-3.5 text-xs">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 <div>
                   <label className="block font-semibold text-stone-700 mb-1">Inspector Name</label>
@@ -3065,7 +3066,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                   {busy ? 'Posting...' : 'Complete Return & Post Settlement GL'}
                 </button>
               </div>
-            </form>
+            </form></Allow>
           </div>
         </div>
       )}
@@ -3088,7 +3089,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <form onSubmit={handleAddConsumableToContract} className="p-4 space-y-3 text-xs">
+            <Allow need="sales.create"><form onSubmit={handleAddConsumableToContract} className="p-4 space-y-3 text-xs">
               <select
                 value={addConSkuId}
                 onChange={(e) => setAddConSkuId(e.target.value)}
@@ -3145,7 +3146,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                   Add to Contract
                 </button>
               </div>
-            </form>
+            </form></Allow>
           </div>
         </div>
       )}
@@ -3168,7 +3169,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <form onSubmit={handleLinkFixedAssetSubmit} className="p-4 space-y-3 text-xs">
+            <Allow need="ledger.post"><form onSubmit={handleLinkFixedAssetSubmit} className="p-4 space-y-3 text-xs">
               <div>
                 <label className="block font-semibold text-stone-700 mb-1">
                   Link Existing Fixed Asset (or leave blank to capitalize new)
@@ -3227,7 +3228,7 @@ export const EquipmentRentalConsole: React.FC<EquipmentRentalConsoleProps> = ({
                   Save Asset Link
                 </button>
               </div>
-            </form>
+            </form></Allow>
           </div>
         </div>
       )}

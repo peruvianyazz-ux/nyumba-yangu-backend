@@ -1,3 +1,4 @@
+import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
@@ -1038,7 +1039,7 @@ export const SchoolBookshopConsole: React.FC<SchoolBookshopConsoleProps> = ({
                       >
                         Discard
                       </button>
-                      <button
+                      <Allow need="inventory.adjust"><button
                         type="button"
                         disabled={saving || importParsed.valid_rows.length === 0}
                         onClick={() => void handleCommitImportBatch()}
@@ -1046,7 +1047,7 @@ export const SchoolBookshopConsole: React.FC<SchoolBookshopConsoleProps> = ({
                       >
                         <FileSpreadsheet className="w-3.5 h-3.5" />
                         {saving ? 'Importing...' : `Import ${importParsed.valid_rows.length} Verified Titles`}
-                      </button>
+                      </button></Allow>
                     </div>
                   </div>
 
@@ -1226,13 +1227,13 @@ export const SchoolBookshopConsole: React.FC<SchoolBookshopConsoleProps> = ({
                         </td>
                         {!isReadOnlyRole && (
                           <td className="py-2.5 text-right whitespace-nowrap">
-                            <button
+                            <Allow need="inventory.adjust"><button
                               type="button"
                               onClick={() => openEditIsbn(b)}
                               className="px-2.5 py-1 rounded-[5px] border border-[#E2E8F0] hover:bg-slate-50 text-[11px] font-semibold text-[#0F172A]"
                             >
                               Edit / Flag
-                            </button>
+                            </button></Allow>
                           </td>
                         )}
                       </tr>
@@ -1277,7 +1278,7 @@ export const SchoolBookshopConsole: React.FC<SchoolBookshopConsoleProps> = ({
                   Close
                 </button>
               </div>
-              <form onSubmit={handleSaveIsbnEdit} className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+              <Allow need="inventory.adjust"><form onSubmit={handleSaveIsbnEdit} className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
                 <label className="block">
                   <span className="block font-semibold text-[#334155] mb-1">Seasonal Term Marker</span>
                   <select
@@ -1366,7 +1367,7 @@ export const SchoolBookshopConsole: React.FC<SchoolBookshopConsoleProps> = ({
                     Save Changes
                   </button>
                 </div>
-              </form>
+              </form></Allow>
             </section>
           )}
         </div>
@@ -1382,7 +1383,7 @@ export const SchoolBookshopConsole: React.FC<SchoolBookshopConsoleProps> = ({
               <h3 className="text-sm font-bold text-[#0F172A]">
                 Build Course, Class or CBC Grade Booklist Catalogue
               </h3>
-              <form onSubmit={handleSaveCourseCatalogue} className="space-y-3 text-xs">
+              <Allow need="inventory.adjust"><form onSubmit={handleSaveCourseCatalogue} className="space-y-3 text-xs">
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <label className="block">
                     <span className="block font-semibold text-[#334155] mb-1">Catalogue Title *</span>
@@ -1572,7 +1573,7 @@ export const SchoolBookshopConsole: React.FC<SchoolBookshopConsoleProps> = ({
                     Save Course / Class Catalogue
                   </button>
                 </div>
-              </form>
+              </form></Allow>
             </section>
           )}
 
@@ -1632,7 +1633,7 @@ export const SchoolBookshopConsole: React.FC<SchoolBookshopConsoleProps> = ({
           {!isReadOnlyRole && (
             <section className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] p-4 sm:p-5 space-y-3">
               <h3 className="text-sm font-bold text-[#0F172A]">Add / Update Stationery Stock Item</h3>
-              <form onSubmit={handleSaveStationery} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
+              <Allow need="inventory.adjust"><form onSubmit={handleSaveStationery} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
                 <label className="block lg:col-span-2">
                   <span className="block font-semibold text-[#334155] mb-1">Stationery Item Name *</span>
                   <input
@@ -1766,7 +1767,7 @@ export const SchoolBookshopConsole: React.FC<SchoolBookshopConsoleProps> = ({
                     Save Stationery Stock
                   </button>
                 </div>
-              </form>
+              </form></Allow>
             </section>
           )}
 
@@ -1819,22 +1820,22 @@ export const SchoolBookshopConsole: React.FC<SchoolBookshopConsoleProps> = ({
                         </td>
                         {!isReadOnlyRole && (
                           <td className="py-2.5 text-right whitespace-nowrap space-x-1">
-                            <button
+                            <Allow need="inventory.adjust"><button
                               type="button"
                               disabled={saving}
                               onClick={() => void handleAdjustStationery(st.id, 10)}
                               className="px-2 py-1 rounded border border-[#E2E8F0] hover:bg-slate-50 font-mono text-[11px] font-semibold"
                             >
                               +10
-                            </button>
-                            <button
+                            </button></Allow>
+                            <Allow need="inventory.adjust"><button
                               type="button"
                               disabled={saving || st.stock_qty <= 0}
                               onClick={() => void handleAdjustStationery(st.id, -1)}
                               className="px-2 py-1 rounded border border-[#E2E8F0] hover:bg-slate-50 font-mono text-[11px] font-semibold"
                             >
                               -1
-                            </button>
+                            </button></Allow>
                           </td>
                         )}
                       </tr>
@@ -1856,7 +1857,7 @@ export const SchoolBookshopConsole: React.FC<SchoolBookshopConsoleProps> = ({
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
               <section className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] p-4 sm:p-5 space-y-3">
                 <h3 className="text-sm font-bold text-[#0F172A]">Receive Publisher Consignment Stock</h3>
-                <form onSubmit={handleReceiveConsignment} className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <Allow need="inventory.adjust"><form onSubmit={handleReceiveConsignment} className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                   <label className="block sm:col-span-2">
                     <span className="block font-semibold text-[#334155] mb-1">Link Imported ISBN Entry (optional)</span>
                     <select
@@ -1955,7 +1956,7 @@ export const SchoolBookshopConsole: React.FC<SchoolBookshopConsoleProps> = ({
                       Receive Consignment Batch
                     </button>
                   </div>
-                </form>
+                </form></Allow>
               </section>
 
               {/* Publisher Settlement Run */}
@@ -1964,7 +1965,7 @@ export const SchoolBookshopConsole: React.FC<SchoolBookshopConsoleProps> = ({
                 <p className="text-xs text-[#64748B]">
                   Clears Publisher Consignment Payable (2015) against Cash, M-Pesa, or Bank for sold consignment copies.
                 </p>
-                <form onSubmit={handleSettlePublisher} className="space-y-3 text-xs">
+                <Allow need="ledger.post"><form onSubmit={handleSettlePublisher} className="space-y-3 text-xs">
                   <label className="block">
                     <span className="block font-semibold text-[#334155] mb-1">Consignment Batch With Unsettled Sales</span>
                     <select
@@ -2017,7 +2018,7 @@ export const SchoolBookshopConsole: React.FC<SchoolBookshopConsoleProps> = ({
                     <Landmark className="w-3.5 h-3.5" />
                     Settle Publisher &amp; Post Ledger
                   </button>
-                </form>
+                </form></Allow>
               </section>
             </div>
           )}
@@ -2070,22 +2071,22 @@ export const SchoolBookshopConsole: React.FC<SchoolBookshopConsoleProps> = ({
                           <td className="py-2.5 pl-3 font-semibold text-[#334155]">{b.status}</td>
                           {!isReadOnlyRole && (
                             <td className="py-2.5 text-right whitespace-nowrap space-x-1">
-                              <button
+                              <Allow need="ledger.post"><button
                                 type="button"
                                 disabled={saving || m.qty_on_hand < 1}
                                 onClick={() => void handleConsignmentEvent(b.id, 'SALE', 1)}
                                 className="px-2 py-1 rounded border border-[#E2E8F0] hover:bg-slate-50 text-[11px] font-semibold"
                               >
                                 Sell 1
-                              </button>
-                              <button
+                              </button></Allow>
+                              <Allow need="ledger.post"><button
                                 type="button"
                                 disabled={saving || m.qty_on_hand < 1}
                                 onClick={() => void handleConsignmentEvent(b.id, 'RETURN', Math.min(5, m.qty_on_hand))}
                                 className="px-2 py-1 rounded border border-[#E2E8F0] hover:bg-slate-50 text-[11px] font-semibold"
                               >
                                 Return Unsold
-                              </button>
+                              </button></Allow>
                             </td>
                           )}
                         </tr>
@@ -2107,7 +2108,7 @@ export const SchoolBookshopConsole: React.FC<SchoolBookshopConsoleProps> = ({
           {!isReadOnlyRole && (
             <section className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] p-4 sm:p-5 space-y-4">
               <h3 className="text-sm font-bold text-[#0F172A]">Create Bulk School Quotation / Institutional Order</h3>
-              <form onSubmit={handleCreateSchoolOrder} className="space-y-3 text-xs">
+              <Allow need="sales.create"><form onSubmit={handleCreateSchoolOrder} className="space-y-3 text-xs">
                 <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-6 gap-3">
                   <label className="block sm:col-span-2">
                     <span className="block font-semibold text-[#334155] mb-1">School / Institution Name *</span>
@@ -2327,7 +2328,7 @@ export const SchoolBookshopConsole: React.FC<SchoolBookshopConsoleProps> = ({
                     Save Bulk School Quote / Order
                   </button>
                 </div>
-              </form>
+              </form></Allow>
             </section>
           )}
 
@@ -2384,23 +2385,23 @@ export const SchoolBookshopConsole: React.FC<SchoolBookshopConsoleProps> = ({
                           {!isReadOnlyRole && ord.status !== 'FULFILLED' && ord.status !== 'CANCELLED' && (
                             <>
                               {ord.balance_due_minor > 0 && (
-                                <button
+                                <Allow need="ledger.post"><button
                                   type="button"
                                   disabled={saving}
                                   onClick={() => void handleCollectSchoolDeposit(ord)}
                                   className="px-2 py-1 rounded border border-[#E2E8F0] hover:bg-slate-50 text-[11px] font-semibold"
                                 >
                                   +{(effMinDepBps / 100).toFixed(0)}% Dep
-                                </button>
+                                </button></Allow>
                               )}
-                              <button
+                              <Allow need="ledger.post"><button
                                 type="button"
                                 disabled={saving}
                                 onClick={() => void handleFulfillSchoolOrder(ord, ord.payment_method || 'bank')}
                                 className="px-2.5 py-1 rounded bg-[#0F5132] hover:bg-[#0B3D26] text-white text-[11px] font-semibold"
                               >
                                 Fulfill &amp; Invoice
-                              </button>
+                              </button></Allow>
                             </>
                           )}
                         </td>
@@ -2507,14 +2508,14 @@ export const SchoolBookshopConsole: React.FC<SchoolBookshopConsoleProps> = ({
                               {b.is_consignment ? (
                                 <span className="text-[11px] text-[#64748B]">Return to publisher</span>
                               ) : b.stock_qty > 0 ? (
-                                <button
+                                <Allow need="ledger.post"><button
                                   type="button"
                                   disabled={saving}
                                   onClick={() => void handleObsolescenceWritedown(b)}
                                   className="px-2.5 py-1 rounded bg-rose-700 hover:bg-rose-800 text-white text-[11px] font-semibold"
                                 >
                                   Write Down (5105)
-                                </button>
+                                </button></Allow>
                               ) : (
                                 <span className="text-[11px] text-[#0F5132]">Cleared</span>
                               )}
@@ -2577,14 +2578,14 @@ export const SchoolBookshopConsole: React.FC<SchoolBookshopConsoleProps> = ({
                       {!isReadOnlyRole && (
                         <td className="py-2.5 text-right whitespace-nowrap">
                           {p.verification_status !== 'VERIFIED' && (
-                            <button
+                            <Allow need="branches.manage"><button
                               type="button"
                               disabled={saving}
                               onClick={() => void handleVerifyPolicy(p)}
                               className="px-2.5 py-1 rounded border border-[#E2E8F0] hover:bg-[#ECFDF5] hover:border-[#0F5132] text-[11px] font-semibold text-[#0F172A]"
                             >
                               Mark Verified
-                            </button>
+                            </button></Allow>
                           )}
                         </td>
                       )}

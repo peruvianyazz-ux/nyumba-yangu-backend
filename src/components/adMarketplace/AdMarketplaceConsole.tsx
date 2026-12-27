@@ -1,3 +1,4 @@
+import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   BarChart3,
@@ -596,7 +597,7 @@ export const AdMarketplaceConsole: React.FC<AdMarketplaceConsoleProps> = ({
       {subTab === 'campaigns' && (
         <div className="space-y-4">
           {showNewCampaign && !isReadOnlyRole && (
-            <form
+            <Allow need="branches.manage"><form
               onSubmit={handleCreateCampaign}
               className="rounded-xl border border-[#CBD5E1] bg-white p-4 sm:p-5 space-y-4"
             >
@@ -890,7 +891,7 @@ export const AdMarketplaceConsole: React.FC<AdMarketplaceConsoleProps> = ({
                   {busyAction ? 'Saving...' : 'Launch Campaign'}
                 </button>
               </div>
-            </form>
+            </form></Allow>
           )}
 
           <div className="rounded-xl border border-[#E2E8F0] bg-white overflow-x-auto">
@@ -966,7 +967,7 @@ export const AdMarketplaceConsole: React.FC<AdMarketplaceConsoleProps> = ({
                         {!isReadOnlyRole && (
                           <div className="inline-flex items-center gap-1.5">
                             {c.status === 'ACTIVE' || c.status === 'SCHEDULED' ? (
-                              <button
+                              <Allow need="branches.manage"><button
                                 type="button"
                                 disabled={busyAction}
                                 onClick={() => void handleToggleCampaignStatus(c, 'PAUSED')}
@@ -974,9 +975,9 @@ export const AdMarketplaceConsole: React.FC<AdMarketplaceConsoleProps> = ({
                               >
                                 <Pause className="w-3 h-3" />
                                 Pause
-                              </button>
+                              </button></Allow>
                             ) : c.status !== 'ARCHIVED' ? (
-                              <button
+                              <Allow need="branches.manage"><button
                                 type="button"
                                 disabled={busyAction}
                                 onClick={() => void handleToggleCampaignStatus(c, 'ACTIVE')}
@@ -984,7 +985,7 @@ export const AdMarketplaceConsole: React.FC<AdMarketplaceConsoleProps> = ({
                               >
                                 <Play className="w-3 h-3" />
                                 Activate
-                              </button>
+                              </button></Allow>
                             ) : null}
                           </div>
                         )}
@@ -1001,7 +1002,7 @@ export const AdMarketplaceConsole: React.FC<AdMarketplaceConsoleProps> = ({
       {/* SUB-TAB 2: M-PESA WALLET */}
       {subTab === 'wallet' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <form
+          <Allow need="branches.manage"><form
             onSubmit={handleWalletTopup}
             className="rounded-xl border border-[#E2E8F0] bg-white p-4 space-y-3"
           >
@@ -1066,9 +1067,9 @@ export const AdMarketplaceConsole: React.FC<AdMarketplaceConsoleProps> = ({
                 {busyAction ? 'Processing...' : 'Top Up Ad Balance'}
               </button>
             )}
-          </form>
+          </form></Allow>
 
-          <form
+          <Allow need="branches.manage"><form
             onSubmit={handleWalletRefund}
             className="rounded-xl border border-[#E2E8F0] bg-white p-4 space-y-3"
           >
@@ -1109,7 +1110,7 @@ export const AdMarketplaceConsole: React.FC<AdMarketplaceConsoleProps> = ({
                 Issue Wallet Refund
               </button>
             )}
-          </form>
+          </form></Allow>
 
           <div className="lg:col-span-2 rounded-xl border border-[#E2E8F0] bg-white overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
@@ -1155,14 +1156,14 @@ export const AdMarketplaceConsole: React.FC<AdMarketplaceConsoleProps> = ({
                       </td>
                       <td className="py-2 px-3 text-right">
                         {tx.status === 'PENDING' && tx.tx_type === 'STK_TOPUP' && (
-                          <button
+                          <Allow need="branches.manage"><button
                             type="button"
                             disabled={busyAction}
                             onClick={() => void handleConfirmPendingTopup(tx.id)}
                             className="rounded bg-[#0F5132] px-2.5 py-1 text-[11px] font-bold text-white"
                           >
                             Verify M-Pesa
-                          </button>
+                          </button></Allow>
                         )}
                       </td>
                     </tr>
@@ -1177,7 +1178,7 @@ export const AdMarketplaceConsole: React.FC<AdMarketplaceConsoleProps> = ({
       {/* SUB-TAB 3: PAID EVENT PROMOTIONS FOR THE CONSUMER APP */}
       {subTab === 'events' && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <form
+          <Allow need="branches.manage"><form
             onSubmit={handleCreateEventPromo}
             className="rounded-xl border border-[#E2E8F0] bg-white p-4 space-y-3"
           >
@@ -1279,7 +1280,7 @@ export const AdMarketplaceConsole: React.FC<AdMarketplaceConsoleProps> = ({
                 Promote Event Now
               </button>
             )}
-          </form>
+          </form></Allow>
 
           <div className="rounded-xl border border-[#E2E8F0] bg-white overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
@@ -1325,14 +1326,14 @@ export const AdMarketplaceConsole: React.FC<AdMarketplaceConsoleProps> = ({
                       </td>
                       <td className="py-2.5 px-3 text-right">
                         {ep.status === 'PENDING_PAYMENT' && (
-                          <button
+                          <Allow need="branches.manage"><button
                             type="button"
                             disabled={busyAction}
                             onClick={() => void handleConfirmEventPromo(ep.id)}
                             className="rounded bg-[#0F5132] px-2.5 py-1 text-[11px] font-bold text-white"
                           >
                             Verify M-Pesa
-                          </button>
+                          </button></Allow>
                         )}
                       </td>
                     </tr>
@@ -1391,7 +1392,7 @@ export const AdMarketplaceConsole: React.FC<AdMarketplaceConsoleProps> = ({
           </div>
 
           {!isReadOnlyRole && (
-            <form
+            <Allow need="sales.create"><form
               onSubmit={handleRecordConversion}
               className="rounded-xl border border-[#E2E8F0] bg-white p-4 space-y-3"
             >
@@ -1461,7 +1462,7 @@ export const AdMarketplaceConsole: React.FC<AdMarketplaceConsoleProps> = ({
               >
                 Attribute Conversion
               </button>
-            </form>
+            </form></Allow>
           )}
         </div>
       )}
@@ -1470,7 +1471,7 @@ export const AdMarketplaceConsole: React.FC<AdMarketplaceConsoleProps> = ({
       {subTab === 'rules' && (
         <div className="space-y-4">
           {!isReadOnlyRole && (
-            <form
+            <Allow need="branches.manage"><form
               onSubmit={handleSaveRule}
               className="rounded-xl border border-[#E2E8F0] bg-white p-4 space-y-3"
             >
@@ -1536,7 +1537,7 @@ export const AdMarketplaceConsole: React.FC<AdMarketplaceConsoleProps> = ({
               >
                 Save Effective Rule
               </button>
-            </form>
+            </form></Allow>
           )}
 
           <div className="rounded-xl border border-[#E2E8F0] bg-white overflow-x-auto">

@@ -1,3 +1,4 @@
+import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
@@ -326,7 +327,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
         <div className="space-y-5">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
             {!isReadOnlyRole && (
-              <form
+              <Allow need="staff.manage"><form
                 onSubmit={(e) => {
                   e.preventDefault();
                   void runAction(async () => {
@@ -444,11 +445,11 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                 >
                   Save Employee
                 </button>
-              </form>
+              </form></Allow>
             )}
 
             {!isReadOnlyRole && (
-              <form
+              <Allow need="staff.manage"><form
                 onSubmit={(e) => {
                   e.preventDefault();
                   void runAction(async () => {
@@ -558,7 +559,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                 >
                   Save Contract
                 </button>
-              </form>
+              </form></Allow>
             )}
           </div>
 
@@ -645,7 +646,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
               </p>
             </div>
             {!isReadOnlyRole && (
-              <form
+              <Allow need="staff.manage"><form
                 onSubmit={(e) => {
                   e.preventDefault();
                   void runAction(async () => {
@@ -717,7 +718,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                 >
                   Request Pay Change
                 </button>
-              </form>
+              </form></Allow>
             )}
 
             <div className="overflow-x-auto">
@@ -748,7 +749,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                       <td className="py-2 text-right space-x-1.5">
                         {req.status === 'PENDING' && !isReadOnlyRole && (
                           <>
-                            <button
+                            <Allow need="staff.manage"><button
                               type="button"
                               disabled={busy}
                               onClick={() =>
@@ -760,8 +761,8 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                               className="px-2.5 py-1 rounded bg-[#2EAB48] text-white font-semibold"
                             >
                               Approve
-                            </button>
-                            <button
+                            </button></Allow>
+                            <Allow need="staff.manage"><button
                               type="button"
                               disabled={busy}
                               onClick={() =>
@@ -773,7 +774,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                               className="px-2.5 py-1 rounded border border-red-200 text-red-700 font-semibold"
                             >
                               Reject
-                            </button>
+                            </button></Allow>
                           </>
                         )}
                       </td>
@@ -791,7 +792,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
         <div className="space-y-5">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
             {!isReadOnlyRole && (
-              <form
+              <Allow need="staff.manage"><form
                 onSubmit={(e) => {
                   e.preventDefault();
                   void runAction(async () => {
@@ -855,11 +856,11 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                 >
                   Save Leave Type
                 </button>
-              </form>
+              </form></Allow>
             )}
 
             {!isReadOnlyRole && (
-              <form
+              <Allow need="shifts.manage"><form
                 onSubmit={(e) => {
                   e.preventDefault();
                   void runAction(async () => {
@@ -934,7 +935,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                 >
                   Submit Leave Request
                 </button>
-              </form>
+              </form></Allow>
             )}
           </div>
 
@@ -947,7 +948,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                 </h4>
               </div>
               {!isReadOnlyRole && (
-                <form
+                <Allow need="staff.manage"><form
                   onSubmit={(e) => {
                     e.preventDefault();
                     void runAction(async () => {
@@ -998,7 +999,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                   >
                     Set Balance
                   </button>
-                </form>
+                </form></Allow>
               )}
               <div className="w-full min-w-0 overflow-x-auto">
               <table className="w-full text-xs">
@@ -1051,7 +1052,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                       <td className="py-1.5 text-right space-x-1">
                         {lr.status === 'PENDING' && !isReadOnlyRole && (
                           <>
-                            <button
+                            <Allow need="staff.manage"><button
                               type="button"
                               disabled={busy}
                               onClick={() =>
@@ -1063,8 +1064,8 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                               className="px-2 py-0.5 rounded bg-[#2EAB48] text-white font-semibold"
                             >
                               Approve
-                            </button>
-                            <button
+                            </button></Allow>
+                            <Allow need="staff.manage"><button
                               type="button"
                               disabled={busy}
                               onClick={() =>
@@ -1076,7 +1077,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                               className="px-2 py-0.5 rounded border border-red-200 text-red-700 font-semibold"
                             >
                               Reject
-                            </button>
+                            </button></Allow>
                           </>
                         )}
                       </td>
@@ -1100,7 +1101,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                 </p>
               </div>
               {!isReadOnlyRole && (
-                <button
+                <Allow need="shifts.manage"><button
                   type="button"
                   disabled={busy}
                   onClick={() =>
@@ -1116,12 +1117,12 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                 >
                   <Clock className="w-3.5 h-3.5" />
                   Sync POS Shifts ({periodYm})
-                </button>
+                </button></Allow>
               )}
             </div>
 
             {!isReadOnlyRole && (
-              <form
+              <Allow need="shifts.manage"><form
                 onSubmit={(e) => {
                   e.preventDefault();
                   void runAction(async () => {
@@ -1191,7 +1192,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                 >
                   Log Attendance
                 </button>
-              </form>
+              </form></Allow>
             )}
 
             <div className="w-full min-w-0 overflow-x-auto">
@@ -1229,7 +1230,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
         <div className="space-y-5">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
             {!isReadOnlyRole && (
-              <form
+              <Allow need="ledger.post"><form
                 onSubmit={(e) => {
                   e.preventDefault();
                   void runAction(async () => {
@@ -1395,11 +1396,11 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                 >
                   Save Effective-Dated Rule
                 </button>
-              </form>
+              </form></Allow>
             )}
 
             {!isReadOnlyRole && (
-              <form
+              <Allow need="ledger.post"><form
                 onSubmit={(e) => {
                   e.preventDefault();
                   void runAction(async () => {
@@ -1462,7 +1463,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                 >
                   Save PAYE Bands
                 </button>
-              </form>
+              </form></Allow>
             )}
           </div>
 
@@ -1522,7 +1523,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
             </h4>
             {!isReadOnlyRole && (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <form
+                <Allow need="ledger.post"><form
                   onSubmit={(e) => {
                     e.preventDefault();
                     void runAction(async () => {
@@ -1581,9 +1582,9 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                   >
                     Save Deduction Type
                   </button>
-                </form>
+                </form></Allow>
 
-                <form
+                <Allow need="staff.manage"><form
                   onSubmit={(e) => {
                     e.preventDefault();
                     void runAction(async () => {
@@ -1639,7 +1640,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                   >
                     Assign to Employee
                   </button>
-                </form>
+                </form></Allow>
               </div>
             )}
           </div>
@@ -1682,7 +1683,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                   Preview Run
                 </button>
                 {!isReadOnlyRole && (
-                  <button
+                  <Allow need="staff.manage"><button
                     type="button"
                     disabled={busy}
                     onClick={() =>
@@ -1695,7 +1696,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                     className="px-3.5 py-2 rounded-lg bg-[#2EAB48] text-white font-semibold hover:bg-[#248F3B]"
                   >
                     Create Draft Run
-                  </button>
+                  </button></Allow>
                 )}
               </div>
             </div>
@@ -1764,7 +1765,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                       <td className="py-2.5 pl-3 font-semibold">{run.status}</td>
                       <td className="py-2.5 text-right space-x-1.5">
                         {!isReadOnlyRole && run.status === 'DRAFT' && (
-                          <button
+                          <Allow need="ledger.post"><button
                             type="button"
                             disabled={busy}
                             onClick={() =>
@@ -1776,11 +1777,11 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                             className="px-2.5 py-1 rounded border border-slate-200 font-semibold"
                           >
                             Approve
-                          </button>
+                          </button></Allow>
                         )}
                         {!isReadOnlyRole &&
                           (run.status === 'DRAFT' || run.status === 'APPROVED') && (
-                            <button
+                            <Allow need="ledger.post"><button
                               type="button"
                               disabled={busy}
                               onClick={() =>
@@ -1792,10 +1793,10 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                               className="px-2.5 py-1 rounded bg-slate-900 text-white font-semibold"
                             >
                               Post Journal
-                            </button>
+                            </button></Allow>
                           )}
                         {!isReadOnlyRole && run.status === 'POSTED' && (
-                          <button
+                          <Allow need="ledger.post"><button
                             type="button"
                             disabled={busy}
                             onClick={() =>
@@ -1807,7 +1808,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                             className="px-2.5 py-1 rounded bg-[#2EAB48] text-white font-semibold"
                           >
                             Mark Net Paid
-                          </button>
+                          </button></Allow>
                         )}
                       </td>
                     </tr>
@@ -1868,7 +1869,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
               Staff Loans &amp; Salary Advances (Automatic Payroll Recovery)
             </h4>
             {!isReadOnlyRole && (
-              <form
+              <Allow need="ledger.post"><form
                 onSubmit={(e) => {
                   e.preventDefault();
                   void runAction(async () => {
@@ -1940,7 +1941,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                 >
                   Disburse Loan
                 </button>
-              </form>
+              </form></Allow>
             )}
 
             <div className="w-full min-w-0 overflow-x-auto">
@@ -2087,7 +2088,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
               Payroll Budget vs Actual Comparison ({periodYm})
             </h4>
             {!isReadOnlyRole && (
-              <form
+              <Allow need="ledger.post"><form
                 onSubmit={(e) => {
                   e.preventDefault();
                   void runAction(async () => {
@@ -2141,7 +2142,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                 >
                   Save Budget
                 </button>
-              </form>
+              </form></Allow>
             )}
 
             <div className="w-full min-w-0 overflow-x-auto">

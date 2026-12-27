@@ -1,3 +1,4 @@
+import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
@@ -1075,16 +1076,16 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                       {editingEventId ? 'Edit Event Record' : 'Create Event Record'}
                     </h3>
                     {editingEventId && (
-                      <button
+                      <Allow need="sales.create"><button
                         type="button"
                         onClick={resetEventForm}
                         className="text-xs font-semibold text-[var(--maze-accent)] hover:underline"
                       >
                         + New Event
-                      </button>
+                      </button></Allow>
                     )}
                   </div>
-                  <form onSubmit={handleSaveEvent} className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                  <Allow need="sales.create"><form onSubmit={handleSaveEvent} className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                     <div className="sm:col-span-2">
                       <label className="block font-medium text-slate-600 mb-1">Event Title *</label>
                       <input
@@ -1216,7 +1217,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                       <Plus className="w-3.5 h-3.5" />
                       {busy ? 'Saving...' : editingEventId ? 'Update Event' : 'Create Event'}
                     </button>
-                  </form>
+                  </form></Allow>
                 </section>
               )}
 
@@ -1284,7 +1285,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                                   Sell Tickets
                                 </button>
                                 {!isReadOnlyRole && (
-                                  <button
+                                  <Allow need="ledger.post"><button
                                     type="button"
                                     onClick={() => {
                                       const today = new Date().toISOString().slice(0, 10);
@@ -1300,26 +1301,26 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                                     className="px-2.5 py-1 rounded border border-amber-300 bg-amber-50 font-semibold text-amber-900 hover:bg-amber-100"
                                   >
                                     + Log During/Post Expense
-                                  </button>
+                                  </button></Allow>
                                 )}
                                 {!isReadOnlyRole && (
-                                  <button
+                                  <Allow need="sales.create"><button
                                     type="button"
                                     onClick={() => startEditingEvent(ev)}
                                     className="px-2.5 py-1 rounded border border-slate-300 bg-white font-semibold text-slate-700 hover:bg-slate-50"
                                   >
                                     Edit
-                                  </button>
+                                  </button></Allow>
                                 )}
                                 {!isReadOnlyRole && !ev.revenue_recognized && (
-                                  <button
+                                  <Allow need="ledger.post"><button
                                     type="button"
                                     disabled={busy}
                                     onClick={() => void handleRecognizeRevenue(ev)}
                                     className="px-2.5 py-1 rounded bg-[#0F5132] hover:bg-[#0B3D26] text-white font-bold"
                                   >
                                     Recognize Deferred Revenue
-                                  </button>
+                                  </button></Allow>
                                 )}
                               </div>
                             </div>
@@ -1461,7 +1462,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                           </p>
                         </div>
                         {!isReadOnlyRole && (
-                          <button
+                          <Allow need="sales.create"><button
                             type="button"
                             disabled={busy}
                             onClick={() => void handleQuickCreateDefaultTier()}
@@ -1469,11 +1470,11 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                           >
                             <Ticket className="w-4 h-4" />
                             Create Standard Ticket Tier (KES {Math.max(0, Number(evConsumerFeeKes) || 1500).toLocaleString('en-KE')})
-                          </button>
+                          </button></Allow>
                         )}
                       </div>
                     ) : (
-                      <form onSubmit={handleCreateOrder} className="space-y-4">
+                      <Allow need="sales.create"><form onSubmit={handleCreateOrder} className="space-y-4">
                         {/* Step 1: Visual Tier Cards */}
                         <div className="space-y-1.5">
                           <span className="block text-xs font-bold text-slate-800">
@@ -1749,7 +1750,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                             </button>
                           )}
                         </div>
-                      </form>
+                      </form></Allow>
                     )}
 
                     {/* Instant Confirmation & Shareable QR Pass Card */}
@@ -1864,7 +1865,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                           </button>
                         </div>
                       </div>
-                      <form onSubmit={handleSaveCategory} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+                      <Allow need="sales.create"><form onSubmit={handleSaveCategory} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
                         <div>
                           <label htmlFor="cat-name" className="block font-medium text-slate-600 mb-1">
                             Category Name *
@@ -1978,7 +1979,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                             {busy ? 'Saving...' : 'Add / Save Ticket Tier'}
                           </button>
                         </div>
-                      </form>
+                      </form></Allow>
                     </section>
                   )}
 
@@ -1989,7 +1990,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                     </h4>
 
                     {refundOrderTarget && (
-                      <form
+                      <Allow need="sales.void"><form
                         onSubmit={handleSubmitRefund}
                         className="rounded-xl border border-rose-200 bg-rose-50/70 p-4 grid grid-cols-1 sm:grid-cols-5 gap-2.5 text-xs items-end"
                       >
@@ -2060,7 +2061,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                         >
                           {busy ? 'Processing...' : 'Confirm Refund'}
                         </button>
-                      </form>
+                      </form></Allow>
                     )}
 
                     <div className="overflow-x-auto border border-slate-200 rounded-lg">
@@ -2122,7 +2123,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                                   <td className="py-2 px-3 font-semibold text-slate-700">{ord.status}</td>
                                   <td className="py-2 px-3 text-right">
                                     {!isReadOnlyRole && refundableQty > 0 && ord.total_minor > 0 && (
-                                      <button
+                                      <Allow need="sales.void"><button
                                         type="button"
                                         onClick={() => {
                                           setRefundOrderTarget(ord);
@@ -2136,7 +2137,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                                       >
                                         <RotateCcw className="w-3 h-3" />
                                         Refund
-                                      </button>
+                                      </button></Allow>
                                     )}
                                   </td>
                                 </tr>
@@ -2177,7 +2178,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                   Sponsors &amp; Deliverables ({eventSponsors.length})
                 </h3>
                 {!isReadOnlyRole && activeEvent && (
-                  <form onSubmit={handleCreateSponsor} className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                  <Allow need="ledger.post"><form onSubmit={handleCreateSponsor} className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
                     <input
                       type="text"
                       required
@@ -2244,7 +2245,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                     >
                       Record Sponsor Pledge
                     </button>
-                  </form>
+                  </form></Allow>
                 )}
 
                 <div className="space-y-2.5">
@@ -2278,14 +2279,14 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                             placeholder="Collect KES"
                             className="w-32 px-2 py-1 rounded border border-slate-300 font-mono"
                           />
-                          <button
+                          <Allow need="ledger.post"><button
                             type="button"
                             disabled={busy}
                             onClick={() => void handleCollectSponsor(sp)}
                             className="px-3 py-1 rounded bg-[#0F5132] text-white font-semibold"
                           >
                             Record Receipt
-                          </button>
+                          </button></Allow>
                         </div>
                       )}
                     </div>
@@ -2303,7 +2304,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                   Production Vendors (Sound, Tents, Catering) ({eventVendors.length})
                 </h3>
                 {!isReadOnlyRole && activeEvent && (
-                  <form onSubmit={handleCreateVendor} className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                  <Allow need="purchases.create"><form onSubmit={handleCreateVendor} className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
                     <input
                       type="text"
                       required
@@ -2365,7 +2366,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                     >
                       Contract Vendor &amp; Post AP Bill
                     </button>
-                  </form>
+                  </form></Allow>
                 )}
 
                 <div className="space-y-2.5">
@@ -2403,14 +2404,14 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                             placeholder="Pay KES"
                             className="w-32 px-2 py-1 rounded border border-slate-300 font-mono"
                           />
-                          <button
+                          <Allow need="ledger.post"><button
                             type="button"
                             disabled={busy}
                             onClick={() => void handlePayVendor(vn)}
                             className="px-3 py-1 rounded bg-slate-900 text-white font-semibold"
                           >
                             Pay Vendor
-                          </button>
+                          </button></Allow>
                         </div>
                       )}
                     </div>
@@ -2438,7 +2439,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                         <h3 className="text-sm font-bold text-slate-900">
                           Add Budget Line — {activeEvent.title}
                         </h3>
-                        <form onSubmit={handleCreateBudgetLine} className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                        <Allow need="purchases.create"><form onSubmit={handleCreateBudgetLine} className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
                           <input
                             type="text"
                             value={bgCategory}
@@ -2470,7 +2471,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                           >
                             Save Budget Allocation
                           </button>
-                        </form>
+                        </form></Allow>
                       </section>
                     )}
 
@@ -2489,7 +2490,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                         <p className="text-[11px] text-slate-500">
                           Unplanned expenses occurring during or after the event automatically post to GL (5225 / 1350), update Budget Variance, P&amp;L Net Profit, and Business Summary costs.
                         </p>
-                        <form onSubmit={handleCreateExpense} className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                        <Allow need="ledger.post"><form onSubmit={handleCreateExpense} className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
                           <select
                             value={exBudgetLineId}
                             onChange={(e) => setExBudgetLineId(e.target.value)}
@@ -2596,7 +2597,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                           >
                             Post Expense to Ledger
                           </button>
-                        </form>
+                        </form></Allow>
                       </section>
                     )}
                   </div>
@@ -2761,14 +2762,14 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                                         <option value="bank">Bank</option>
                                         <option value="cash">Cash</option>
                                       </select>
-                                      <button
+                                      <Allow need="ledger.post"><button
                                         type="button"
                                         disabled={busy}
                                         onClick={() => void handleSettleExpense(ex)}
                                         className="px-2 py-1 rounded bg-[#0F5132] hover:bg-[#0B3D26] text-white font-bold text-[11px]"
                                       >
                                         Settle AP
-                                      </button>
+                                      </button></Allow>
                                     </div>
                                   )}
                                 </td>
@@ -2799,7 +2800,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                   <h3 className="text-sm font-bold text-slate-900">
                     Create Promotion Campaign — {activeEvent.title}
                   </h3>
-                  <form onSubmit={handleCreateCampaign} className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                  <Allow need="sales.create"><form onSubmit={handleCreateCampaign} className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                     <div className="sm:col-span-2">
                       <label className="block font-medium text-slate-600 mb-1">Campaign Name *</label>
                       <input
@@ -2880,7 +2881,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                     >
                       Save Promo Campaign
                     </button>
-                  </form>
+                  </form></Allow>
                 </section>
               )}
 
@@ -2941,7 +2942,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                                 placeholder="M-Pesa Phone (0712...)"
                                 className="w-44 px-2.5 py-1.5 rounded-lg border border-slate-300"
                               />
-                              <button
+                              <Allow need="sales.create"><button
                                 type="button"
                                 disabled={busy}
                                 onClick={() => void handleBoostOnConsumerApp(cmp)}
@@ -2949,18 +2950,18 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                               >
                                 <CreditCard className="w-3.5 h-3.5" />
                                 Boost on Consumer App (M-Pesa STK)
-                              </button>
+                              </button></Allow>
                             </>
                           )}
                           {(cmp.consumer_event_id || activeEvent?.consumer_event_id) && (
-                            <button
+                            <Allow need="sales.create"><button
                               type="button"
                               disabled={busy}
                               onClick={() => void handleRefreshBoostStatus(cmp)}
                               className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-semibold text-slate-700"
                             >
                               Refresh Boost Status
-                            </button>
+                            </button></Allow>
                           )}
                           {cmp.boost_mpesa_receipt && (
                             <span className="text-[11px] font-mono text-emerald-800">
@@ -3211,7 +3212,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                 </div>
 
                 {!isReadOnlyRole && (
-                  <form onSubmit={handleSavePolicy} className="grid grid-cols-1 sm:grid-cols-6 gap-2 text-xs">
+                  <Allow need="ledger.post"><form onSubmit={handleSavePolicy} className="grid grid-cols-1 sm:grid-cols-6 gap-2 text-xs">
                     <select
                       value={polRuleKey}
                       onChange={(e) => setPolRuleKey(e.target.value as EventPolicyRuleKey)}
@@ -3254,7 +3255,7 @@ export const EventsErpConsole: React.FC<EventsErpConsoleProps> = ({
                     >
                       Save Rule
                     </button>
-                  </form>
+                  </form></Allow>
                 )}
 
                 <div className="overflow-x-auto border border-slate-200 rounded-lg">

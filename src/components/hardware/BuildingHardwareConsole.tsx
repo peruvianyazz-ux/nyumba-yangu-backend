@@ -1,3 +1,4 @@
+import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
@@ -868,7 +869,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
       {/* TAB 1: DIMENSIONAL PRICING & UNIT CONVERTER */}
       {subTab === 'items_units' && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-          <form onSubmit={handleSaveDimensionalItem} className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
+          <Allow need="inventory.adjust"><form onSubmit={handleSaveDimensionalItem} className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
             <h4 className="text-sm font-bold text-slate-900">Configure Dimensional Material</h4>
             <div className="space-y-2.5 text-xs">
               <div>
@@ -1035,7 +1036,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                 Save Dimensional Item
               </button>
             )}
-          </form>
+          </form></Allow>
 
           <div className="lg:col-span-2 space-y-5">
             {/* Interactive Unit Conversion & Dimensional Pricing Calculator */}
@@ -1184,7 +1185,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
       {subTab === 'cutting_offcuts' && (
         <div className="space-y-5">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-            <form onSubmit={handleAddStockPiece} className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
+            <Allow need="inventory.adjust"><form onSubmit={handleAddStockPiece} className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
               <h4 className="text-sm font-bold text-slate-900">Register Parent Stock Lengths / Sheets</h4>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                 <div className="sm:col-span-2">
@@ -1274,9 +1275,9 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                   Add to Yard Cutting Pool
                 </button>
               )}
-            </form>
+            </form></Allow>
 
-            <form onSubmit={handleRunCuttingJob} className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
+            <Allow need="inventory.adjust"><form onSubmit={handleRunCuttingJob} className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
               <h4 className="text-sm font-bold text-slate-900">Run Cutting &amp; Offcut Allocation</h4>
               <p className="text-[11px] text-slate-500">
                 Prioritizes matching reusable offcuts before consuming full stock. Recoverable remnants stay in inventory; scrap posts to GL 5105.
@@ -1368,7 +1369,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                   Allocate Cuts &amp; Record Offcuts
                 </button>
               )}
-            </form>
+            </form></Allow>
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
@@ -1475,7 +1476,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
         <div className="space-y-5">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
             {/* Contractor Form */}
-            <form onSubmit={handleSaveContractor} className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
+            <Allow need="ledger.post"><form onSubmit={handleSaveContractor} className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
               <h4 className="text-sm font-bold text-slate-900">Add Contractor Credit Account</h4>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                 <div className="sm:col-span-2">
@@ -1562,10 +1563,10 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                   Save Contractor Account
                 </button>
               )}
-            </form>
+            </form></Allow>
 
             {/* BOQ Builder */}
-            <form onSubmit={handleCreateBoq} className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
+            <Allow need="ledger.post"><form onSubmit={handleCreateBoq} className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
               <div className="flex items-center gap-2">
                 <ClipboardList className="w-4 h-4 text-[#0F5132]" />
                 <h4 className="text-sm font-bold text-slate-900">Create Project Bill of Quantities (BOQ)</h4>
@@ -1730,7 +1731,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                   Save BOQ ({boqDraftLines.length} lines)
                 </button>
               )}
-            </form>
+            </form></Allow>
           </div>
 
           {/* Contractors Table */}
@@ -1794,14 +1795,14 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                                   }
                                   className="w-24 rounded border border-slate-200 px-2 py-1 text-right tabular-nums"
                                 />
-                                <button
+                                <Allow need="ledger.post"><button
                                   type="button"
                                   disabled={busy}
                                   onClick={() => void handleContractorPayment(c.id)}
                                   className="px-2.5 py-1 rounded bg-[#0F5132] text-white font-semibold"
                                 >
                                   Pay
-                                </button>
+                                </button></Allow>
                               </div>
                             )}
                           </td>
@@ -1853,22 +1854,22 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                       <td className="px-3 py-2 text-right space-x-1.5">
                         {!isReadOnlyRole && b.status !== 'QUOTED' && (
                           <>
-                            <button
+                            <Allow need="ledger.post"><button
                               type="button"
                               disabled={busy}
                               onClick={() => void handleBoqToQuote(b.id, false)}
                               className="px-2.5 py-1 rounded border border-slate-300 bg-white text-slate-800 font-semibold"
                             >
                               Quote
-                            </button>
-                            <button
+                            </button></Allow>
+                            <Allow need="ledger.post"><button
                               type="button"
                               disabled={busy}
                               onClick={() => void handleBoqToQuote(b.id, true)}
                               className="px-2.5 py-1 rounded bg-[#0F5132] text-white font-semibold"
                             >
                               Quote + Reserve
-                            </button>
+                            </button></Allow>
                           </>
                         )}
                       </td>
@@ -1885,7 +1886,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
       {subTab === 'quotes_deliveries' && (
         <div className="space-y-5">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-            <form onSubmit={handleCreateQuotation} className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
+            <Allow need="ledger.post"><form onSubmit={handleCreateQuotation} className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
               <h4 className="text-sm font-bold text-slate-900">Create Hardware Quotation</h4>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                 <div>
@@ -1993,9 +1994,9 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                   Save Quotation
                 </button>
               )}
-            </form>
+            </form></Allow>
 
-            <form onSubmit={handleScheduleDelivery} className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
+            <Allow need="inventory.adjust"><form onSubmit={handleScheduleDelivery} className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
               <h4 className="text-sm font-bold text-slate-900">Schedule Site Material Delivery</h4>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                 <div>
@@ -2099,7 +2100,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                   Schedule Site Delivery
                 </button>
               )}
-            </form>
+            </form></Allow>
           </div>
 
           {/* Quotations Table */}
@@ -2144,41 +2145,41 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                         {!isReadOnlyRole && q.status !== 'CONVERTED' && q.status !== 'CANCELLED' && (
                           <>
                             {q.stock_reserved === 0 ? (
-                              <button
+                              <Allow need="inventory.adjust ledger.post"><button
                                 type="button"
                                 disabled={busy}
                                 onClick={() => void handleQuoteAction(q.id, 'reserve')}
                                 className="px-2 py-1 rounded border border-slate-300 bg-white font-semibold"
                               >
                                 Reserve
-                              </button>
+                              </button></Allow>
                             ) : (
-                              <button
+                              <Allow need="inventory.adjust ledger.post"><button
                                 type="button"
                                 disabled={busy}
                                 onClick={() => void handleQuoteAction(q.id, 'release')}
                                 className="px-2 py-1 rounded border border-amber-300 bg-amber-50 text-amber-900 font-semibold"
                               >
                                 Release Hold
-                              </button>
+                              </button></Allow>
                             )}
-                            <button
+                            <Allow need="inventory.adjust ledger.post"><button
                               type="button"
                               disabled={busy}
                               onClick={() => void handleQuoteAction(q.id, 'convert_mpesa')}
                               className="px-2 py-1 rounded border border-slate-300 bg-white font-semibold"
                             >
                               Invoice (M-Pesa)
-                            </button>
+                            </button></Allow>
                             {q.contractor_id && (
-                              <button
+                              <Allow need="inventory.adjust ledger.post"><button
                                 type="button"
                                 disabled={busy}
                                 onClick={() => void handleQuoteAction(q.id, 'convert_credit')}
                                 className="px-2 py-1 rounded bg-[#0F5132] text-white font-semibold"
                               >
                                 Invoice (Credit)
-                              </button>
+                              </button></Allow>
                             )}
                           </>
                         )}
@@ -2221,24 +2222,24 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                       <td className="px-3 py-2 font-semibold text-slate-700">{d.status}</td>
                       <td className="px-3 py-2 text-right space-x-1.5">
                         {!isReadOnlyRole && d.status === 'SCHEDULED' && (
-                          <button
+                          <Allow need="inventory.adjust"><button
                             type="button"
                             disabled={busy}
                             onClick={() => void handleDeliveryStatus(d.id, 'IN_TRANSIT')}
                             className="px-2 py-1 rounded border border-slate-300 bg-white font-semibold"
                           >
                             Dispatch
-                          </button>
+                          </button></Allow>
                         )}
                         {!isReadOnlyRole && (d.status === 'SCHEDULED' || d.status === 'IN_TRANSIT') && (
-                          <button
+                          <Allow need="inventory.adjust"><button
                             type="button"
                             disabled={busy}
                             onClick={() => void handleDeliveryStatus(d.id, 'DELIVERED')}
                             className="px-2 py-1 rounded bg-[#0F5132] text-white font-semibold"
                           >
                             Mark Delivered
-                          </button>
+                          </button></Allow>
                         )}
                       </td>
                     </tr>
@@ -2253,7 +2254,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
       {/* TAB 5: SUPPLIER PRICE COMPARISON */}
       {subTab === 'suppliers' && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-          <form onSubmit={handleSaveSupplierQuote} className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
+          <Allow need="inventory.adjust"><form onSubmit={handleSaveSupplierQuote} className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
             <h4 className="text-sm font-bold text-slate-900">Log Supplier Price Quote</h4>
             <p className="text-[11px] text-slate-500">
               Automatically normalizes across pack/unit sizes (e.g., 50kg bag → per kg, 6m bar → per m).
@@ -2367,7 +2368,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                 Save &amp; Normalize Quote
               </button>
             )}
-          </form>
+          </form></Allow>
 
           <div className="lg:col-span-2 space-y-4">
             {(data?.supplier_comparisons || []).length === 0 ? (
@@ -2503,7 +2504,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
             {/* Issue Material to Project */}
-            <form onSubmit={handleIssueMaterial} className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
+            <Allow need="ledger.post"><form onSubmit={handleIssueMaterial} className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
               <h4 className="text-sm font-bold text-slate-900">Issue Materials to Project (WIP 1345)</h4>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                 <div className="sm:col-span-2">
@@ -2586,10 +2587,10 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                   Issue Material to Project
                 </button>
               )}
-            </form>
+            </form></Allow>
 
             {/* Progress Billing Claim */}
-            <form onSubmit={handleCreateProgressClaim} className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
+            <Allow need="ledger.post"><form onSubmit={handleCreateProgressClaim} className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
               <h4 className="text-sm font-bold text-slate-900">Raise Project Progress Billing Claim</h4>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                 <div>
@@ -2689,7 +2690,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                   Issue Progress Billing Invoice
                 </button>
               )}
-            </form>
+            </form></Allow>
           </div>
 
           {/* Project Invoices Table */}
@@ -2732,14 +2733,14 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                           <span className="font-semibold text-[#0F5132]">PAID</span>
                         ) : (
                           !isReadOnlyRole && (
-                            <button
+                            <Allow need="ledger.post"><button
                               type="button"
                               disabled={busy}
                               onClick={() => void handlePayInvoice(inv.id)}
                               className="px-2.5 py-1 rounded bg-[#0F5132] text-white font-semibold"
                             >
                               Mark Paid
-                            </button>
+                            </button></Allow>
                           )
                         )}
                       </td>
@@ -2783,14 +2784,14 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                     </p>
                   </div>
                   {!isReadOnlyRole && (
-                    <button
+                    <Allow need="branches.manage"><button
                       type="button"
                       disabled={busy}
                       onClick={() => void handleVerifyTaxRule(tr.tax_code, tr.label)}
                       className="px-2.5 py-1.5 rounded border border-slate-300 bg-white hover:bg-slate-50 font-semibold shrink-0 self-start sm:self-center whitespace-nowrap"
                     >
                       Apply &amp; Verify
-                    </button>
+                    </button></Allow>
                   )}
                 </div>
               ))}
@@ -2808,7 +2809,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                     </p>
                   </div>
                   {!isReadOnlyRole && pr.verification_status !== 'VERIFIED' && (
-                    <button
+                    <Allow need="branches.manage"><button
                       type="button"
                       disabled={busy}
                       onClick={() => void handleVerifyPolicyRule(pr.rule_key, pr.value_int, pr.unit)}
@@ -2816,7 +2817,7 @@ export const BuildingHardwareConsole: React.FC<BuildingHardwareConsoleProps> = (
                     >
                       <CheckCircle2 className="w-3 h-3 text-[#0F5132] shrink-0" />
                       Verify
-                    </button>
+                    </button></Allow>
                   )}
                 </div>
               ))}

@@ -1,3 +1,4 @@
+import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ArrowLeftRight,
@@ -389,7 +390,7 @@ export const TreasuryFxConsole: React.FC<TreasuryFxConsoleProps> = ({
                   <input value={tAcctCurrency} onChange={(e) => setTAcctCurrency(e.target.value.toUpperCase())} placeholder="Currency (KES/USD/EUR)" className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
                   <input type="number" step="0.01" value={tAcctBalance} onChange={(e) => setTAcctBalance(e.target.value)} placeholder="Current Balance" className="sm:col-span-2 px-2.5 py-1.5 rounded-lg border border-slate-200" />
                 </div>
-                <button
+                <Allow need="ledger.post"><button
                   type="button"
                   disabled={busy || !tAcctName.trim()}
                   onClick={() =>
@@ -410,7 +411,7 @@ export const TreasuryFxConsole: React.FC<TreasuryFxConsoleProps> = ({
                   className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold disabled:opacity-50"
                 >
                   Save Treasury Account
-                </button>
+                </button></Allow>
               </div>
 
               <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
@@ -433,7 +434,7 @@ export const TreasuryFxConsole: React.FC<TreasuryFxConsoleProps> = ({
                   <input value={liqCur} onChange={(e) => setLiqCur(e.target.value.toUpperCase())} placeholder="Currency" className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
                   <input type="number" step="0.01" value={liqAmt} onChange={(e) => setLiqAmt(e.target.value)} placeholder="Amount" className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
                 </div>
-                <button
+                <Allow need="ledger.post"><button
                   type="button"
                   disabled={busy || !liqParty.trim() || Number(liqAmt) <= 0}
                   onClick={() =>
@@ -453,7 +454,7 @@ export const TreasuryFxConsole: React.FC<TreasuryFxConsoleProps> = ({
                   className="px-3 py-1.5 rounded-lg bg-[#2EAB48] text-white text-xs font-semibold disabled:opacity-50"
                 >
                   Add Liquidity Item
-                </button>
+                </button></Allow>
               </div>
             </div>
           )}
@@ -506,7 +507,7 @@ export const TreasuryFxConsole: React.FC<TreasuryFxConsoleProps> = ({
                 <input value={entFuncCur} onChange={(e) => setEntFuncCur(e.target.value.toUpperCase())} placeholder="Functional (e.g. KES)" className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
                 <input value={entPresCur} onChange={(e) => setEntPresCur(e.target.value.toUpperCase())} placeholder="Presentation (e.g. KES)" className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
                 <input type="number" step="0.01" min="0" max="100" value={entOwnPct} onChange={(e) => setEntOwnPct(e.target.value)} placeholder="Ownership %" className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
-                <button
+                <Allow need="branches.manage"><button
                   type="button"
                   disabled={busy || (!entId && !entLegalName.trim())}
                   onClick={() =>
@@ -524,7 +525,7 @@ export const TreasuryFxConsole: React.FC<TreasuryFxConsoleProps> = ({
                   className="px-3 py-1.5 rounded-lg bg-slate-900 text-white font-semibold disabled:opacity-50"
                 >
                   Save Entity
-                </button>
+                </button></Allow>
               </div>
             )}
           </div>
@@ -577,7 +578,7 @@ export const TreasuryFxConsole: React.FC<TreasuryFxConsoleProps> = ({
                   <option value="VERIFIED">VERIFIED</option>
                   <option value="NEEDS_VERIFICATION">NEEDS_VERIFICATION</option>
                 </select>
-                <button
+                <Allow need="ledger.post"><button
                   type="button"
                   disabled={busy || Number(rateVal) <= 0}
                   onClick={() =>
@@ -598,7 +599,7 @@ export const TreasuryFxConsole: React.FC<TreasuryFxConsoleProps> = ({
                   className="px-3 py-1.5 rounded-lg bg-[#2EAB48] text-white font-semibold disabled:opacity-50"
                 >
                   Add Rate
-                </button>
+                </button></Allow>
                 <input value={rateNote} onChange={(e) => setRateNote(e.target.value)} placeholder="Rate source note (e.g. CBK daily mean)" className="col-span-2 md:col-span-7 px-2.5 py-1.5 rounded-lg border border-slate-200" />
               </div>
             )}
@@ -630,7 +631,7 @@ export const TreasuryFxConsole: React.FC<TreasuryFxConsoleProps> = ({
                   </select>
                   <input value={fxJMemo} onChange={(e) => setFxJMemo(e.target.value)} placeholder="Journal Memo" className="sm:col-span-2 px-2.5 py-1.5 rounded-lg border border-slate-200" />
                 </div>
-                <button
+                <Allow need="ledger.post"><button
                   type="button"
                   disabled={busy || Number(fxJAmt) <= 0}
                   onClick={() =>
@@ -655,7 +656,7 @@ export const TreasuryFxConsole: React.FC<TreasuryFxConsoleProps> = ({
                   className="w-full py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold disabled:opacity-50"
                 >
                   Post FX Journal
-                </button>
+                </button></Allow>
               </div>
 
               <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5">
@@ -680,7 +681,7 @@ export const TreasuryFxConsole: React.FC<TreasuryFxConsoleProps> = ({
                     ))}
                   </select>
                 </div>
-                <button
+                <Allow need="ledger.post"><button
                   type="button"
                   disabled={busy || Number(settleAmt) <= 0 || Number(settleBookedRate) <= 0 || Number(settleActualRate) <= 0}
                   onClick={() =>
@@ -702,7 +703,7 @@ export const TreasuryFxConsole: React.FC<TreasuryFxConsoleProps> = ({
                   className="w-full py-1.5 rounded-lg bg-[#2EAB48] text-white text-xs font-semibold disabled:opacity-50"
                 >
                   Post Realised FX Gain/Loss
-                </button>
+                </button></Allow>
               </div>
 
               <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-2.5">
@@ -719,7 +720,7 @@ export const TreasuryFxConsole: React.FC<TreasuryFxConsoleProps> = ({
                   <input type="number" step="0.01" value={revalCarryingBal} onChange={(e) => setRevalCarryingBal(e.target.value)} placeholder="Carrying KES Bal" className="px-2.5 py-1.5 rounded-lg border border-slate-200" />
                   <input type="number" step="0.0001" value={revalClosingRate} onChange={(e) => setRevalClosingRate(e.target.value)} placeholder="Closing Rate (blank=DB)" className="sm:col-span-2 px-2.5 py-1.5 rounded-lg border border-slate-200" />
                 </div>
-                <button
+                <Allow need="ledger.post"><button
                   type="button"
                   disabled={busy || Number(revalForeignBal) === 0}
                   onClick={() =>
@@ -745,7 +746,7 @@ export const TreasuryFxConsole: React.FC<TreasuryFxConsoleProps> = ({
                   className="w-full py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold disabled:opacity-50"
                 >
                   Run Month-End Revaluation
-                </button>
+                </button></Allow>
               </div>
             </div>
           )}
@@ -851,7 +852,7 @@ export const TreasuryFxConsole: React.FC<TreasuryFxConsoleProps> = ({
                   <span>Auto-Post Elimination</span>
                 </label>
               </div>
-              <button
+              <Allow need="ledger.post"><button
                 type="button"
                 disabled={busy || !icSrcEnt || !icDstEnt || Number(icAmt) <= 0}
                 onClick={() =>
@@ -876,7 +877,7 @@ export const TreasuryFxConsole: React.FC<TreasuryFxConsoleProps> = ({
                 className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold disabled:opacity-50"
               >
                 Post Intercompany &amp; Mirror Journals
-              </button>
+              </button></Allow>
             </div>
           )}
 

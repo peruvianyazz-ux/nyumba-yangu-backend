@@ -1,3 +1,4 @@
+import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
@@ -633,7 +634,7 @@ export const WarrantyServiceConsole: React.FC<WarrantyServiceConsoleProps> = ({
         <div className="space-y-5">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch">
             {/* Capture Serial / IMEI at Receipt or Sale */}
-            <form
+            <Allow need="sales.create|inventory.adjust"><form
               onSubmit={handleCaptureSerial}
               className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] p-4 sm:p-5 space-y-3"
             >
@@ -827,10 +828,10 @@ export const WarrantyServiceConsole: React.FC<WarrantyServiceConsoleProps> = ({
                 <PackageCheck className="w-3.5 h-3.5" />
                 {capMode === 'RECEIPT' ? 'Capture Received Unit' : 'Capture Sold Unit & Warranty'}
               </button>
-            </form>
+            </form></Allow>
 
             {/* Refurbished Stock Grading */}
-            <form
+            <Allow need="inventory.adjust"><form
               onSubmit={handleRefurbGrade}
               className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] p-4 sm:p-5 space-y-3"
             >
@@ -925,7 +926,7 @@ export const WarrantyServiceConsole: React.FC<WarrantyServiceConsoleProps> = ({
               >
                 Save Refurbishment Grade &amp; Post Valuation
               </button>
-            </form>
+            </form></Allow>
           </div>
 
           {/* Serialized Units Registry Table */}
@@ -1011,7 +1012,7 @@ export const WarrantyServiceConsole: React.FC<WarrantyServiceConsoleProps> = ({
         <div className="space-y-5">
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-stretch">
             {/* Manual Warranty Registration */}
-            <form
+            <Allow need="sales.create"><form
               onSubmit={handleManualWarranty}
               className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] p-4 space-y-3 text-xs"
             >
@@ -1071,10 +1072,10 @@ export const WarrantyServiceConsole: React.FC<WarrantyServiceConsoleProps> = ({
                 <ShieldCheck className="w-3.5 h-3.5" />
                 Register Warranty
               </button>
-            </form>
+            </form></Allow>
 
             {/* Replacement Swap Tracking */}
-            <form
+            <Allow need="inventory.adjust"><form
               onSubmit={handleReplacement}
               className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] p-4 space-y-3 text-xs"
             >
@@ -1158,10 +1159,10 @@ export const WarrantyServiceConsole: React.FC<WarrantyServiceConsoleProps> = ({
                 <Repeat className="w-3.5 h-3.5" />
                 Swap Unit &amp; Post Relief
               </button>
-            </form>
+            </form></Allow>
 
             {/* Accessory Compatibility Links */}
-            <form
+            <Allow need="inventory.adjust"><form
               onSubmit={handleAddAccessoryLink}
               className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] p-4 space-y-3 text-xs"
             >
@@ -1233,7 +1234,7 @@ export const WarrantyServiceConsole: React.FC<WarrantyServiceConsoleProps> = ({
                 <Link2 className="w-3.5 h-3.5" />
                 Link Compatible Accessory
               </button>
-            </form>
+            </form></Allow>
           </div>
 
           {/* Warranties Table */}
@@ -1319,14 +1320,14 @@ export const WarrantyServiceConsole: React.FC<WarrantyServiceConsoleProps> = ({
                       </p>
                     </div>
                     {!isReadOnlyRole && (
-                      <button
+                      <Allow need="inventory.adjust"><button
                         type="button"
                         onClick={() => void handleRemoveAccessoryLink(lnk.id)}
                         className="p-1.5 rounded-[6px] text-[#64748B] hover:text-[#DC2626]"
                         aria-label="Remove accessory link"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      </button></Allow>
                     )}
                   </div>
                 ))}
@@ -1374,7 +1375,7 @@ export const WarrantyServiceConsole: React.FC<WarrantyServiceConsoleProps> = ({
       {/* TAB 3: REPAIR & SERVICE ORDERS */}
       {subTab === 'repairs' && (
         <div className="space-y-5">
-          <form
+          <Allow need="inventory.adjust"><form
             onSubmit={handleCreateRepair}
             className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] p-4 sm:p-5 space-y-4 text-xs"
           >
@@ -1611,7 +1612,7 @@ export const WarrantyServiceConsole: React.FC<WarrantyServiceConsoleProps> = ({
               <Wrench className="w-3.5 h-3.5" />
               Create Repair Order
             </button>
-          </form>
+          </form></Allow>
 
           {/* Repair Orders List */}
           <div className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] overflow-hidden">
@@ -1642,7 +1643,7 @@ export const WarrantyServiceConsole: React.FC<WarrantyServiceConsoleProps> = ({
                         {REPAIR_STATUS_FLOW.filter(
                           (st) => st !== ro.status && st !== 'INTAKE' && st !== 'CANCELLED'
                         ).map((st) => (
-                          <button
+                          <Allow key={st} need="inventory.adjust"><button
                             key={st}
                             type="button"
                             disabled={busy}
@@ -1654,7 +1655,7 @@ export const WarrantyServiceConsole: React.FC<WarrantyServiceConsoleProps> = ({
                             }`}
                           >
                             {st === 'COMPLETED' ? 'Complete & Post GL' : st.replace('_', ' ')}
-                          </button>
+                          </button></Allow>
                         ))}
                       </>
                     )}
@@ -1680,7 +1681,7 @@ export const WarrantyServiceConsole: React.FC<WarrantyServiceConsoleProps> = ({
       {/* TAB 4: SUPPLIER WARRANTY CLAIMS */}
       {subTab === 'supplier_claims' && (
         <div className="space-y-5">
-          <form
+          <Allow need="inventory.adjust"><form
             onSubmit={handleCreateSupplierClaim}
             className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] p-4 sm:p-5 space-y-3 text-xs"
           >
@@ -1761,7 +1762,7 @@ export const WarrantyServiceConsole: React.FC<WarrantyServiceConsoleProps> = ({
             >
               Submit RMA &amp; Accrue Receivable
             </button>
-          </form>
+          </form></Allow>
 
           <div className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] overflow-hidden">
             <div className="px-4 py-3 border-b border-[#E2E8F0]">
@@ -1809,14 +1810,14 @@ export const WarrantyServiceConsole: React.FC<WarrantyServiceConsoleProps> = ({
                         }
                         className="w-24 px-2.5 py-1.5 rounded-[6px] border border-[#E2E8F0] font-mono text-right"
                       />
-                      <button
+                      <Allow need="ledger.post"><button
                         type="button"
                         disabled={busy}
                         onClick={() => void handleSettleClaim(cl.id)}
                         className="px-3 py-1.5 rounded-[6px] bg-[#0F5132] hover:bg-[#0B3D26] text-white font-semibold whitespace-nowrap"
                       >
                         Settle Recovery
-                      </button>
+                      </button></Allow>
                     </div>
                   )}
                 </div>
@@ -1846,14 +1847,14 @@ export const WarrantyServiceConsole: React.FC<WarrantyServiceConsoleProps> = ({
                 </p>
               </div>
               {!isReadOnlyRole && (
-                <button
+                <Allow need="ledger.post"><button
                   type="button"
                   disabled={busy || !est || est.suggested_provision_adjustment_minor === 0}
                   onClick={() => void handleSyncWarrantyProvision()}
                   className="px-3.5 py-2 rounded-[6px] bg-[#0F5132] hover:bg-[#0B3D26] disabled:opacity-50 text-white text-xs font-semibold whitespace-nowrap shrink-0"
                 >
                   Sync to Prompt 13 Provisions ({fmtKes(est?.suggested_provision_adjustment_minor)})
-                </button>
+                </button></Allow>
               )}
             </div>
 
@@ -2002,14 +2003,14 @@ export const WarrantyServiceConsole: React.FC<WarrantyServiceConsoleProps> = ({
                     />
                     <span className="text-[#64748B] w-12">{rule.unit}</span>
                     {!isReadOnlyRole && (
-                      <button
+                      <Allow need="ledger.post"><button
                         type="button"
                         disabled={busy}
                         onClick={() => void handleVerifyRule(rule)}
                         className="px-3 py-1.5 rounded-[6px] border border-[#E2E8F0] hover:bg-[#F8FAFC] font-semibold text-[#0F172A]"
                       >
                         Save &amp; Verify
-                      </button>
+                      </button></Allow>
                     )}
                   </div>
                 </div>

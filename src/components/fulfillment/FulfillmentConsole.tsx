@@ -1,3 +1,4 @@
+import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   CheckCircle2,
@@ -309,7 +310,7 @@ export const FulfillmentConsole: React.FC<FulfillmentConsoleProps> = ({
         </div>
         <div className="flex items-center gap-2">
           {!isReadOnlyRole && (
-            <button
+            <Allow need="branches.manage"><button
               type="button"
               disabled={busy}
               onClick={() => void handleToggleEngine()}
@@ -320,7 +321,7 @@ export const FulfillmentConsole: React.FC<FulfillmentConsoleProps> = ({
               }`}
             >
               Fulfillment: {engineEnabled ? 'ON' : 'OFF'}
-            </button>
+            </button></Allow>
           )}
           <button
             type="button"
@@ -366,7 +367,7 @@ export const FulfillmentConsole: React.FC<FulfillmentConsoleProps> = ({
       {tab === 'pick_lists' && (
         <div className="space-y-4">
           {!isReadOnlyRole && engineEnabled && (
-            <form
+            <Allow need="inventory.adjust"><form
               onSubmit={handleCreatePick}
               className="rounded-xl border border-slate-200 bg-white p-4 grid grid-cols-1 md:grid-cols-5 gap-3 items-end"
             >
@@ -424,7 +425,7 @@ export const FulfillmentConsole: React.FC<FulfillmentConsoleProps> = ({
                 <Plus className="w-3.5 h-3.5" />
                 Create Pick List
               </button>
-            </form>
+            </form></Allow>
           )}
 
           <div className="rounded-xl border border-slate-200 bg-white divide-y divide-slate-100">
@@ -447,7 +448,7 @@ export const FulfillmentConsole: React.FC<FulfillmentConsoleProps> = ({
                   {!isReadOnlyRole && engineEnabled && (
                     <div className="flex items-center gap-2">
                       {pk.status !== 'PICKED' && pk.status !== 'CANCELLED' && (
-                        <button
+                        <Allow need="inventory.adjust"><button
                           type="button"
                           disabled={busy}
                           onClick={() => void handleConfirmPick(pk)}
@@ -455,10 +456,10 @@ export const FulfillmentConsole: React.FC<FulfillmentConsoleProps> = ({
                         >
                           <CheckCircle2 className="w-3.5 h-3.5" />
                           Confirm Picked
-                        </button>
+                        </button></Allow>
                       )}
                       {pk.status === 'PICKED' && (
-                        <button
+                        <Allow need="inventory.adjust"><button
                           type="button"
                           disabled={busy}
                           onClick={() => void handleCreatePackFromPick(pk.id)}
@@ -466,7 +467,7 @@ export const FulfillmentConsole: React.FC<FulfillmentConsoleProps> = ({
                         >
                           <Package className="w-3.5 h-3.5" />
                           Pack Items
-                        </button>
+                        </button></Allow>
                       )}
                     </div>
                   )}
@@ -498,7 +499,7 @@ export const FulfillmentConsole: React.FC<FulfillmentConsoleProps> = ({
                   </p>
                 </div>
                 {pc.status === 'PACKED' && !isReadOnlyRole && (
-                  <button
+                  <Allow need="inventory.adjust"><button
                     type="button"
                     onClick={() => {
                       setDnPackId(pc.id);
@@ -508,7 +509,7 @@ export const FulfillmentConsole: React.FC<FulfillmentConsoleProps> = ({
                     className="px-3 py-1.5 rounded-lg bg-[#0F5132] text-white text-xs font-semibold"
                   >
                     Create Delivery Note
-                  </button>
+                  </button></Allow>
                 )}
               </div>
             ))
@@ -519,7 +520,7 @@ export const FulfillmentConsole: React.FC<FulfillmentConsoleProps> = ({
       {tab === 'delivery_notes' && (
         <div className="space-y-4">
           {!isReadOnlyRole && engineEnabled && (
-            <form
+            <Allow need="inventory.adjust"><form
               onSubmit={handleCreateDeliveryNote}
               className="rounded-xl border border-slate-200 bg-white p-4 grid grid-cols-1 md:grid-cols-6 gap-3 items-end"
             >
@@ -587,11 +588,11 @@ export const FulfillmentConsole: React.FC<FulfillmentConsoleProps> = ({
                 <Plus className="w-3.5 h-3.5" />
                 Create DN
               </button>
-            </form>
+            </form></Allow>
           )}
 
           {trackDnId && !isReadOnlyRole && (
-            <form
+            <Allow need="inventory.adjust"><form
               onSubmit={handleTrackSubmit}
               className="rounded-xl border border-amber-300 bg-amber-50 p-4 grid grid-cols-1 md:grid-cols-5 gap-3 items-end"
             >
@@ -644,7 +645,7 @@ export const FulfillmentConsole: React.FC<FulfillmentConsoleProps> = ({
               >
                 Cancel
               </button>
-            </form>
+            </form></Allow>
           )}
 
           <div className="rounded-xl border border-slate-200 bg-white divide-y divide-slate-100">
@@ -672,7 +673,7 @@ export const FulfillmentConsole: React.FC<FulfillmentConsoleProps> = ({
                     {!isReadOnlyRole && engineEnabled && (
                       <div className="flex items-center gap-2">
                         {dn.status === 'DRAFT' && (
-                          <button
+                          <Allow need="inventory.adjust"><button
                             type="button"
                             disabled={busy}
                             onClick={() => void handleDispatchDn(dn.id)}
@@ -680,7 +681,7 @@ export const FulfillmentConsole: React.FC<FulfillmentConsoleProps> = ({
                           >
                             <Truck className="w-3.5 h-3.5" />
                             Dispatch &amp; Post GIT
-                          </button>
+                          </button></Allow>
                         )}
                         {dn.status !== 'DRAFT' && dn.status !== 'RETURNED' && dn.status !== 'CANCELLED' && (
                           <button

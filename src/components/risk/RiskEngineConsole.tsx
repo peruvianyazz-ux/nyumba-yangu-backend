@@ -1,3 +1,4 @@
+import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
@@ -576,7 +577,7 @@ export const RiskEngineConsole: React.FC<RiskEngineConsoleProps> = ({
               Recompute
             </button>
             {!isReadOnlyRole && (
-              <button
+              <Allow need="reports.view"><button
                 type="button"
                 onClick={() => void handleSaveSnapshot()}
                 disabled={!result || savingSnapshot}
@@ -584,7 +585,7 @@ export const RiskEngineConsole: React.FC<RiskEngineConsoleProps> = ({
               >
                 <Save className="w-3.5 h-3.5" />
                 {savingSnapshot ? 'Saving...' : 'Save Snapshot'}
-              </button>
+              </button></Allow>
             )}
           </div>
         </div>
@@ -865,7 +866,7 @@ export const RiskEngineConsole: React.FC<RiskEngineConsoleProps> = ({
                     </p>
                   </div>
                   {!isReadOnlyRole && result.ecl.allowance_gap_minor !== 0 && (
-                    <button
+                    <Allow need="ledger.post"><button
                       type="button"
                       onClick={() => void handlePostEclAdjustment()}
                       disabled={postingProvision}
@@ -874,7 +875,7 @@ export const RiskEngineConsole: React.FC<RiskEngineConsoleProps> = ({
                       {postingProvision
                         ? 'Posting...'
                         : `Post Management Allowance Δ (${fmtMinor(result.ecl.allowance_gap_minor, currency)})`}
-                    </button>
+                    </button></Allow>
                   )}
                 </div>
                 <p className="text-xs text-[#065F46]">{result.ecl.formula_notes}</p>
@@ -1674,7 +1675,7 @@ export const RiskEngineConsole: React.FC<RiskEngineConsoleProps> = ({
                       </div>
 
                       {!isReadOnlyRole && (
-                        <form
+                        <Allow need="reports.view"><form
                           onSubmit={handleSaveScenario}
                           className="pt-3 border-t border-[#E2E8F0] flex flex-col sm:flex-row gap-2"
                         >
@@ -1699,7 +1700,7 @@ export const RiskEngineConsole: React.FC<RiskEngineConsoleProps> = ({
                           >
                             {savingScenario ? 'Saving...' : 'Save Scenario'}
                           </button>
-                        </form>
+                        </form></Allow>
                       )}
                     </div>
                   )}
@@ -1749,7 +1750,7 @@ export const RiskEngineConsole: React.FC<RiskEngineConsoleProps> = ({
           {subTab === 'policy_rules' && (
             <div className="space-y-4">
               {!isReadOnlyRole && (
-                <form
+                <Allow need="branches.manage"><form
                   onSubmit={handleSaveRule}
                   className="rounded-[10px] border border-[#E2E8F0] bg-[#FFFFFF] p-4 space-y-3"
                 >
@@ -1819,7 +1820,7 @@ export const RiskEngineConsole: React.FC<RiskEngineConsoleProps> = ({
                   >
                     {savingRule ? 'Saving...' : 'Save Effective-Dated Rule'}
                   </button>
-                </form>
+                </form></Allow>
               )}
 
               <div className="rounded-[10px] border border-[#E2E8F0] bg-[#FFFFFF] p-4 space-y-2">

@@ -1,3 +1,4 @@
+import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
@@ -1697,7 +1698,7 @@ export const SimulationLabConsole: React.FC<SimulationLabConsoleProps> = ({
                         className="mt-1 w-full rounded-lg border border-[#CBD5E1] px-2.5 py-1.5 text-xs text-[#0F172A]"
                       />
                     </label>
-                    <button
+                    <Allow need="reports.view"><button
                       type="button"
                       onClick={() => void handleSaveScenario()}
                       disabled={savingScenario}
@@ -1705,7 +1706,7 @@ export const SimulationLabConsole: React.FC<SimulationLabConsoleProps> = ({
                     >
                       <Save className="h-3.5 w-3.5" />
                       {savingScenario ? 'Saving...' : 'Save Scenario'}
-                    </button>
+                    </button></Allow>
                   </div>
                 </div>
               </div>
@@ -1736,7 +1737,7 @@ export const SimulationLabConsole: React.FC<SimulationLabConsoleProps> = ({
                 <RefreshCw className="h-3.5 w-3.5" />
                 Reset from Live ERP
               </button>
-              <button
+              <Allow need="reports.view"><button
                 type="button"
                 onClick={() => void handleSaveTwin()}
                 disabled={savingTwin || isReadOnlyRole}
@@ -1744,7 +1745,7 @@ export const SimulationLabConsole: React.FC<SimulationLabConsoleProps> = ({
               >
                 <Save className="h-3.5 w-3.5" />
                 {savingTwin ? 'Saving Twin...' : 'Save Digital Twin'}
-              </button>
+              </button></Allow>
             </div>
           </div>
 
@@ -2402,14 +2403,14 @@ export const SimulationLabConsole: React.FC<SimulationLabConsoleProps> = ({
                         >
                           Load
                         </button>
-                        <button
+                        <Allow need="reports.view"><button
                           type="button"
                           onClick={() => void handleDeleteScenario(scen.id)}
                           aria-label={`Delete scenario ${scen.name}`}
                           className="text-[#94A3B8] hover:text-[#B91C1C]"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
-                        </button>
+                        </button></Allow>
                       </div>
                     );
                   })}
@@ -2603,7 +2604,7 @@ export const SimulationLabConsole: React.FC<SimulationLabConsoleProps> = ({
             </div>
           </div>
 
-          <form
+          <Allow need="branches.manage"><form
             onSubmit={handleSaveRule}
             className="rounded-xl border border-[#E2E8F0] bg-[#FFFFFF] p-4 shadow-sm"
           >
@@ -2674,7 +2675,7 @@ export const SimulationLabConsole: React.FC<SimulationLabConsoleProps> = ({
                 {savingRule ? 'Saving Rule...' : 'Save Rule'}
               </button>
             </div>
-          </form>
+          </form></Allow>
         </div>
       )}
       <AboutThisNumberDrawer {...drawerProps} />

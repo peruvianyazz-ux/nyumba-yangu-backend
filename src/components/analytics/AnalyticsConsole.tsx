@@ -1,3 +1,4 @@
+import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
@@ -677,7 +678,7 @@ export const AnalyticsConsole: React.FC<AnalyticsConsoleProps> = ({
               Reload
             </button>
             {canRefreshAggregates && effectiveTargetBusinessId && (
-              <button
+              <Allow need="reports.view"><button
                 type="button"
                 onClick={() => void handleRefreshRollups()}
                 disabled={refreshing}
@@ -685,7 +686,7 @@ export const AnalyticsConsole: React.FC<AnalyticsConsoleProps> = ({
               >
                 <Activity className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
                 {refreshing ? 'Updating Rollups...' : 'Sync Pending Rollups'}
-              </button>
+              </button></Allow>
             )}
           </div>
         </div>
@@ -1402,7 +1403,7 @@ export const AnalyticsConsole: React.FC<AnalyticsConsoleProps> = ({
             </div>
 
             {canRefreshAggregates && (
-              <form
+              <Allow need="branches.manage"><form
                 onSubmit={handleSaveCalendarRule}
                 className="rounded-[8px] border border-[#E2E8F0] bg-[#F8FAFC] p-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 items-end text-xs"
               >
@@ -1467,7 +1468,7 @@ export const AnalyticsConsole: React.FC<AnalyticsConsoleProps> = ({
                     {savingRule ? 'Saving...' : 'Add Rule'}
                   </button>
                 </div>
-              </form>
+              </form></Allow>
             )}
 
             <div className="overflow-x-auto">
@@ -1818,7 +1819,7 @@ export const AnalyticsConsole: React.FC<AnalyticsConsoleProps> = ({
                 </div>
               )}
 
-              <form
+              <Allow need="branches.manage"><form
                 onSubmit={handleCreateApiKey}
                 className="rounded-[8px] border border-[#E2E8F0] bg-[#F8FAFC] p-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end text-xs"
               >
@@ -1895,7 +1896,7 @@ export const AnalyticsConsole: React.FC<AnalyticsConsoleProps> = ({
                     </label>
                   )}
                 </div>
-              </form>
+              </form></Allow>
 
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs tabular-nums">
@@ -1939,14 +1940,14 @@ export const AnalyticsConsole: React.FC<AnalyticsConsoleProps> = ({
                         </td>
                         <td className="py-2 text-right">
                           {k.active && !k.revoked_at ? (
-                            <button
+                            <Allow need="branches.manage"><button
                               type="button"
                               disabled={revokingKeyId === k.id}
                               onClick={() => void handleRevokeKey(k.id)}
                               className="px-2.5 py-1 rounded-[6px] border border-red-200 bg-red-50 text-[#B91C1C] text-[11px] font-semibold disabled:opacity-50"
                             >
                               {revokingKeyId === k.id ? 'Revoking...' : 'Revoke'}
-                            </button>
+                            </button></Allow>
                           ) : (
                             <span className="text-[11px] text-[#94A3B8]">—</span>
                           )}
