@@ -8145,7 +8145,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       </div>
 
       {/* Main Content */}
-      <main className="maze-container px-3 sm:px-6 pt-5 flex-1 space-y-5">
+      <main className="maze-container company-dashboard-main px-3 sm:px-6 pt-5 sm:pt-7 flex-1 space-y-6 sm:space-y-7">
         <CompanyBrandBanner branding={branding} />
         {/* Mandatory Shop Location Card (Hidden in Cashier Lock Mode) */}
         {!isCashierLocked && (!locationComplete || editingLocation) && (
