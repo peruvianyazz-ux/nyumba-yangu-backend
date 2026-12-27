@@ -59,6 +59,13 @@ export function flattenMazeSelectOptions(children: ReactNode): MazeOption[] {
   return result;
 }
 
+export function filterMazeSelectOptions(options: readonly MazeOption[], query: string): MazeOption[] {
+  const normalized = query.trim().toLocaleLowerCase();
+  return options.filter((option) =>
+    !normalized || `${option.label} ${option.value} ${option.group ?? ''}`.toLocaleLowerCase().includes(normalized)
+  );
+}
+
 type NativeSelectProps = SelectHTMLAttributes<HTMLSelectElement>;
 
 export type MazeSelectProps = Omit<NativeSelectProps, 'onChange' | 'value' | 'defaultValue'> & {
@@ -116,13 +123,11 @@ export const MazeSelect = forwardRef<HTMLSelectElement, MazeSelectProps>(functio
   const [open, setOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  useEffect(() => {
+    inputRef.current?.setCustomValidity(required && (!selectedValues.length || selectedValues.includes('')) ? 'Choose a valid option.' : '');
+  }, [required, selectedValues.join('|')]);
 
-  const filtered = useMemo(() => {
-    const normalized = query.trim().toLocaleLowerCase();
-    return options.filter((option) =>
-      (!normalized || `${option.label} ${option.value} ${option.group ?? ''}`.toLocaleLowerCase().includes(normalized))
-    );
-  }, [options, query]);
+  const filtered = useMemo(() => filterMazeSelectOptions(options, query), [options, query]);
 
   const emitChange = (nextValues: string[]) => {
     if (value === undefined) setInternalValue(multiple ? nextValues : (nextValues[0] ?? ''));
@@ -131,7 +136,7 @@ export const MazeSelect = forwardRef<HTMLSelectElement, MazeSelectProps>(functio
       .filter((option) => nextValues.includes(option.value))
       .map((option) => ({ value: option.value, label: option.label, text: option.label, disabled: option.disabled }));
     const target = {
-      value: nextValues[0] ?? '',
+      value: selectedOptions[0]?.value ?? '',
       name: name ?? '',
       id: id ?? '',
       multiple,
