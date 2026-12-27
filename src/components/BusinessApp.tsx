@@ -18223,6 +18223,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                 token={session.token}
                 businessKey={session.username}
                 businessTypeName={vertical.gridLabel}
+                canManageAisles={can('inventory.adjust')}
                 products={skus}
                 onClose={() => setCategoriserOpen(false)}
               />
