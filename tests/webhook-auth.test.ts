@@ -21,6 +21,7 @@ import {
 } from '../server/storage.ts';
 import {
   buildWebhookSignatureHeaders,
+  hasWebhookSignatureHeaders,
   verifyWebhookSignature,
   WEBHOOK_GRACE_SECONDS,
   WEBHOOK_SIGNATURE_HEADER,
@@ -35,6 +36,12 @@ function sha256Hex(value: string): string {
 }
 
 // ---------------------------------------------------------------- unit tests
+
+test('partial webhook signature headers are treated as attempted signing and fail closed', () => {
+  assert.equal(hasWebhookSignatureHeaders('1234567890', null), true);
+  assert.equal(hasWebhookSignatureHeaders(null, 'v1=abcd'), true);
+  assert.equal(hasWebhookSignatureHeaders(null, null), false);
+});
 
 test('webhook signature roundtrip: valid pair verifies, tampering and stale timestamps fail', async () => {
   const secret = 'a'.repeat(32);
