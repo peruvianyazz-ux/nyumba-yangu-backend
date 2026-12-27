@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { PasswordInput } from '../ui/PasswordInput.tsx';
+import { PasswordInput } from './ui/PasswordInput.tsx';
 import { BrandRequestsPanel } from './taxonomy/BrandRequestsPanel.tsx';
 import { StandardCategoriesPanel } from './taxonomy/StandardCategoriesPanel.tsx';
 import {
