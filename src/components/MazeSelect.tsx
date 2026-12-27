@@ -198,8 +198,11 @@ export const MazeSelect = forwardRef<HTMLSelectElement, MazeSelectProps>(functio
     onBlur?.(event as unknown as React.FocusEvent<HTMLSelectElement>);
   };
 
+  const layoutClasses = (className ?? "").split(/\s+/).filter((token) => /^(?:sm:|md:|lg:|xl:)?(?:col-span-|row-span-|w-full$|w-\d+$|w-\[|min-w-|max-w-|flex-1$|grow$|shrink-0$|h-full$|inset-)/.test(token)).join(" ");
+  const wrapperClassName = (className ?? "").includes("absolute") ? "contents" : "relative inline-block min-w-[8rem] max-w-full align-middle " + layoutClasses;
+
   return (
-    <div className="relative min-w-0 w-full">
+    <div className={wrapperClassName}>
       <select
         ref={forwardedRef}
         aria-hidden="true"

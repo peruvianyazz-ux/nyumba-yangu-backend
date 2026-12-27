@@ -59,8 +59,10 @@ export function MazeAutocomplete({ options, onChange, className, onFocus, onBlur
     onKeyDown?.(event);
   };
 
+  const layoutClasses = (className ?? "").split(/\s+/).filter((token) => /^(?:sm:|md:|lg:|xl:)?(?:col-span-|row-span-|w-full$|w-\d+$|w-\[|min-w-|max-w-|flex-1$|grow$|shrink-0$|h-full$)/.test(token)).join(" ");
+
   return (
-    <div className="relative min-w-0">
+    <div className={"relative inline-block min-w-[8rem] max-w-full align-middle " + layoutClasses}>
       <input
         {...props}
         type="text"
