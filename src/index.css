@@ -314,6 +314,14 @@
   margin-right: auto;
 }
 
+/* Company workspace uses the available viewport instead of a narrow marketing-site container. */
+.company-dashboard-main.maze-container {
+  width: 100%;
+  max-width: none;
+  margin-inline: 0;
+  padding-inline: clamp(12px, 2vw, 36px);
+}
+
 .maze-bento-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
