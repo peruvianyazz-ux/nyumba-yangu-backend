@@ -55,6 +55,7 @@ import { usePWAInstall } from '../hooks/usePWAInstall.ts';
 import { BusinessTypeSelectorGrid } from './BusinessTypeSelectorGrid.tsx';
 import { LocationSearchSelect } from './LocationSearchSelect.tsx';
 import { RecoveryKeyModal } from './RecoveryKeyModal.tsx';
+import { VerificationCodeInput } from './ui/VerificationCodeInput.tsx';
 import { StoreIconPicker } from './StoreIconPicker.tsx';
 import authBgBusiness from '../assets/images/auth_bg_business.webp';
 import authBgConsumer from '../assets/images/auth_bg_consumer.webp';
@@ -1367,15 +1368,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                 <label className="block text-xs font-semibold text-white/90 mb-1.5">
                   6-digit verification code
                 </label>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={6}
-                  value={code}
-                  onChange={(e) => setCode(e.target.value.replace(/\D+/g, '').slice(0, 6))}
-                  className={`${glassInput} text-center font-mono text-lg tracking-widest`}
-                  placeholder="000000"
-                />
+                <VerificationCodeInput value={code} onChange={setCode} label="6-digit code" inputClassName="border-white/35 bg-white/10 text-white focus-visible:ring-white focus-visible:ring-offset-slate-900" />
               </div>
               <button
                 type="submit"
@@ -1455,15 +1448,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                   <label className="block text-xs font-semibold text-white/90 mb-1.5">
                     6-digit reset code
                   </label>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    maxLength={6}
-                    value={code}
-                    onChange={(e) => setCode(e.target.value.replace(/\D+/g, '').slice(0, 6))}
-                    className={`${glassInput} text-center font-mono text-lg tracking-widest`}
-                    placeholder="000000"
-                  />
+                  <VerificationCodeInput value={code} onChange={setCode} label="6-digit code" inputClassName="border-white/35 bg-white/10 text-white focus-visible:ring-white focus-visible:ring-offset-slate-900" />
                 </div>
               ) : (
                 <div
