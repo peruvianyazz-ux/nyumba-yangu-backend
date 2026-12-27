@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { searchKenyaCatalog500k } from './src/shared/kenyaCatalog500k.ts';
+import { WEBHOOK_SIGNATURE_HEADER, WEBHOOK_TIMESTAMP_HEADER } from './src/shared/webhookAuth.ts';
 import { estimateKenyaCorridorFare, searchKenyaRoutes } from './src/shared/kenyaTransportRoutes.ts';
 import { LISTS, SEP, stripStaticProducts } from './src/shared/syncCore.ts';
 import type { SyncChange, TransportMode } from './src/shared/types.ts';
@@ -410,7 +411,27 @@ async function gateMarketplaceGuest(
 
 const app = express();
 app.set('trust proxy', 1);
-app.use(express.json({ limit: '10mb' }));
+app.use(
+  express.json({
+    limit: '10mb',
+    verify: (req, _res, buf) => {
+      (req as { rawBody?: string }).rawBody = Buffer.isBuffer(buf) ? buf.toString('utf8') : '';
+    },
+  })
+);
+
+// F-07: webhook HMAC signature headers + raw body for the callback handlers.
+function extractWebhookAuth(req: Request): {
+  rawBody?: string;
+  timestamp?: string | null;
+  signature?: string | null;
+} {
+  return {
+    rawBody: (req as Request & { rawBody?: string }).rawBody,
+    timestamp: req.header(WEBHOOK_TIMESTAMP_HEADER) || null,
+    signature: req.header(WEBHOOK_SIGNATURE_HEADER) || null,
+  };
+}
 
 function resolveNodeRequestOrigin(
   req?: Pick<Request, 'secure' | 'header'>
@@ -1785,7 +1806,8 @@ app.post(
       await store.handleTenantDarajaCallback(
         String(req.params.token || ''),
         body,
-        callbackToken
+        callbackToken,
+        extractWebhookAuth(req)
       )
     );
   })
@@ -1801,7 +1823,8 @@ app.post(
       await store.handleTenantDarajaCallback(
         String(req.params.token || ''),
         body,
-        callbackToken
+        callbackToken,
+        extractWebhookAuth(req)
       )
     );
   })
@@ -1855,9 +1878,21 @@ app.post(
       await store.handleTenantCardEcrCallback(
         String(req.params.token || ''),
         body,
-        callbackToken
+        callbackToken,
+        extractWebhookAuth(req)
       )
     );
+  })
+);
+
+// F-07: per-merchant webhook token rotation (session-authenticated, owner-only)
+app.post(
+  '/api/business/webhooks/rotate',
+  wrap(async (req, res) => {
+    const { store, user, body } = await requireSession(req);
+    await assertNodeOwnerOnly(req, store, user);
+    const rail = body.rail === 'card_ecr' ? 'card_ecr' : 'daraja';
+    res.json(await store.rotateMerchantWebhookToken(user, rail, resolveRequestBaseUrl(req)));
   })
 );
 
