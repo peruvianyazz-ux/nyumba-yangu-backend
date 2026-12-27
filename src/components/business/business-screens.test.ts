@@ -13,6 +13,7 @@ import {
 } from './roleSignInModel.ts';
 import { RoleSignInForm, storeCounterLock } from './RoleSignInPanel.tsx';
 import { StaffDeviceGate } from './StaffDeviceGate.tsx';
+import { AccountAndHelpModal } from '../AccountAndHelpModal.tsx';
 import { clearStaffToken, loadStaffRole, setStaffToken } from '../../lib/staffSession.ts';
 import { StaffManagerModal } from '../BusinessModals.tsx';
 import { publicTitle, safeColour, visibleSections } from './publicBusinessModel.ts';
@@ -242,5 +243,51 @@ describe('profile page editor', () => {
     assert.deepEqual(toggle(before, 'hours'), ['about', 'hours']);
     assert.deepEqual(toggle(before, 'about'), []);
     assert.deepEqual(before, ['about']);
+  });
+});
+
+
+describe('account settings role visibility', () => {
+  const common = {
+    open: true,
+    initialTab: 'account' as const,
+    onClose() {},
+    lastSynced: null,
+    pendingCount: 0,
+    syncing: false,
+    conflicts: [],
+    policies: {} as never,
+    onSyncNow: async () => {},
+    onResolveConflict() {},
+    onRenameUsername: async () => {},
+    onToggleMessageVisibility: async () => {},
+    onChangePassword: async () => {},
+    onDeleteAccount: async () => {},
+    onSignOut: async () => {},
+    onSavePolicies: async () => {},
+  };
+
+  it('does not render account security controls for a sales attendant', () => {
+    const html = renderToStaticMarkup(h(AccountAndHelpModal, {
+      ...common,
+      session: { token: 't', username: 'staff', uid: 'u', admin: false, role: 'vendor', msg_visible: true } as never,
+      staffRole: 'cashier',
+    }));
+    for (const label of ['Visibility', 'Username & Password', 'Signed-in devices', 'Encryption & Sync Mode', 'Delete Account']) {
+      assert.doesNotMatch(html, new RegExp(label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+    }
+    assert.match(html, /Appearance/);
+    assert.match(html, /Help &amp; Legal/);
+  });
+
+  it('renders owner account controls for the business owner', () => {
+    const html = renderToStaticMarkup(h(AccountAndHelpModal, {
+      ...common,
+      session: { token: 't', username: 'owner', uid: 'u', admin: false, role: 'vendor', msg_visible: true } as never,
+      staffRole: 'owner',
+    }));
+    for (const label of ['Visibility', 'Username &amp; Password', 'Signed-in devices', 'Encryption &amp; Sync Mode', 'Delete Account']) {
+      assert.ok(html.includes(label), label);
+    }
   });
 });
