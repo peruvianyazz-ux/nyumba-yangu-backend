@@ -1013,3 +1013,6 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Done: removed Maze-owned Scandinavian-specific UI comments and the obsolete test assertion. Upstream design libraries and their original content remain unchanged; AGENTS.md already permits unrestricted creative use and combination of the imported libraries.
 - Protected: no authentication logic, permissions, routes, API contracts, database schema, migrations, dependencies or deployment configuration changed.
 - CI caught an incorrect relative import in AdminFullConsole; corrected it. Final automated tests, lint/typecheck, production build and Worker dry run are awaiting CI on the updated branch head; responsive browser review NOT RUN in this environment.
+
+## Taxonomy release 9 (27 Dec 2026)
+- Built on feat/taxonomy-adoption; details in docs/maze/taxonomy/PROGRESS.md. Waiting for owner merge approval.
