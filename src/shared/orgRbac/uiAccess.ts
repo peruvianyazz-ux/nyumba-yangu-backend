@@ -1,3 +1,5 @@
+import type { VerticalQuickAction } from '../types.ts';
+
 /** Permission each business UI surface needs. Hiding is convenience only; the server enforces actions. */
 export const UI_PERMISSIONS = {
   summary: 'reports.view',
@@ -15,6 +17,23 @@ export const UI_PERMISSIONS = {
   pos: 'settings.api_credentials',
   subscription: 'settings.subscription',
 } as const;
+
+/** Every permission a quick action needs: the workspace it opens and what it does there. */
+export const QUICK_ACTION_PERMISSIONS: Record<VerticalQuickAction['kind'], readonly string[]> = {
+  pos_checkout: ['sales.read', 'sales.create'],
+  scan_barcode: ['sales.read', 'sales.create'],
+  wholesale_bulk_quote: ['sales.read', 'sales.create'],
+  quick_sku: ['inventory.adjust'],
+  transport_add_route: ['inventory.adjust'],
+  event_publish_seats: ['inventory.adjust'],
+  wholesale_van_load: ['inventory.adjust'],
+  quick_expense: ['purchases.approve', 'purchases.create'],
+  transport_dispatch: ['purchases.approve', 'purchases.create'],
+  event_setup_cost: ['purchases.approve', 'purchases.create'],
+  event_log_tickets: ['sales.read', 'sales.create'],
+  hardware_erp_desk: ['reports.view'],
+  export_pdf: ['reports.view'],
+};
 
 export type UiSurface = keyof typeof UI_PERMISSIONS;
 
