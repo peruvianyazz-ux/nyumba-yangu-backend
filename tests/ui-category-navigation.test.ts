@@ -47,3 +47,16 @@ test('Mall Explore uses compact department and subcategory controls', () => {
   assert.match(source, /maze-mall-category-option/);
   assert.match(source, /onSelect\(department\.id, id\)/);
 });
+
+
+test('seller categoriser reviews existing SKU suggestions in a custom confirmation dialog', () => {
+  const source = read('../src/components/taxonomy/ProductCategoriser.tsx');
+  assert.match(source, /createCategoryRanker/);
+  assert.match(source, /for \(const product of products\)/);
+  assert.match(source, /reviewingSuggestions/);
+  assert.match(source, /aria-label="Review category suggestions"/);
+  assert.match(source, /Confirm \$\{reviewingSuggestions\.length\} classifications/);
+  assert.doesNotMatch(source, /window\.confirm/);
+  const app = read('../src/components/BusinessApp.tsx');
+  assert.match(app, /<ProductCategoriser[\s\S]*?products=\{skus\}/);
+});
