@@ -19612,7 +19612,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
               }
             })();
           } else {
-            clearStaffToken(session.uid);
+            // Keep the current staff token: the server refuses a signed-in session without one.
             setActiveCashier(null);
             onNotify(`Manager ${member.name} has full counter access`);
           }

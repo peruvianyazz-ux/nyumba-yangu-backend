@@ -384,3 +384,46 @@ test('legacy sessions schema fails closed for vendor login when scope column is 
   }
 });
 
+
+async function ownerSignedIn() {
+  const ctx = await setup();
+  const { req, dashboardLogin } = ctx;
+  const token = String((await dashboardLogin()).json.token);
+  const saved = await req('POST', '/api/business/owner-setup', token, { password: 'MazeOwner2026', account_password: PASSWORD });
+  assert.equal(saved.status, 200, JSON.stringify(saved.json));
+  const login = await req('POST', '/api/business/staff/company-login', token, { company_id: saved.json.company_id, password: 'MazeOwner2026' });
+  assert.equal(login.status, 200, JSON.stringify(login.json));
+  return { ...ctx, token, ownerToken: String(login.json.staff_token) };
+}
+
+const staffHeader = (staffToken: unknown): Record<string, string> => ({ 'x-staff-token': String(staffToken) });
+
+test('a counter locked to a cashier cannot get owner access by dropping the staff token', async () => {
+  const { req, token, ownerToken } = await ownerSignedIn();
+  const lock = await req('POST', '/api/business/staff/lock-to', token, { staff_id: 'st_c' }, staffHeader(ownerToken));
+  assert.equal(lock.status, 200, JSON.stringify(lock.json));
+  const dropped = await req('GET', '/api/business/staff', token);
+  assert.equal(dropped.status, 403, JSON.stringify(dropped.json));
+});
+
+test('owner password unlock of a locked counter returns a working owner staff token', async () => {
+  const { req, token, ownerToken } = await ownerSignedIn();
+  const lock = await req('POST', '/api/business/staff/lock-to', token, { staff_id: 'st_c' }, staffHeader(ownerToken));
+  const wrong = await req('POST', '/api/business/staff/verify-pin', token, { password: 'not-the-password' }, staffHeader(lock.json.staff_token));
+  assert.equal(wrong.status, 401);
+  const unlocked = await req('POST', '/api/business/staff/verify-pin', token, { password: PASSWORD }, staffHeader(lock.json.staff_token));
+  assert.equal(unlocked.status, 200, JSON.stringify(unlocked.json));
+  const after = await req('GET', '/api/business/staff', token, undefined, staffHeader(unlocked.json.staff_token));
+  assert.equal(after.status, 200, JSON.stringify(after.json));
+});
+
+test('changing the password keeps the new session tied to the signed-in staff member', async () => {
+  const { req, token, ownerToken } = await ownerSignedIn();
+  const changed = await req('POST', '/api/change-password', token, { current_password: PASSWORD, new_password: 'Another#Horse2027' }, staffHeader(ownerToken));
+  assert.equal(changed.status, 200, JSON.stringify(changed.json));
+  const next = String(changed.json.token);
+  const bare = await req('GET', '/api/business/staff', next);
+  assert.equal(bare.status, 403, JSON.stringify(bare.json));
+  const signed = await req('GET', '/api/business/staff', next, undefined, staffHeader(changed.json.staff_token));
+  assert.equal(signed.status, 200, JSON.stringify(signed.json));
+});

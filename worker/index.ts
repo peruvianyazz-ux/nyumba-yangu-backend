@@ -313,7 +313,7 @@ import { kesToMinor } from '../src/shared/migration/normalizeVendorState.ts';
 import { applyCommercePublishFilterToListings } from './modules/commerce/consumerPublish.ts';
 import { GuardError, requireAccountOwner, requireBusiness, requirePermission, resolveStaffActorForBusiness } from './modules/_shared/guards.ts';
 import { blindCloseReceipt, blindShiftView } from './modules/_shared/blindClose.ts';
-import { signStaffToken, STAFF_TOKEN_TTL_SECONDS } from './modules/_shared/staffToken.ts';
+import { signStaffToken, verifyStaffToken, STAFF_TOKEN_TTL_SECONDS } from './modules/_shared/staffToken.ts';
 import {
   afterCorrectPassword,
   afterWrongPassword,
@@ -1194,6 +1194,23 @@ async function requireLegacyPermission(
   // Mutations and sensitive data reads must supply their concrete branch_id when the
   // permission is branch-scoped. A branchless request only matches business/entity/org grants.
   requirePermission(ctx, key, branchId);
+}
+
+// A staff token for a session that requires one; null when it does not, or the person is no longer active.
+async function staffTokenFor(db: Env['DB'], digest: string, ownerUid: string, staffId: string): Promise<string | null> {
+  const session = await db.prepare('SELECT staff_required FROM sessions WHERE digest = ?').bind(digest).first<{ staff_required?: number }>();
+  if (!Number(session?.staff_required)) return null;
+  const staff = await db
+    .prepare('SELECT credentials_version FROM shop_staff WHERE shop_uid = ? AND id = ? AND active = 1')
+    .bind(ownerUid, staffId)
+    .first<{ credentials_version: number | null }>();
+  if (!staff) return null;
+  return signStaffToken(digest, {
+    sid: staffId,
+    uid: ownerUid,
+    exp: Math.floor(Date.now() / 1000) + STAFF_TOKEN_TTL_SECONDS,
+    cv: Number(staff.credentials_version ?? 1) || 1,
+  });
 }
 
 // Business type is permanent once set. A different type is refused; an omitted type keeps the stored one.
@@ -5464,13 +5481,22 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         )
           .bind(hash, user.uid)
           .run();
+        // The replacement session must stay tied to whoever signed in; otherwise it would work with no staff token.
+        const oldDigest = await sha256Hex(extractToken(request).token || '');
+        const claims = await verifyStaffToken(oldDigest, String(request.headers.get('x-staff-token') || '').trim(), user.uid);
         await env.DB.prepare('DELETE FROM sessions WHERE uid = ?').bind(user.uid).run();
         const newToken = await createSession(request, env.DB, user.uid);
+        let staffToken: string | null = null;
+        if (claims) {
+          const newDigest = await sha256Hex(newToken);
+          await env.DB.prepare('UPDATE sessions SET staff_required = 1 WHERE digest = ?').bind(newDigest).run();
+          staffToken = await staffTokenFor(env.DB, newDigest, user.uid, claims.sid);
+        }
         const headers: Record<string, string> = {};
         if (parseCookies(request)[SESSION_COOKIE] || body.web_cookie) {
           headers['Set-Cookie'] = sessionCookieHeader(request, newToken, true);
         }
-        return json({ ok: true, token: newToken }, 200, headers);
+        return json({ ok: true, token: newToken, ...(staffToken ? { staff_token: staffToken } : {}) }, 200, headers);
       }
 
       if (pathname === '/api/username' && request.method === 'POST') {
@@ -10976,7 +11002,10 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           const verified = await verifyCredentials(env.DB, user.username, body.password, true, env);
           if (!verified) return json({ error: 'Incorrect owner password' }, 401);
           await upgradeSession();
-          return json({ ok: true, unlocked_owner: true, staff: null });
+          // A company sign-in session only works with a staff token, so hand the owner their own. Without it
+          // the app drops the locked person's token and the unlocked till is sent back to company sign-in.
+          const ownerToken = await staffTokenFor(env.DB, await sha256Hex(token), user.uid, ownerStaffId(user.uid));
+          return json({ ok: true, unlocked_owner: true, staff: null, ...(ownerToken ? { staff_token: ownerToken } : {}) });
         }
         const pin = String(body.pin || '').trim();
         if (!/^\d{4}$/.test(pin)) return json({ error: 'Enter a 4-digit PIN' }, 400);

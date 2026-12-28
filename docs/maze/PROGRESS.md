@@ -1033,3 +1033,9 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Results: npm run lint PASS; npm test 1247 pass, 0 fail, 2 skipped; browser check of the menu PASS at 1024, 1100, 1280, 1440, 1920 px (owner, manager, auditor; synthetic data).
 - Correction: the follow-up entry above is wrong that staff identity is header-asserted. The Worker refuses x-staff-id/x-staff-role without a signed staff token.
 - Open: a caller holding the business session can omit staff headers and act as the owner; server.ts has no permission check on profile save or the ERP routes.
+
+## Signed-in staff token kept through password change and owner unlock (28 Dec 2026, branch fix/till-lock-requires-staff-token)
+- Done: changing the password now keeps the new session tied to the signed-in person (before, it worked with no staff token); unlocking a locked counter with the owner password returns the owner's staff token (before, the app was sent back to company sign-in); choosing a manager in the staff list no longer discards the current token.
+- Files: worker/index.ts, src/lib/api.ts, src/App.tsx, src/components/BusinessApp.tsx, tests/a3-signin-session.test.ts.
+- Correction: the earlier "caller can omit staff headers and act as owner" item does not apply to company sign-in sessions; a new test shows a locked counter is refused without the token.
+- Open: admin accounts still get full sessions with no staff token; server.ts was not changed; browser check NOT RUN.
