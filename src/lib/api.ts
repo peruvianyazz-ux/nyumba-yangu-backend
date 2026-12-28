@@ -1944,6 +1944,8 @@ export const api = {
       payment_method?: string;
       link_url?: string;
       image_url?: string;
+      media_type?: 'image' | 'video';
+      video_url?: string;
       promo_price_kes?: number | null;
       original_price_kes?: number | null;
       promo_badge?: string;
@@ -1964,6 +1966,8 @@ export const api = {
       payment_method?: string;
       link_url?: string;
       image_url?: string;
+      media_type?: 'image' | 'video';
+      video_url?: string;
       promo_price_kes?: number | null;
       original_price_kes?: number | null;
       promo_badge?: string;
@@ -1986,6 +1990,8 @@ export const api = {
       payment_method?: string;
       link_url?: string;
       image_url?: string;
+      media_type?: 'image' | 'video';
+      video_url?: string;
       promo_price_kes?: number | null;
       original_price_kes?: number | null;
       promo_badge?: string;

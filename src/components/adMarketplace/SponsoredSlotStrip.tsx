@@ -194,8 +194,21 @@ export const SponsoredSlotStrip: React.FC<SponsoredSlotStripProps> = ({
                 }}
                 className="flex min-w-[220px] max-w-[300px] flex-1 items-center gap-2 rounded-[12px] border border-[#E5E5E7] bg-white p-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E85D04] focus-visible:ring-offset-2 dark:border-[#2C2C2E] dark:bg-[#0A0A0A]"
               >
-                {item.creative_image_url ? (
-                  <img src={item.creative_image_url} alt={item.creative_title} loading="lazy" className="h-[54px] w-[68px] shrink-0 rounded-[8px] object-cover bg-[#F0F0F2] dark:bg-[#141414]" />
+                {item.creative_media_type === 'video' && item.creative_video_url ? (
+                  <video
+                    src={item.creative_video_url}
+                    poster={item.creative_image_url || undefined}
+                    controls
+                    muted
+                    playsInline
+                    preload="metadata"
+                    aria-label={item.creative_title}
+                    onClick={(event) => event.stopPropagation()}
+                    onKeyDown={(event) => event.stopPropagation()}
+                    className="h-[72px] w-[104px] shrink-0 rounded-[8px] object-cover bg-[#F0F0F2] dark:bg-[#141414]"
+                  />
+                ) : item.creative_image_url ? (
+                  <img src={item.creative_image_url} alt={item.creative_title} loading="lazy" className="h-[72px] w-[104px] shrink-0 rounded-[8px] object-cover bg-[#F0F0F2] dark:bg-[#141414]" />
                 ) : null}
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[10px] font-semibold text-[#141414] dark:text-white">{item.creative_title}</span>
@@ -221,7 +234,7 @@ export const SponsoredSlotStrip: React.FC<SponsoredSlotStripProps> = ({
                   handleCardClick(item);
                 }
               }}
-              className="group rounded-lg border border-[#FDE68A] bg-white p-3 text-left shadow-xs hover:border-[#D97706] hover:shadow-sm transition-all cursor-pointer flex flex-col justify-between gap-2"
+              className="group rounded-lg border border-[#F6B26B] bg-white p-3 text-left shadow-sm ring-1 ring-[#FFF1E6] hover:border-[#C94F03] hover:shadow-md transition-all cursor-pointer flex flex-col justify-between gap-2"
             >
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-1.5">
@@ -236,14 +249,22 @@ export const SponsoredSlotStrip: React.FC<SponsoredSlotStripProps> = ({
                   )}
                 </div>
 
-                {item.creative_image_url && (
-                  <img
-                    src={item.creative_image_url}
-                    alt={item.creative_title}
-                    loading="lazy"
-                    className="w-full h-28 object-cover rounded-md border border-[#E2E8F0]"
+                {item.creative_media_type === 'video' && item.creative_video_url ? (
+                  <video
+                    src={item.creative_video_url}
+                    poster={item.creative_image_url || undefined}
+                    controls
+                    muted
+                    playsInline
+                    preload="metadata"
+                    aria-label={item.creative_title}
+                    onClick={(event) => event.stopPropagation()}
+                    onKeyDown={(event) => event.stopPropagation()}
+                    className="h-28 w-full rounded-md border border-[#F6B26B] bg-[#141414] object-cover"
                   />
-                )}
+                ) : item.creative_image_url ? (
+                  <img src={item.creative_image_url} alt={item.creative_title} loading="lazy" className="h-28 w-full rounded-md border border-[#E2E8F0] object-cover" />
+                ) : null}
 
                 <h4 className="text-xs sm:text-sm font-bold text-[#0F172A] line-clamp-2 group-hover:text-[#0F5132]">
                   {item.creative_title}

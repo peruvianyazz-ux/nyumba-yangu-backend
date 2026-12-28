@@ -37,6 +37,7 @@ import {
   type D1Statement,
 } from '../_shared/operationsCommon.ts';
 import type { WorkerModule } from '../registry.ts';
+import { isSafeAdPosterUrl, isSafeAdVideoUrl } from '../../../src/shared/adMarketplace/media.ts';
 import {
   assertEventNotForeign,
   buildInsertCampaignStmt,
@@ -528,6 +529,12 @@ export const adMarketplaceModule: WorkerModule = {
           ? Math.max(0, Math.round(Number(body.promo_price_minor)))
           : null;
 
+      const creativeMediaType = body.creative_media_type === 'video' ? 'video' : 'image';
+      const creativeVideoUrl = cleanText(body.creative_video_url, 500);
+      const creativeImageUrl = cleanText(body.creative_image_url, 500);
+      if (creativeMediaType === 'video' && (!isSafeAdVideoUrl(creativeVideoUrl) || !isSafeAdPosterUrl(creativeImageUrl))) {
+        throw new GuardError(400, 'INVALID_VIDEO_CREATIVE', 'Video ads require an HTTPS MP4 or WebM URL and an HTTPS poster image URL.');
+      }
       await assertEventNotForeign(env.DB, businessId, cleanText(body.target_event_id, 64));
 
       const campaign: AdCampaignRecord = {
@@ -581,7 +588,9 @@ export const adMarketplaceModule: WorkerModule = {
               : 'Sponsored'),
         creative_title: creativeTitle,
         creative_description: cleanText(body.creative_description, 320),
-        creative_image_url: cleanText(body.creative_image_url, 500),
+        creative_image_url: creativeImageUrl,
+        creative_media_type: creativeMediaType,
+        creative_video_url: creativeMediaType === 'video' ? creativeVideoUrl : null,
         cta_label: cleanText(body.cta_label, 48) || 'View Offer',
         cta_url: cleanText(body.cta_url, 320),
         priority_score: Math.max(1, Math.min(1000, Math.round(Number(body.priority_score ?? 100)))),
@@ -691,6 +700,15 @@ export const adMarketplaceModule: WorkerModule = {
         body.creative_image_url !== undefined
           ? cleanText(body.creative_image_url, 500)
           : existing.creative_image_url;
+      const nextMediaType = body.creative_media_type !== undefined
+        ? (body.creative_media_type === 'video' ? 'video' : 'image')
+        : (existing.creative_media_type || 'image');
+      const nextVideoUrl = body.creative_video_url !== undefined
+        ? cleanText(body.creative_video_url, 500)
+        : existing.creative_video_url;
+      if (nextMediaType === 'video' && (!isSafeAdVideoUrl(nextVideoUrl) || !isSafeAdPosterUrl(nextImg))) {
+        throw new GuardError(400, 'INVALID_VIDEO_CREATIVE', 'Video ads require an HTTPS MP4 or WebM URL and an HTTPS poster image URL.');
+      }
       const nextCounty =
         body.target_county !== undefined
           ? cleanText(body.target_county, 64)
@@ -749,6 +767,8 @@ export const adMarketplaceModule: WorkerModule = {
         creative_title: nextTitle,
         creative_description: nextDesc,
         creative_image_url: nextImg,
+        creative_media_type: nextMediaType,
+        creative_video_url: nextMediaType === 'video' ? nextVideoUrl : null,
         cta_label: nextCtaLabel,
         cta_url: nextCtaUrl,
         priority_score: nextPriority,
@@ -764,7 +784,7 @@ export const adMarketplaceModule: WorkerModule = {
                scheduled_start_at = ?, scheduled_end_at = ?, status = ?,
                target_county = ?, target_town = ?, radius_km = ?, target_vertical = ?,
                promo_code = ?, discount_pct = ?, creative_title = ?, creative_description = ?,
-               creative_image_url = ?, cta_label = ?, cta_url = ?, priority_score = ?, updated_at = ?
+               creative_image_url = ?, creative_media_type = ?, creative_video_url = ?, cta_label = ?, cta_url = ?, priority_score = ?, updated_at = ?
            WHERE id = ? AND business_id = ?`
         ).bind(
           updated.name,
@@ -785,6 +805,8 @@ export const adMarketplaceModule: WorkerModule = {
           updated.creative_title,
           updated.creative_description,
           updated.creative_image_url,
+          updated.creative_media_type || 'image',
+          updated.creative_video_url || null,
           updated.cta_label,
           updated.cta_url,
           updated.priority_score,

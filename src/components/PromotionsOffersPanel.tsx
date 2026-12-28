@@ -357,14 +357,13 @@ export const PromotionsOffersPanel: React.FC<PromotionsOffersPanelProps> = ({
                 className="rounded-[8px] border border-[#E5E7EB] bg-[#FFFFFF] overflow-hidden hover:border-[#0F5132]/40 transition-colors flex flex-col justify-between min-w-0"
               >
                 <div>
-                  {adImgSrc && (
-                    <div className="relative h-36 w-full overflow-hidden bg-[#F6F6F4] border-b border-[#E5E7EB]">
-                      <img
-                        src={adImgSrc}
-                        alt={ad.title}
-                        className="w-full h-full object-cover"
-                        referrerPolicy="no-referrer"
-                      />
+                  {(adImgSrc || (ad.media_type === 'video' && ad.video_url)) && (
+                    <div className="relative h-36 w-full overflow-hidden bg-[#141414] border-b border-[#F6B26B]">
+                      {ad.media_type === 'video' && ad.video_url ? (
+                        <video src={ad.video_url} poster={adImgSrc || undefined} controls muted playsInline preload="metadata" aria-label={ad.title} className="w-full h-full object-cover" />
+                      ) : adImgSrc ? (
+                        <img src={adImgSrc} alt={ad.title} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                      ) : null}
                       {(ad.promo_badge || savingsPct) && (
                         <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-[4px] bg-[#DC2626] text-white font-mono text-[10px] font-bold">
                           {ad.promo_badge || `Save ${savingsPct}%`}
@@ -540,14 +539,11 @@ export const PromotionsOffersPanel: React.FC<PromotionsOffersPanelProps> = ({
             </div>
 
             <div className="p-5 overflow-y-auto space-y-4 text-xs text-[#111827]">
-              {resolveRenderableMediaUrl(detailAd.image_url) && (
-                <img
-                  src={resolveRenderableMediaUrl(detailAd.image_url)!}
-                  alt={detailAd.title}
-                  className="w-full h-44 object-cover rounded-[8px] border border-[#E5E7EB]"
-                  referrerPolicy="no-referrer"
-                />
-              )}
+              {detailAd.media_type === 'video' && detailAd.video_url ? (
+                <video src={detailAd.video_url} poster={resolveRenderableMediaUrl(detailAd.image_url) || undefined} controls muted playsInline preload="metadata" aria-label={detailAd.title} className="w-full h-44 object-contain rounded-[8px] border border-[#F6B26B] bg-[#141414]" />
+              ) : resolveRenderableMediaUrl(detailAd.image_url) ? (
+                <img src={resolveRenderableMediaUrl(detailAd.image_url)!} alt={detailAd.title} className="w-full h-44 object-cover rounded-[8px] border border-[#E5E7EB]" referrerPolicy="no-referrer" />
+              ) : null}
 
               {(() => {
                 const detailSav = computePromoSavings(

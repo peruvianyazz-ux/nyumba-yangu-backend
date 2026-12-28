@@ -51,6 +51,7 @@ import type {
   ResolvedAdConfig,
 } from '../../shared/adMarketplace/types.ts';
 import type { VendorSku } from '../../shared/types.ts';
+import { isSafeAdPosterUrl, isSafeAdVideoUrl } from '../../shared/adMarketplace/media.ts';
 
 interface AdMarketplaceConsoleProps {
   sessionToken: string;
@@ -174,6 +175,9 @@ export const AdMarketplaceConsole: React.FC<AdMarketplaceConsoleProps> = ({
   const [discountPct, setDiscountPct] = useState('0');
   const [creativeTitle, setCreativeTitle] = useState('');
   const [creativeDesc, setCreativeDesc] = useState('');
+  const [creativeMediaType, setCreativeMediaType] = useState<'image' | 'video'>('image');
+  const [creativeImageUrl, setCreativeImageUrl] = useState('');
+  const [creativeVideoUrl, setCreativeVideoUrl] = useState('');
   const [ctaLabel, setCtaLabel] = useState('Shop Offer');
 
   // M-Pesa Wallet Top-up & Refund Form
@@ -248,6 +252,10 @@ export const AdMarketplaceConsole: React.FC<AdMarketplaceConsoleProps> = ({
   const handleCreateCampaign = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isReadOnlyRole) return;
+    if (creativeMediaType === 'video' && (!isSafeAdVideoUrl(creativeVideoUrl) || !isSafeAdPosterUrl(creativeImageUrl))) {
+      onNotify('Video campaigns require an HTTPS MP4/WebM video URL and an HTTPS poster image URL.', 'err');
+      return;
+    }
     setBusyAction(true);
     try {
       const bidMinor = Math.max(0, Math.round((Number(bidKes) || 0) * 100));
@@ -274,6 +282,9 @@ export const AdMarketplaceConsole: React.FC<AdMarketplaceConsoleProps> = ({
         discount_pct: Math.max(0, Math.round(Number(discountPct) || 0)),
         creative_title: creativeTitle.trim() || campName.trim(),
         creative_description: creativeDesc.trim() || null,
+        creative_image_url: creativeImageUrl.trim() || null,
+        creative_media_type: creativeMediaType,
+        creative_video_url: creativeMediaType === 'video' ? creativeVideoUrl.trim() : null,
         cta_label: ctaLabel.trim() || 'Shop Offer',
       });
 
@@ -282,6 +293,9 @@ export const AdMarketplaceConsole: React.FC<AdMarketplaceConsoleProps> = ({
       setCampName('');
       setCreativeTitle('');
       setCreativeDesc('');
+      setCreativeImageUrl('');
+      setCreativeVideoUrl('');
+      setCreativeMediaType('image');
       setPromoCode('');
       await loadAll();
     } catch (err) {
@@ -836,6 +850,33 @@ export const AdMarketplaceConsole: React.FC<AdMarketplaceConsoleProps> = ({
                         </option>
                       ))}
                     </MazeSelect>
+                  </label>
+                )}
+
+                <label className="block space-y-1 text-xs">
+                  <span className="font-semibold text-[#334155]">Creative Format</span>
+                  <MazeSelect
+                    value={creativeMediaType}
+                    onChange={(e) => setCreativeMediaType(e.target.value === 'video' ? 'video' : 'image')}
+                    className="w-full rounded-lg border border-[#CBD5E1] px-3 py-2 text-xs min-h-[38px] bg-white"
+                  >
+                    <option value="image">Photo / Image</option>
+                    <option value="video">Video (MP4 / WebM)</option>
+                  </MazeSelect>
+                </label>
+                <label className="block space-y-1 text-xs sm:col-span-2">
+                  <span className="font-semibold text-[#334155]">{creativeMediaType === 'video' ? 'Video URL (HTTPS MP4 or WebM)' : 'Image URL (Optional)'}</span>
+                  {creativeMediaType === 'video' ? (
+                    <input type="url" required value={creativeVideoUrl} onChange={(e) => setCreativeVideoUrl(e.target.value)} placeholder="https://cdn.example.com/campaign.mp4" className="w-full rounded-lg border border-[#CBD5E1] px-3 py-2 text-xs min-h-[38px]" />
+                  ) : (
+                    <input type="url" value={creativeImageUrl} onChange={(e) => setCreativeImageUrl(e.target.value)} placeholder="https://cdn.example.com/campaign.jpg" className="w-full rounded-lg border border-[#CBD5E1] px-3 py-2 text-xs min-h-[38px]" />
+                  )}
+                </label>
+                {creativeMediaType === 'video' && (
+                  <label className="block space-y-1 text-xs sm:col-span-2">
+                    <span className="font-semibold text-[#334155]">Video Poster Image URL (Required)</span>
+                    <input type="url" required value={creativeImageUrl} onChange={(e) => setCreativeImageUrl(e.target.value)} placeholder="https://cdn.example.com/campaign-poster.jpg" className="w-full rounded-lg border border-[#CBD5E1] px-3 py-2 text-xs min-h-[38px]" />
+                    <span className="text-[10px] text-[#64748B]">Shown before playback and when video is unavailable or data-saving is enabled.</span>
                   </label>
                 )}
 

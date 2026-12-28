@@ -369,6 +369,8 @@ export function selectSponsoredPlacementSlots(opts: {
     creative_title: campaign.creative_title,
     creative_description: campaign.creative_description ?? null,
     creative_image_url: campaign.creative_image_url ?? null,
+    creative_media_type: campaign.creative_media_type ?? 'image',
+    creative_video_url: campaign.creative_video_url ?? null,
     shop_name: campaign.shop_name ?? null,
     store_slug: campaign.store_slug ?? null,
     target_county: campaign.target_county ?? null,

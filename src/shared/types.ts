@@ -911,6 +911,8 @@ export interface SponsoredAd {
   sponsor: string;
   link_url: string;
   image_url: string;
+  media_type?: 'image' | 'video';
+  video_url?: string;
   active: boolean;
   owner_uid?: string;
   owner_username?: string;
