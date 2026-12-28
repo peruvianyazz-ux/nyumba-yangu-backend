@@ -50,7 +50,23 @@ export function validateTaxonomy(tree: typeof GLOBAL_TAXONOMY = GLOBAL_TAXONOMY)
       seen.add(up);
     }
   }
-  for (const [id] of tree.aliases) if (!byId.has(id)) problems.push(`alias for unknown id ${id}`);
+  const aliasOwners = new Map<string, string>();
+  for (const [id, locale, alias] of tree.aliases) {
+    const row = byId.get(id);
+    if (!row) {
+      problems.push(`alias for unknown id ${id}`);
+      continue;
+    }
+    const normalized = normalizeAlias(alias);
+    if (!normalized) {
+      problems.push(`empty alias on ${id}`);
+      continue;
+    }
+    const key = `${row[2]}|${locale.toLowerCase()}|${normalized}`;
+    const owner = aliasOwners.get(key);
+    if (owner && owner !== id) problems.push(`ambiguous alias "${alias}" in ${row[2]} (${locale})`);
+    else aliasOwners.set(key, id);
+  }
   for (const v of verticals) {
     if (!tree.categories.some((r) => r[2] === v)) problems.push(`no categories for ${v}`);
   }
