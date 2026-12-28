@@ -31,7 +31,7 @@ function isDismissControl(button: HTMLButtonElement): boolean {
     button.getAttribute('title'),
     button.textContent,
   ].filter(Boolean).join(' ').trim();
-  if (/\\b(close|dismiss|cancel|back|return)\\b/i.test(label)) return true;
+  if (/\b(close|dismiss|cancel|back|return)\b/i.test(label)) return true;
   return Boolean(button.querySelector('svg.lucide-x, svg.lucide-arrow-left, svg.lucide-chevron-left'));
 }
 
