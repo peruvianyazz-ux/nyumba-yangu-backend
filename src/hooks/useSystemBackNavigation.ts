@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 
 const BACK_LAYER_SELECTOR =
-  '[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"], [data-maze-back-layer="true"]';
+  '[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"], dialog[open], [role="menu"], [role="listbox"], [data-drawer][data-state="open"], [data-maze-back-layer="true"]';
 
 function isVisible(element: HTMLElement): boolean {
   if (!element.isConnected || element.closest('[hidden], [aria-hidden="true"], [inert]')) return false;
