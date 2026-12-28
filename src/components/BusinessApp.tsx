@@ -11355,7 +11355,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     <button
                       type="button"
                       onClick={() => setCategoriserOpen(true)}
-                      className="min-h-11 rounded-[8px] border border-[var(--maze-border)] bg-[var(--maze-surface)] px-4 text-xs font-bold text-[var(--maze-text)]"
+                      className="min-h-9 rounded-[8px] border border-[var(--maze-border)] bg-[var(--maze-surface)] px-3 text-[11px] font-semibold text-[var(--maze-text)]"
                     >
                       Set categories
                     </button>
@@ -11428,17 +11428,17 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                             >
                               {/* Mobile SKU header: image left, name centre, generous disclosure control right */}
                               <div className="flex items-start gap-3">
-                                <div className="flex w-[104px] shrink-0 flex-col items-center gap-2">
+                                <div className="flex w-[96px] shrink-0 flex-col items-center gap-1.5">
                                   <ProductThumbnail
                                     title={row.name || 'SKU item'}
                                     department={row.category}
                                     imageUrl={row.image_url}
-                                    size="card"
+                                    size="md"
                                   />
                                   {vertical.allowPhotoUpload && (
                                     <div className="flex w-full flex-wrap items-center justify-center gap-1.5">
                                       <label
-                                        className="inline-flex min-h-9 items-center justify-center gap-1 rounded-lg border border-[var(--maze-border)] bg-[var(--maze-surface)] px-2 text-[10px] font-semibold text-[var(--maze-text)] cursor-pointer hover:bg-[var(--maze-surface-muted)]"
+                                        className="inline-flex min-h-8 items-center justify-center gap-1 rounded-lg border border-[var(--maze-border)] bg-[var(--maze-surface)] px-2 text-[10px] font-semibold text-[var(--maze-text)] cursor-pointer hover:bg-[var(--maze-surface-muted)]"
                                         title="Upload HD product photo (auto-compressed)"
                                       >
                                         <Upload className="h-3.5 w-3.5" />
@@ -11459,7 +11459,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                         onClick={() => setPhotoCameraState({ open: true, target: 'sku', rowId: row.id })}
                                         title="Take product photo with camera"
                                         aria-label="Take product photo"
-                                        className="inline-flex min-h-9 items-center justify-center gap-1 rounded-lg border border-[var(--maze-border)] bg-[var(--maze-surface)] px-2 text-[10px] font-semibold text-[var(--maze-text)] hover:bg-[var(--maze-surface-muted)]"
+                                        className="inline-flex min-h-8 items-center justify-center gap-1 rounded-lg border border-[var(--maze-border)] bg-[var(--maze-surface)] px-2 text-[10px] font-semibold text-[var(--maze-text)] hover:bg-[var(--maze-surface-muted)]"
                                       >
                                         <Camera className="h-3.5 w-3.5 text-[#0F5132]" />
                                         <span>Take</span>
@@ -11470,7 +11470,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                           onClick={() => setSkuDrafts((prev) => prev.map((d) => d.id === row.id ? { ...d, image_url: '' } : d))}
                                           title="Revert to native thumbnail"
                                           aria-label="Remove product photo"
-                                          className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--maze-border)] bg-[var(--maze-surface)] text-[var(--maze-text-muted)] hover:text-[#D92B2B]"
+                                          className="maze-icon-action inline-flex items-center justify-center rounded-lg border border-[var(--maze-border)] bg-[var(--maze-surface)] text-[var(--maze-text-muted)] hover:text-[#D92B2B]"
                                         >
                                           <X className="h-3.5 w-3.5" />
                                         </button>
@@ -11485,7 +11485,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                       value={row.name}
                                       placeholder={vertical.fields.namePlaceholder}
                                       onChange={(e) => setSkuDrafts((prev) => prev.map((d) => d.id === row.id ? { ...d, name: e.target.value } : d))}
-                                      className="h-11 min-w-0 flex-1 rounded-xl border border-[var(--maze-border)] bg-[var(--maze-surface)] px-3 text-sm font-bold text-[var(--maze-text)] placeholder:text-[var(--maze-text-muted)]"
+                                      className="h-10 min-w-0 flex-1 rounded-xl border border-[var(--maze-border)] bg-[var(--maze-surface)] px-3 text-sm font-bold text-[var(--maze-text)] placeholder:text-[var(--maze-text-muted)]"
                                     />
                                     <button
                                       type="button"
@@ -11493,7 +11493,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                       aria-expanded={Boolean(expandedMobileSkuIds[row.id])}
                                       aria-controls={`sku-mobile-details-${row.id}`}
                                       aria-label={expandedMobileSkuIds[row.id] ? "Hide SKU details" : "Show SKU details"}
-                                      className="maze-oled-button inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-xl"
+                                      className="maze-oled-button inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl"
                                     >
                                       {expandedMobileSkuIds[row.id] ? <ChevronUp className="h-5 w-5" /> : <ChevronDown className="h-5 w-5" />}
                                     </button>
@@ -11519,7 +11519,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                         setSkuDrafts((prev) => prev.filter((d) => d.id !== row.id));
                                       }}
                                       aria-label={`Delete ${row.name || row.sku_code}`}
-                                      className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--maze-border)] text-[var(--maze-text-muted)] hover:text-[#D92B2B]"
+                                      className="maze-icon-action inline-flex items-center justify-center rounded-lg border border-[var(--maze-border)] text-[var(--maze-text-muted)] hover:text-[#D92B2B]"
                                     >
                                       <Trash2 className="h-4 w-4" />
                                     </button>
