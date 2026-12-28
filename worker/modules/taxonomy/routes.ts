@@ -38,7 +38,7 @@ async function publish(env: Env, adminUid: string, checksum: string): Promise<vo
   await env.DB.batch!([
     env.DB.prepare(
       `INSERT INTO taxonomy_versions (version_id, version_label, status, checksum, created_at, created_by) VALUES (?, ?, 'DRAFT', ?, ?, ?)`
-    ).bind(v, 'Standard categories 2', checksum, now, adminUid),
+    ).bind(v, 'Standard categories 3', checksum, now, adminUid),
     env.DB.prepare(
       `INSERT OR IGNORE INTO global_categories (category_id, stable_code, created_at)
        SELECT ${col(0)}, ${col(0)}, ?2 FROM json_each(?1)`
