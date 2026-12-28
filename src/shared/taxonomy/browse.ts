@@ -91,19 +91,9 @@ interface PreparedCategory {
  * provide context but are not allowed to overpower a more specific child match.
  * A barcode is deliberately not treated as proof without a verified catalogue.
  */
-export function rankCategoryCandidates(
-  list: TaxonomyCategory[],
-  input: string | ProductCategorySignals,
-  limit = 3
-): CategoryCandidate[] {
-  const product = typeof input === 'string' ? { name: input } : input;
-  const fields = [
-    { key: 'name', value: product.name || '', weight: 10 },
-    { key: 'description', value: product.description || '', weight: 2.5 },
-    { key: 'specs', value: product.specs || '', weight: 3 },
-    { key: 'attributes', value: Object.entries(product.attributes || {}).map(([key, value]) => `${key} ${String(value ?? '')}`).join(' '), weight: 3.5 },
-    { key: 'brand', value: product.brand || '', weight: 0.75 },
-  ].map((field) => ({ ...field, tokens: tokens(field.value) }));
+export function createCategoryRanker(
+  list: TaxonomyCategory[]
+): (input: string | ProductCategorySignals, limit?: number) => CategoryCandidate[] {
   const byId = new Map(list.map((category) => [category.id, category]));
   const prepared: PreparedCategory[] = list.map((category) => ({
     category,
@@ -116,66 +106,82 @@ export function rankCategoryCandidates(
       .filter((phrase) => phrase.tokens.length > 0),
   }));
 
-  const scored = prepared.map(({ category, phrases }) => {
-    let score = 0;
-    const matchedTerms = new Set<string>();
-    const matchedFields = new Set<string>();
-    for (const field of fields) {
-      let bestPhrase = 0;
-      let bestTerm = '';
-      for (const phrase of phrases) {
-        if (!phrasePresent(field.tokens, phrase.tokens)) continue;
-        // Longer and canonical-name matches are more discriminating than short aliases.
-        const specificity = Math.min(phrase.tokens.length, 4) * 1.25;
-        const canonicalBonus = phrase.source === 'name' ? 1.5 : 0;
-        const value = field.weight + specificity + canonicalBonus;
-        if (value > bestPhrase) {
-          bestPhrase = value;
-          bestTerm = phrase.value;
+  return (input, limit = 3) => {
+    const product = typeof input === 'string' ? { name: input } : input;
+    const fields = [
+      { key: 'name', value: product.name || '', weight: 10 },
+      { key: 'description', value: product.description || '', weight: 2.5 },
+      { key: 'specs', value: product.specs || '', weight: 3 },
+      { key: 'attributes', value: Object.entries(product.attributes || {}).map(([key, value]) => `${key} ${String(value ?? '')}`).join(' '), weight: 3.5 },
+      { key: 'brand', value: product.brand || '', weight: 0.75 },
+    ].map((field) => ({ ...field, tokens: tokens(field.value) }));
+
+    const scored = prepared.map(({ category, phrases }) => {
+      let score = 0;
+      const matchedTerms = new Set<string>();
+      const matchedFields = new Set<string>();
+      for (const field of fields) {
+        let bestPhrase = 0;
+        let bestTerm = '';
+        for (const phrase of phrases) {
+          if (!phrasePresent(field.tokens, phrase.tokens)) continue;
+          const specificity = Math.min(phrase.tokens.length, 4) * 1.25;
+          const canonicalBonus = phrase.source === 'name' ? 1.5 : 0;
+          const value = field.weight + specificity + canonicalBonus;
+          if (value > bestPhrase) {
+            bestPhrase = value;
+            bestTerm = phrase.value;
+          }
+        }
+        if (bestPhrase > 0) {
+          score += bestPhrase;
+          matchedTerms.add(bestTerm);
+          matchedFields.add(field.key);
         }
       }
-      if (bestPhrase > 0) {
-        score += bestPhrase;
-        matchedTerms.add(bestTerm);
-        matchedFields.add(field.key);
+
+      for (let parent = category.parent_id ? byId.get(category.parent_id) : undefined; parent; parent = parent.parent_id ? byId.get(parent.parent_id) : undefined) {
+        const parentPhrases = [parent.name, ...parent.aliases].map(tokens);
+        const parentHit = fields.some((field) => parentPhrases.some((phrase) => phrasePresent(field.tokens, phrase)));
+        if (parentHit) score += 1.25;
       }
+      return { category, score, matchedTerms: [...matchedTerms], matchedFields: [...matchedFields] };
+    }).filter((candidate) => candidate.score > 0);
+
+    for (const candidate of scored) {
+      const hasMatchedDescendant = scored.some((other) => {
+        if (other.category.id === candidate.category.id) return false;
+        for (let parent = other.category.parent_id ? byId.get(other.category.parent_id) : undefined; parent; parent = parent.parent_id ? byId.get(parent.parent_id) : undefined) {
+          if (parent.id === candidate.category.id) return true;
+        }
+        return false;
+      });
+      if (hasMatchedDescendant) candidate.score = Math.max(0, candidate.score - 5);
     }
+    scored.sort((a, b) => b.score - a.score || a.category.sort - b.category.sort || a.category.id.localeCompare(b.category.id));
+    if (!scored.length) return [];
+    const best = scored[0];
+    const second = scored[1];
+    const margin = second ? best.score - second.score : best.score;
+    const confidence: CategoryCandidate['confidence'] =
+      best.score >= 12 && margin >= 4 ? 'high' :
+      best.score >= 8 && margin >= 2 ? 'medium' : 'low';
 
-    // Parent matches add context only. A parent is penalised when a more specific
-    // descendant is also a candidate, so "maize flour" resolves to the flour leaf.
-    for (let parent = category.parent_id ? byId.get(category.parent_id) : undefined; parent; parent = parent.parent_id ? byId.get(parent.parent_id) : undefined) {
-      const parentPhrases = [parent.name, ...parent.aliases].map(tokens);
-      const parentHit = fields.some((field) => parentPhrases.some((phrase) => phrasePresent(field.tokens, phrase)));
-      if (parentHit) score += 1.25;
-    }
-    return { category, score, matchedTerms: [...matchedTerms], matchedFields: [...matchedFields] };
-  }).filter((candidate) => candidate.score > 0);
+    return scored.slice(0, Math.max(1, limit)).map((candidate, index) => ({
+      ...candidate,
+      margin: index === 0 ? margin : Math.max(0, best.score - candidate.score),
+      confidence: index === 0 ? confidence : 'low',
+    }));
+  };
+}
 
-  // Do not let a broad parent compete equally with a specific matching child.
-  for (const candidate of scored) {
-    const hasMatchedDescendant = scored.some((other) => {
-      if (other.category.id === candidate.category.id) return false;
-      for (let parent = other.category.parent_id ? byId.get(other.category.parent_id) : undefined; parent; parent = parent.parent_id ? byId.get(parent.parent_id) : undefined) {
-        if (parent.id === candidate.category.id) return true;
-      }
-      return false;
-    });
-    if (hasMatchedDescendant) candidate.score = Math.max(0, candidate.score - 5);
-  }
-  scored.sort((a, b) => b.score - a.score || a.category.sort - b.category.sort || a.category.id.localeCompare(b.category.id));
-  if (!scored.length) return [];
-  const best = scored[0];
-  const second = scored[1];
-  const margin = second ? best.score - second.score : best.score;
-  const confidence: CategoryCandidate['confidence'] =
-    best.score >= 12 && margin >= 4 ? 'high' :
-    best.score >= 8 && margin >= 2 ? 'medium' : 'low';
-
-  return scored.slice(0, Math.max(1, limit)).map((candidate, index) => ({
-    ...candidate,
-    margin: index === 0 ? margin : Math.max(0, best.score - candidate.score),
-    confidence: index === 0 ? confidence : 'low',
-  }));
+/** One-off ranking helper; use createCategoryRanker when classifying many products. */
+export function rankCategoryCandidates(
+  list: TaxonomyCategory[],
+  input: string | ProductCategorySignals,
+  limit = 3
+): CategoryCandidate[] {
+  return createCategoryRanker(list)(input, limit);
 }
 
 /**
