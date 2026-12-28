@@ -95,7 +95,7 @@ export function useSystemBackNavigation(): void {
     };
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (!event.isTrusted || event.key !== 'Escape' || event.defaultPrevented) return;
       const layers = getVisibleBackLayers();
       const topmost = layers[layers.length - 1];
       if (!topmost) return;
