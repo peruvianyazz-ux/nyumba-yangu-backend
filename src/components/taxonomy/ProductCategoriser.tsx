@@ -18,7 +18,7 @@ interface Props {
 
 /** Review and file both new and already-published seller products without silently changing them. */
 export const ProductCategoriser: React.FC<Props> = ({ token, businessKey, businessTypeName, canManageAisles, products, onClose }) => {
-  const { bySku, assign } = useProductCategories(token, businessKey);
+  const { bySku, assign, assignMany } = useProductCategories(token, businessKey);
   const [query, setQuery] = useState('');
   const [department, setDepartment] = useState('');
   const [picked, setPicked] = useState<Set<string>>(new Set());
@@ -92,13 +92,11 @@ export const ProductCategoriser: React.FC<Props> = ({ token, businessKey, busine
     setBusy(true);
     setMessage('');
     try {
-      const byCategory = new Map<string, string[]>();
-      for (const id of valid) {
-        const category = suggestions.get(id)!.category.id;
-        byCategory.set(category, [...(byCategory.get(category) || []), id]);
-      }
-      for (const [category, skuIds] of byCategory) await assign(skuIds, category);
-      setMessage(`Saved ${valid.length} ${valid.length === 1 ? 'product' : 'products'}. Review any remaining suggestions individually.`);
+      await assignMany(valid.map((id) => ({
+        sku_id: id,
+        category_id: suggestions.get(id)!.category.id,
+      })));
+      setMessage(`Saved ${valid.length} ${valid.length === 1 ? 'product' : 'products'} in one validated batch. Review any remaining suggestions individually.`);
     } catch (e) {
       setMessage(e instanceof Error ? e.message : 'Could not save. Check your connection and try again.');
     } finally {
