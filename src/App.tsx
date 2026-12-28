@@ -157,6 +157,11 @@ function parseMarketplaceRoute(): { open: boolean; storeSlug: string | null } {
   return { open: false, storeSlug: null };
 }
 
+function isMainTab(value: unknown): value is MainTab {
+  return value === 'calendar' || value === 'purchases' || value === 'planner' ||
+    value === 'finance' || value === 'summary' || value === 'prices' || value === 'more';
+}
+
 function canonicalPeerThreadId(uidA: string, uidB: string): string {
   return uidA < uidB ? `peer:${uidA}:${uidB}` : `peer:${uidB}:${uidA}`;
 }
@@ -210,6 +215,17 @@ export default function App() {
       if (nextTab === activeTab) {
         scrollViewportToTop(true);
         return;
+      }
+      if (typeof window !== 'undefined') {
+        const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+        const currentState =
+          window.history.state && typeof window.history.state === 'object'
+            ? window.history.state
+            : {};
+        // Annotate the current tab before adding the destination. Android/system
+        // Back can then restore a Maze tab instead of replaying unrelated pages.
+        window.history.replaceState({ ...currentState, mazeAppTab: activeTab }, '', currentUrl);
+        window.history.pushState({ ...currentState, mazeAppTab: nextTab }, '', currentUrl);
       }
       setActiveTab(nextTab);
     },
@@ -326,9 +342,14 @@ export default function App() {
   }, [lockAndWipeDek, notify]);
 
   useEffect(() => {
-    const onPopState = () => {
+    const onPopState = (event: PopStateEvent) => {
       setShowDownloads(isDownloadPath(window.location.pathname));
       setMallRoute(parseMarketplaceRoute());
+      const historyState = event.state as { mazeAppTab?: unknown } | null;
+      const historyTab = historyState?.mazeAppTab;
+      if (isMainTab(historyTab)) {
+        setActiveTab(historyTab);
+      }
       if (IS_BUSINESS_FLAVOR) {
         setPortal('vendor');
       } else if (IS_CONSUMER_FLAVOR) {
@@ -390,7 +411,7 @@ export default function App() {
     if (typeof window !== 'undefined' && IS_UNIFIED_FLAVOR) {
       const targetPath = resolved === 'vendor' ? '/business' : '/';
       if (window.location.pathname !== targetPath) {
-        window.history.pushState({}, '', targetPath);
+        window.history.pushState({ ...(window.history.state || {}) }, '', targetPath);
       }
     }
   }, []);
@@ -399,16 +420,22 @@ export default function App() {
     setShowDownloads(true);
     setMallRoute({ open: false, storeSlug: null });
     if (typeof window !== 'undefined' && !isDownloadPath(window.location.pathname)) {
-      window.history.pushState({}, '', '/downloads');
+      window.history.pushState({ ...(window.history.state || {}), mazeDownloadsEntry: true }, '', '/downloads');
     }
   }, []);
 
   const closeDownloads = useCallback(() => {
     setShowDownloads(false);
     if (typeof window !== 'undefined' && isDownloadPath(window.location.pathname)) {
-      window.history.pushState({}, '', portal === 'vendor' ? '/business' : '/');
+      // Replace the Downloads route in place; pushing the destination leaves a
+      // stale Downloads entry that makes the next Back action appear random.
+      window.history.replaceState(
+        { mazeAppTab: activeTab },
+        '',
+        portal === 'vendor' ? '/business' : '/'
+      );
     }
-  }, [portal]);
+  }, [portal, activeTab]);
 
   const openMarketplaceMall = useCallback((slug: string | null = null, initialTab: 'home' | 'explore' = 'home') => {
     setShowDownloads(false);
@@ -420,7 +447,11 @@ export default function App() {
       if (!alreadyInMall) mallReturnPathRef.current = currentPath;
       const targetPath = slug ? `/store/${encodeURIComponent(slug)}` : '/marketplace';
       if (currentPath !== targetPath) {
-        window.history.pushState({ ...(window.history.state || {}), mazeMallEntry: true }, '', targetPath);
+        window.history.pushState(
+          { ...(window.history.state || {}), mazeMallEntry: true, mazeMallReturnPath: currentPath },
+          '',
+          targetPath
+        );
       }
     }
   }, []);
@@ -430,13 +461,19 @@ export default function App() {
       setMallRoute({ open: false, storeSlug: null });
       return;
     }
-    const fallbackPath = mallReturnPathRef.current || (portal === 'vendor' ? '/business' : '/');
+    const stateReturnPath =
+      typeof window.history.state?.mazeMallReturnPath === 'string'
+        ? window.history.state.mazeMallReturnPath
+        : null;
+    const fallbackPath =
+      mallReturnPathRef.current || stateReturnPath || (portal === 'vendor' ? '/business' : '/');
     setMallRoute({ open: false, storeSlug: null });
-    if (window.history.state?.mazeMallEntry && window.history.length > 1) {
-      window.history.back();
-      return;
-    }
+    mallReturnPathRef.current = null;
     if (window.location.pathname !== fallbackPath) {
+      // Closing Mall is an explicit in-app destination, not a request to replay
+      // whichever unrelated page happens to precede it in browser history.
+      window.history.replaceState({}, '', fallbackPath);
+    } else if (window.history.state?.mazeMallEntry) {
       window.history.replaceState({}, '', fallbackPath);
     }
   }, [portal]);
@@ -1294,7 +1331,7 @@ export default function App() {
                 onChangeConsumerLocation={handleChangeConsumerLocation}
                 onOpenPlanner={() => {
                   if (mallRoute.open) closeMarketplaceMall();
-                  setActiveTab('planner');
+                  selectMainTab('planner');
                 }}
                 onEventsUpdated={setEvents}
                 onAddToTrip={(tripId, item) => {
@@ -2277,7 +2314,7 @@ export default function App() {
 
                     <button
                       type="button"
-                      onClick={() => setActiveTab('finance')}
+                      onClick={() => selectMainTab('finance')}
                       className="rounded-[8px] bg-[#FFFFFF] border border-[#E2E8F0] hover:border-[#0F5132] p-3.5 flex flex-col items-start justify-between gap-2.5 text-left min-h-[96px] transition-colors"
                     >
                       <div className="w-9 h-9 rounded-[6px] bg-[#ECFDF5] border border-[#A7F3D0] text-[#0F5132] flex items-center justify-center shrink-0">
@@ -2295,7 +2332,7 @@ export default function App() {
 
                     <button
                       type="button"
-                      onClick={() => setActiveTab('summary')}
+                      onClick={() => selectMainTab('summary')}
                       className="rounded-[8px] bg-[#FFFFFF] border border-[#E2E8F0] hover:border-[#0F5132] p-3.5 flex flex-col items-start justify-between gap-2.5 text-left min-h-[96px] transition-colors"
                     >
                       <div className="w-9 h-9 rounded-[6px] bg-[#F5F5F4] border border-[#E2E8F0] text-[#0F172A] flex items-center justify-center shrink-0">

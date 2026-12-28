@@ -205,12 +205,41 @@ test('compact local event cards use a reduced vertical footprint', () => {
   assert.ok(events.includes("accent?: 'blue' | 'green' | 'neutral'"));
 });
 
-test('leaving Maze Mall returns through browser history when the Mall entry was pushed', () => {
+test('leaving Maze Mall uses its explicit return route instead of unrelated browser history', () => {
   const app = fs.readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
   assert.ok(app.includes('mallReturnPathRef'));
   assert.ok(app.includes('mazeMallEntry: true'));
-  assert.ok(app.includes('window.history.back()'));
+  assert.ok(app.includes('mazeMallReturnPath: currentPath'));
+  assert.ok(app.includes("window.history.replaceState({}, '', fallbackPath)"));
+  assert.ok(!app.includes('window.history.back()'));
   assert.ok(!app.includes("window.history.pushState({}, '', target);"));
+});
+
+test('Market Prices Back to Explore targets its parent screen explicitly', () => {
+  const market = fs.readFileSync(new URL('../src/components/MarketPricesView.tsx', import.meta.url), 'utf8');
+  assert.ok(market.includes('window.dispatchEvent(new Event(MALL_BACK_EVENT))'));
+  assert.ok(market.includes("setSubTabState('landing')"));
+  assert.ok(!market.includes('window.history.back()'));
+});
+
+
+test('consumer main-tab navigation records and restores explicit Maze tab history', () => {
+  const app = fs.readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+  assert.ok(app.includes('mazeAppTab: activeTab'));
+  assert.ok(app.includes('mazeAppTab: nextTab'));
+  assert.ok(app.includes('const historyTab = historyState?.mazeAppTab'));
+  assert.ok(app.includes('isMainTab(historyTab)'));
+  assert.ok(app.includes('setActiveTab(historyTab)'));
+  assert.ok(app.includes("onClick={() => selectMainTab('finance')}"));
+  assert.ok(app.includes("onClick={() => selectMainTab('summary')}"));
+});
+
+test('closing Downloads replaces its route instead of leaving a stale history entry', () => {
+  const app = fs.readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+  const closeDownloads = app.slice(app.indexOf('const closeDownloads ='), app.indexOf('const openMarketplaceMall ='));
+  assert.ok(closeDownloads.includes('window.history.replaceState('));
+  assert.ok(closeDownloads.includes('mazeAppTab: activeTab'));
+  assert.ok(!closeDownloads.includes('window.history.pushState'));
 });
 
 
