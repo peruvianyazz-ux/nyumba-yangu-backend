@@ -11594,6 +11594,11 @@
       "dairy products"
     ],
     [
+      "shp.dairy-and-eggs",
+      "sw",
+      "maziwa"
+    ],
+    [
       "shp.dairy-and-eggs.fermented-milk-and-yoghurt",
       "en",
       "mala"
@@ -11631,17 +11636,17 @@
     [
       "shp.dairy-and-eggs.fresh-milk",
       "sw",
-      "maziwa"
-    ],
-    [
-      "shp.dairy-and-eggs.fresh-milk",
-      "sw",
       "maziwa fresh"
     ],
     [
       "shp.dairy-and-eggs.long-life-milk",
       "en",
       "long life milk"
+    ],
+    [
+      "shp.dairy-and-eggs.long-life-milk",
+      "en",
+      "UHT long-life milk"
     ],
     [
       "shp.dairy-and-eggs.long-life-milk",
