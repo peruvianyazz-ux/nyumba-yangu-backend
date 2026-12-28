@@ -264,7 +264,7 @@ test('desktop navigation preserves whole words instead of compressing labels int
 test('mobile SKU card follows image-left, name-centre and spacious disclosure-right hierarchy', () => {
   const business = fs.readFileSync(new URL('../src/components/BusinessApp.tsx', import.meta.url), 'utf8');
   assert.ok(business.includes('Mobile SKU header: image left, name centre, generous disclosure control right'));
-  assert.ok(business.includes('className="maze-oled-button inline-flex h-12 w-12 shrink-0'));
+  assert.ok(business.includes('className="maze-oled-button inline-flex h-10 w-10 shrink-0'));
   assert.ok(business.includes('Status, tax and margin badges align to the card edge'));
   assert.ok(business.includes('min-h-10 items-center gap-2 rounded-lg'));
   assert.ok(!business.includes('bg-indigo-50 text-indigo-700 border border-indigo-200'));
