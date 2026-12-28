@@ -222,6 +222,17 @@ test('Market Prices Back to Explore targets its parent screen explicitly', () =>
   assert.ok(!market.includes('window.history.back()'));
 });
 
+
+test('consumer main-tab navigation records and restores explicit Maze tab history', () => {
+  const app = fs.readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+  assert.ok(app.includes('mazeAppTab: activeTab'));
+  assert.ok(app.includes('mazeAppTab: nextTab'));
+  assert.ok(app.includes('isMainTab(historyState?.mazeAppTab)'));
+  assert.ok(app.includes("setActiveTab(historyState.mazeAppTab)"));
+  assert.ok(app.includes("onClick={() => selectMainTab('finance')}"));
+  assert.ok(app.includes("onClick={() => selectMainTab('summary')}"));
+});
+
 test('closing Downloads replaces its route instead of leaving a stale history entry', () => {
   const app = fs.readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
   const closeDownloads = app.slice(app.indexOf('const closeDownloads ='), app.indexOf('const openMarketplaceMall ='));
