@@ -60,3 +60,17 @@ test('seller categoriser reviews existing SKU suggestions in a custom confirmati
   const app = read('../src/components/BusinessApp.tsx');
   assert.match(app, /<ProductCategoriser[\s\S]*?products=\{skus\}/);
 });
+
+
+test('inventory mobile product cards use compact controls, a slightly larger thumbnail and consistent delete targets', () => {
+  const app = read('../src/components/BusinessApp.tsx');
+  assert.match(app, /className="flex w-\[96px\] shrink-0 flex-col items-center gap-1\.5"/);
+  assert.match(app, /size="md"/);
+  assert.match(app, /maze-icon-action inline-flex items-center justify-center/);
+  assert.match(app, /min-h-9 rounded-\[8px\].*px-3 text-\[11px\]/);
+  const rowCategory = read('../src/components/taxonomy/RowCategory.tsx');
+  assert.match(rowCategory, /min-h-9 max-w-full/);
+  const css = read('../src/index.css');
+  assert.match(css, /\.cat-chips button \{[^}]*min-height: 36px/);
+  assert.match(css, /button:has\(> svg\.lucide-trash-2\)/);
+});
