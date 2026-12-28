@@ -13,6 +13,8 @@ function isVisible(element: HTMLElement): boolean {
 export function getVisibleBackLayers(doc: Document = document): HTMLElement[] {
   const layers = Array.from(doc.querySelectorAll<HTMLElement>(BACK_LAYER_SELECTOR)).filter(isVisible);
   return layers.sort((a, b) => {
+    if (a.contains(b)) return -1;
+    if (b.contains(a)) return 1;
     const za = Number.parseInt(window.getComputedStyle(a).zIndex, 10) || 0;
     const zb = Number.parseInt(window.getComputedStyle(b).zIndex, 10) || 0;
     if (za !== zb) return za - zb;
@@ -37,7 +39,8 @@ function isDismissControl(button: HTMLButtonElement): boolean {
 
 export function requestBackDismiss(layer: HTMLElement): boolean {
   const active = document.activeElement;
-  const eventTarget = active instanceof HTMLElement && layer.contains(active) ? active : layer;
+  // Searchable popovers often render their listbox beside the focused input.
+  const eventTarget = active instanceof HTMLElement ? active : layer;
   const escapeEvent = new KeyboardEvent('keydown', {
     key: 'Escape',
     bubbles: true,
