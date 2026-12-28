@@ -1075,3 +1075,32 @@ html[data-maze-theme="dark"] .tx-search input::-webkit-search-cancel-button { fi
   .tx-product-categoriser .tx-search { order: 3; flex-basis: 100%; }
   .tx-aisle-manager .tx-main { padding: 12px !important; }
 }
+
+
+/* Consistent compact icon-only destructive controls across Maze surfaces. */
+@layer components {
+  .maze-icon-action,
+  button:has(> svg.lucide-trash-2),
+  button:has(> svg.lucide-trash) {
+    box-sizing: border-box;
+    width: clamp(2.25rem, 2.5vw, 2.5rem);
+    min-width: clamp(2.25rem, 2.5vw, 2.5rem);
+    height: clamp(2.25rem, 2.5vw, 2.5rem);
+    min-height: clamp(2.25rem, 2.5vw, 2.5rem);
+    padding: 0;
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    line-height: 1;
+    overflow: visible;
+  }
+
+  .maze-icon-action > svg,
+  button:has(> svg.lucide-trash-2) > svg,
+  button:has(> svg.lucide-trash) > svg {
+    width: 1rem;
+    height: 1rem;
+    flex: 0 0 auto;
+  }
+}
