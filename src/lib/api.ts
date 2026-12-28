@@ -1944,6 +1944,8 @@ export const api = {
       payment_method?: string;
       link_url?: string;
       image_url?: string;
+      media_type?: 'image' | 'video';
+      video_url?: string;
       promo_price_kes?: number | null;
       original_price_kes?: number | null;
       promo_badge?: string;
@@ -1964,6 +1966,8 @@ export const api = {
       payment_method?: string;
       link_url?: string;
       image_url?: string;
+      media_type?: 'image' | 'video';
+      video_url?: string;
       promo_price_kes?: number | null;
       original_price_kes?: number | null;
       promo_badge?: string;
@@ -1986,6 +1990,8 @@ export const api = {
       payment_method?: string;
       link_url?: string;
       image_url?: string;
+      media_type?: 'image' | 'video';
+      video_url?: string;
       promo_price_kes?: number | null;
       original_price_kes?: number | null;
       promo_badge?: string;
@@ -2207,8 +2213,6 @@ export const api = {
     requestJson<{ aisle_id: string; saved: boolean; categories: number }>('PUT', '/api/v2/business/taxonomy/aisles', payload, token),
   setProductCategory: (token: string | null, skuIds: string[], categoryId: string | null) =>
     requestJson<{ updated: number }>('PUT', '/api/v2/business/taxonomy/assignments', { sku_ids: skuIds, category_id: categoryId }, token),
-  setProductCategories: (token: string | null, assignments: Array<{ sku_id: string; category_id: string }>) =>
-    requestJson<{ updated: number }>('PUT', '/api/v2/business/taxonomy/assignments', { assignments }, token),
   brands: (token: string | null) => requestJson<BrandList>('GET', '/api/v2/business/brands', undefined, token),
   addBrand: (token: string | null, name: string) =>
     requestJson<{ brand: BusinessBrand }>('POST', '/api/v2/business/brands', { name }, token),

@@ -86,7 +86,7 @@ export const SponsoredAdBanner: React.FC<SponsoredAdBannerProps> = ({
         return (
           <article
             key={ad.id}
-            className={variant === 'feed_row' ? 'flex min-h-[88px] w-full min-w-0 overflow-hidden rounded-[14px] border border-[#E5E5E7] bg-[var(--maze-surface)] dark:border-[#2C2C2E] dark:bg-[#0A0A0A]' : 'flex min-w-[260px] max-w-[340px] flex-1 overflow-hidden rounded-[14px] border border-[#E5E5E7] bg-[var(--maze-surface)] dark:border-[#2C2C2E] dark:bg-[#0A0A0A]'}
+            className={variant === 'feed_row' ? 'flex min-h-[88px] w-full min-w-0 overflow-hidden rounded-[14px] border border-[#F6B26B] bg-[var(--maze-surface)] shadow-sm ring-1 ring-[#FFF1E6] dark:border-[#7C2D12] dark:bg-[#0A0A0A]' : 'flex min-w-[260px] max-w-[340px] flex-1 overflow-hidden rounded-[14px] border border-[#E5E5E7] bg-[var(--maze-surface)] dark:border-[#2C2C2E] dark:bg-[#0A0A0A]'}
           >
             <div className="flex min-w-0 flex-1 flex-col">
               <div className="flex items-center justify-between gap-2 bg-[#FFF1E6] px-2.5 py-1.5 dark:bg-[#3A1D0B]">
@@ -99,9 +99,13 @@ export const SponsoredAdBanner: React.FC<SponsoredAdBannerProps> = ({
                 {location ? <span className="max-w-[110px] truncate text-[9px] text-[#7A7A7E] dark:text-[#B4B4BA]">{location}</span> : null}
               </div>
               <div className={`flex ${variant === 'feed_row' ? 'min-h-[64px]' : 'min-h-[76px]'} min-w-0 flex-1 items-center gap-2.5 p-2.5`}>
-                <div className="h-[58px] w-[58px] shrink-0 overflow-hidden rounded-[8px] bg-[#F0F0F2] dark:bg-[#141414]">
-                  <ProductStudioImage title={ad.title} department={ad.department} imageUrl={ad.image_url} className="h-full w-full bg-transparent p-1" />
-                </div>
+                {ad.media_type === 'video' && ad.video_url ? (
+                  <video src={ad.video_url} poster={resolveRenderableMediaUrl(ad.image_url) || undefined} controls muted playsInline preload="metadata" aria-label={ad.title} onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()} className="h-[58px] w-[112px] shrink-0 rounded-[8px] bg-[#141414] object-cover" />
+                ) : (
+                  <div className="h-[58px] w-[58px] shrink-0 overflow-hidden rounded-[8px] bg-[#F0F0F2] dark:bg-[#141414]">
+                    <ProductStudioImage title={ad.title} department={ad.department} imageUrl={ad.image_url} className="h-full w-full bg-transparent p-1" />
+                  </div>
+                )}
                 <div className="min-w-0 flex-1">
                   <h4 className="line-clamp-1 text-[11px] font-bold text-[#141414] dark:text-white">{ad.title}</h4>
                   <p className="mt-0.5 line-clamp-1 text-[10px] text-[#7A7A7E] dark:text-[#B4B4BA]">{ad.description}</p>
@@ -140,7 +144,9 @@ export const SponsoredAdBanner: React.FC<SponsoredAdBannerProps> = ({
           <article key={ad.id} className="h-full overflow-hidden rounded-[20px] border border-[#E5E5E7] bg-white dark:border-[#2C2C2E] dark:bg-[#0A0A0A]">
             <button type="button" onClick={() => setSelectedAd(ad)} aria-label={`View promotion: ${ad.title}`} className="flex h-full w-full min-w-0 flex-col text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C94F03]">
               <div className="relative aspect-[4/3] w-full overflow-hidden bg-[#F0F0F2] dark:bg-[#141414]">
-                <ProductStudioImage title={ad.title} department={ad.department} imageUrl={ad.image_url} className="h-full w-full bg-transparent p-1" />
+                {ad.media_type === 'video' && ad.video_url ? (
+                  <video src={ad.video_url} poster={resolveRenderableMediaUrl(ad.image_url) || undefined} controls muted playsInline preload="metadata" aria-label={ad.title} onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()} className="h-full w-full bg-[#141414] object-cover" />
+                ) : <ProductStudioImage title={ad.title} department={ad.department} imageUrl={ad.image_url} className="h-full w-full bg-transparent p-1" />}
                 <span className="absolute left-2 top-2 rounded-[4px] bg-[#C94F03] px-1.5 py-0.5 text-[9px] font-bold text-white">{promotionLabel}</span>
               </div>
               <div className="flex min-w-0 flex-1 flex-col gap-1.5 p-2.5">
@@ -256,12 +262,9 @@ export const SponsoredAdBanner: React.FC<SponsoredAdBannerProps> = ({
 
                       <div className="p-3 flex gap-3 items-start">
                         <div className="w-20 h-20 rounded-xl overflow-hidden border border-[var(--maze-border)] bg-[var(--maze-surface-muted)] shrink-0">
-                          <ProductStudioImage
-                            title={`${ad.title} ${ad.description}`}
-                            department={ad.department}
-                            imageUrl={ad.image_url}
-                            className="w-full h-full p-1 bg-[var(--maze-surface)]"
-                          />
+                          {ad.media_type === 'video' && ad.video_url ? (
+                            <video src={ad.video_url} poster={resolveRenderableMediaUrl(ad.image_url) || undefined} controls muted playsInline preload="metadata" aria-label={ad.title} onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()} className="h-full w-full bg-[#141414] object-cover" />
+                          ) : <ProductStudioImage title={`${ad.title} ${ad.description}`} department={ad.department} imageUrl={ad.image_url} className="w-full h-full p-1 bg-[var(--maze-surface)]" />}
                         </div>
                         <div className="min-w-0 flex-1 space-y-1">
                           <h4 className="text-xs sm:text-sm font-bold text-[var(--maze-text)] leading-snug line-clamp-2">
@@ -617,16 +620,15 @@ export const SponsoredAdBanner: React.FC<SponsoredAdBannerProps> = ({
             </div>
 
             <div className="p-5 overflow-y-auto space-y-4 text-sm text-[#111827]">
-              {selectedImg && (
-                <div className="rounded-[8px] overflow-hidden border border-[#E5E7EB] bg-[#F6F6F4]">
-                  <img
-                    src={selectedImg}
-                    alt={selectedAd.title}
-                    className="w-full h-48 sm:h-56 object-cover"
-                    referrerPolicy="no-referrer"
-                  />
+              {selectedAd.media_type === 'video' && selectedAd.video_url ? (
+                <div className="rounded-[8px] overflow-hidden border border-[#F6B26B] bg-[#141414]">
+                  <video src={selectedAd.video_url} poster={selectedImg || undefined} controls muted playsInline preload="metadata" aria-label={selectedAd.title} className="w-full h-48 sm:h-56 object-contain" />
                 </div>
-              )}
+              ) : selectedImg ? (
+                <div className="rounded-[8px] overflow-hidden border border-[#E5E7EB] bg-[#F6F6F4]">
+                  <img src={selectedImg} alt={selectedAd.title} className="w-full h-48 sm:h-56 object-cover" referrerPolicy="no-referrer" />
+                </div>
+              ) : null}
 
               {(() => {
                 const modalSav = computePromoSavings(

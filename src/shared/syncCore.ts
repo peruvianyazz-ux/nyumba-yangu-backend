@@ -1140,6 +1140,8 @@ export function normalizeAd(
     sponsor,
     link_url: cleanHttpUrl(payload.link_url),
     image_url: cleanImageUrl(payload.image_url),
+    media_type: payload.media_type === 'video' && isSafeAdVideoUrl(payload.video_url) ? 'video' : 'image',
+    video_url: payload.media_type === 'video' && isSafeAdVideoUrl(payload.video_url) ? String(payload.video_url).trim() : undefined,
     active,
     owner_uid: typeof payload.owner_uid === 'string' ? payload.owner_uid : undefined,
     owner_username: typeof payload.owner_username === 'string' ? payload.owner_username.slice(0, 60) : undefined,

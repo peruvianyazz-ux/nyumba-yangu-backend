@@ -159,6 +159,8 @@ export interface AdCampaignRecord {
   creative_title: string;
   creative_description?: string | null;
   creative_image_url?: string | null;
+  creative_media_type?: 'image' | 'video';
+  creative_video_url?: string | null;
   cta_label?: string | null;
   cta_url?: string | null;
   priority_score: number;
@@ -271,6 +273,8 @@ export interface SponsoredSlotItem {
   creative_title: string;
   creative_description?: string | null;
   creative_image_url?: string | null;
+  creative_media_type?: 'image' | 'video';
+  creative_video_url?: string | null;
   /** Optional admin-set brand colour (#RRGGBB); banner text colour is computed for contrast. */
   brand_color?: string | null;
   /** Optional admin flag; shows the 'Our Top Brand' label only when true. */

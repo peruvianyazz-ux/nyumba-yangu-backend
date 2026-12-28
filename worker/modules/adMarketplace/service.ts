@@ -906,7 +906,7 @@ export async function recordAdTelemetry(opts: {
     opts.env.DB.prepare(
       `INSERT INTO ad_dedup_buckets (
         bucket_key, campaign_id, event_type, viewer_hash, window_start_sec, hit_count, last_hit_sec, expires_at_sec
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(bucket_key) DO UPDATE SET
         window_start_sec = excluded.window_start_sec,
         hit_count = excluded.hit_count,
@@ -1951,11 +1951,11 @@ export function buildInsertCampaignStmt(
         target_county, target_town, radius_km, target_lat, target_lng, target_vertical,
         target_sku_id, target_service_id, target_event_id, store_slug, shop_name,
         promo_code, discount_pct, original_price_minor, promo_price_minor, promo_badge,
-        creative_title, creative_description, creative_image_url, cta_label, cta_url,
+        creative_title, creative_description, creative_image_url, creative_media_type, creative_video_url, cta_label, cta_url,
         priority_score, impressions_count, valid_clicks_count, bot_filtered_count,
         conversions_count, attributed_revenue_minor, last_served_at, idempotency_key,
         created_by, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .bind(
       c.id,
@@ -1994,6 +1994,8 @@ export function buildInsertCampaignStmt(
       c.creative_title,
       c.creative_description || null,
       c.creative_image_url || null,
+      c.creative_media_type || 'image',
+      c.creative_video_url || null,
       c.cta_label || null,
       c.cta_url || null,
       c.priority_score,

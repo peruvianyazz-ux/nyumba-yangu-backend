@@ -187,6 +187,8 @@ interface AdDbRow {
   description: string;
   link_url: string | null;
   image_url: string | null;
+  media_type: string | null;
+  video_url: string | null;
   status: string;
   active: number;
   promo_price_kes: number | null;
@@ -263,7 +265,7 @@ async function loadLiveAds(db: Env['DB']): Promise<SponsoredAd[]> {
   const res = await db
     .prepare(
       `SELECT id, owner_uid, owner_username, shop_name, county, town,
-              title, description, link_url, image_url, status, active,
+              title, description, link_url, image_url, media_type, video_url, status, active,
               promo_price_kes, original_price_kes, valid_until, department,
               promo_badge, updated
        FROM ads
@@ -286,6 +288,8 @@ async function loadLiveAds(db: Env['DB']): Promise<SponsoredAd[]> {
     sponsor: a.shop_name,
     link_url: a.link_url || '',
     image_url: a.image_url || '',
+    media_type: a.media_type === 'video' && a.video_url ? 'video' : 'image',
+    video_url: a.media_type === 'video' ? a.video_url || undefined : undefined,
     active: Boolean(a.active),
     status: a.status as SponsoredAd['status'],
     promo_price_kes: a.promo_price_kes ?? undefined,

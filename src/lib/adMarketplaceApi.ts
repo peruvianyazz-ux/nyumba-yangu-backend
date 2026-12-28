@@ -252,6 +252,8 @@ export interface CreateAdCampaignInput {
   creative_title: string;
   creative_description?: string | null;
   creative_image_url?: string | null;
+  creative_media_type?: 'image' | 'video';
+  creative_video_url?: string | null;
   cta_label?: string | null;
   cta_url?: string | null;
   priority_score?: number;
