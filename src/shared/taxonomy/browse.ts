@@ -151,6 +151,17 @@ export function rankCategoryCandidates(
     return { category, score, matchedTerms: [...matchedTerms], matchedFields: [...matchedFields] };
   }).filter((candidate) => candidate.score > 0);
 
+  // Do not let a broad parent compete equally with a specific matching child.
+  for (const candidate of scored) {
+    const hasMatchedDescendant = scored.some((other) => {
+      if (other.category.id === candidate.category.id) return false;
+      for (let parent = other.category.parent_id ? byId.get(other.category.parent_id) : undefined; parent; parent = parent.parent_id ? byId.get(parent.parent_id) : undefined) {
+        if (parent.id === candidate.category.id) return true;
+      }
+      return false;
+    });
+    if (hasMatchedDescendant) candidate.score = Math.max(0, candidate.score - 5);
+  }
   scored.sort((a, b) => b.score - a.score || a.category.sort - b.category.sort || a.category.id.localeCompare(b.category.id));
   if (!scored.length) return [];
   const best = scored[0];
