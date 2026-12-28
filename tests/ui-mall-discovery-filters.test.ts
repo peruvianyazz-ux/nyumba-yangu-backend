@@ -236,7 +236,8 @@ test('consumer main-tab navigation records and restores explicit Maze tab histor
 test('closing Downloads replaces its route instead of leaving a stale history entry', () => {
   const app = fs.readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
   const closeDownloads = app.slice(app.indexOf('const closeDownloads ='), app.indexOf('const openMarketplaceMall ='));
-  assert.ok(closeDownloads.includes("window.history.replaceState({}, '', portal === 'vendor' ? '/business' : '/')"));
+  assert.ok(closeDownloads.includes('window.history.replaceState('));
+  assert.ok(closeDownloads.includes('mazeAppTab: activeTab'));
   assert.ok(!closeDownloads.includes('window.history.pushState'));
 });
 

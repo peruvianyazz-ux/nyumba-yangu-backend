@@ -434,7 +434,7 @@ export default function App() {
         portal === 'vendor' ? '/business' : '/'
       );
     }
-  }, [portal]);
+  }, [portal, activeTab]);
 
   const openMarketplaceMall = useCallback((slug: string | null = null, initialTab: 'home' | 'explore' = 'home') => {
     setShowDownloads(false);
