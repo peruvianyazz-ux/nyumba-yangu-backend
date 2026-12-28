@@ -205,12 +205,27 @@ test('compact local event cards use a reduced vertical footprint', () => {
   assert.ok(events.includes("accent?: 'blue' | 'green' | 'neutral'"));
 });
 
-test('leaving Maze Mall returns through browser history when the Mall entry was pushed', () => {
+test('leaving Maze Mall uses its explicit return route instead of unrelated browser history', () => {
   const app = fs.readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
   assert.ok(app.includes('mallReturnPathRef'));
   assert.ok(app.includes('mazeMallEntry: true'));
-  assert.ok(app.includes('window.history.back()'));
+  assert.ok(app.includes('mazeMallReturnPath: currentPath'));
+  assert.ok(app.includes("window.history.replaceState({}, '', fallbackPath)"));
+  assert.ok(!app.includes('window.history.back()'));
   assert.ok(!app.includes("window.history.pushState({}, '', target);"));
+});
+
+test('Market Prices Back to Explore targets its parent screen explicitly', () => {
+  const market = fs.readFileSync(new URL('../src/components/MarketPricesView.tsx', import.meta.url), 'utf8');
+  assert.ok(market.includes("onClick={() => setSubTab('landing')}"));
+  assert.ok(!market.includes('window.history.back()'));
+});
+
+test('closing Downloads replaces its route instead of leaving a stale history entry', () => {
+  const app = fs.readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+  const closeDownloads = app.slice(app.indexOf('const closeDownloads ='), app.indexOf('const openMarketplaceMall ='));
+  assert.ok(closeDownloads.includes("window.history.replaceState({}, '', portal === 'vendor' ? '/business' : '/')"));
+  assert.ok(!closeDownloads.includes('window.history.pushState'));
 });
 
 

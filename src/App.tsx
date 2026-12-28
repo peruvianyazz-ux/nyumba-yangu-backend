@@ -406,7 +406,9 @@ export default function App() {
   const closeDownloads = useCallback(() => {
     setShowDownloads(false);
     if (typeof window !== 'undefined' && isDownloadPath(window.location.pathname)) {
-      window.history.pushState({}, '', portal === 'vendor' ? '/business' : '/');
+      // Replace the Downloads route in place; pushing the destination leaves a
+      // stale Downloads entry that makes the next Back action appear random.
+      window.history.replaceState({}, '', portal === 'vendor' ? '/business' : '/');
     }
   }, [portal]);
 
@@ -420,7 +422,11 @@ export default function App() {
       if (!alreadyInMall) mallReturnPathRef.current = currentPath;
       const targetPath = slug ? `/store/${encodeURIComponent(slug)}` : '/marketplace';
       if (currentPath !== targetPath) {
-        window.history.pushState({ ...(window.history.state || {}), mazeMallEntry: true }, '', targetPath);
+        window.history.pushState(
+          { ...(window.history.state || {}), mazeMallEntry: true, mazeMallReturnPath: currentPath },
+          '',
+          targetPath
+        );
       }
     }
   }, []);
@@ -430,13 +436,19 @@ export default function App() {
       setMallRoute({ open: false, storeSlug: null });
       return;
     }
-    const fallbackPath = mallReturnPathRef.current || (portal === 'vendor' ? '/business' : '/');
+    const stateReturnPath =
+      typeof window.history.state?.mazeMallReturnPath === 'string'
+        ? window.history.state.mazeMallReturnPath
+        : null;
+    const fallbackPath =
+      mallReturnPathRef.current || stateReturnPath || (portal === 'vendor' ? '/business' : '/');
     setMallRoute({ open: false, storeSlug: null });
-    if (window.history.state?.mazeMallEntry && window.history.length > 1) {
-      window.history.back();
-      return;
-    }
+    mallReturnPathRef.current = null;
     if (window.location.pathname !== fallbackPath) {
+      // Closing Mall is an explicit in-app destination, not a request to replay
+      // whichever unrelated page happens to precede it in browser history.
+      window.history.replaceState({}, '', fallbackPath);
+    } else if (window.history.state?.mazeMallEntry) {
       window.history.replaceState({}, '', fallbackPath);
     }
   }, [portal]);
