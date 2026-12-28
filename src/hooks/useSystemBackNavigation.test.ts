@@ -18,6 +18,7 @@ test('the topmost visible dialog or drawer is dismissed before route history', (
   assert.ok(source.includes('getVisibleBackLayers()'));
   assert.ok(source.includes('requestBackDismiss(topmost)'));
   assert.ok(source.includes("key: 'Escape'"));
+  assert.ok(source.includes('!event.isTrusted'));
 });
 
 test('system Back restores the current history position without leaving duplicate entries', () => {
