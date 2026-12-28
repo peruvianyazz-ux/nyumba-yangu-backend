@@ -11594,11 +11594,6 @@
       "dairy products"
     ],
     [
-      "shp.dairy-and-eggs",
-      "en",
-      "milk"
-    ],
-    [
       "shp.dairy-and-eggs.fermented-milk-and-yoghurt",
       "en",
       "mala"
@@ -11617,6 +11612,11 @@
       "shp.dairy-and-eggs.fermented-milk-and-yoghurt",
       "sw",
       "maziwa mala"
+    ],
+    [
+      "shp.dairy-and-eggs.fresh-milk",
+      "en",
+      "milk"
     ],
     [
       "shp.dairy-and-eggs.fresh-milk",
