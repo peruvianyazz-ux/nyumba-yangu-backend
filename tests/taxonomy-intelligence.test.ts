@@ -5,8 +5,8 @@ import {
   normalizeCategoryText,
   rankCategoryCandidates,
   searchCategories,
-  type TaxonomyCategory,
 } from '../src/shared/taxonomy/browse.ts';
+import type { TaxonomyCategory } from '../src/shared/taxonomy/types.ts';
 
 const categories: TaxonomyCategory[] = [
   { id: 'grains', parent_id: null, name: 'Grains and cereals', sort: 1, item_type: null, regulatory_group: null, aliases: ['cereals'] },
