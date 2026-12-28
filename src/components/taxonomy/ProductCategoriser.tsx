@@ -34,6 +34,7 @@ export const ProductCategoriser: React.FC<Props> = ({ token, businessKey, busine
   const [aislesOpen, setAislesOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const [reviewingSuggestions, setReviewingSuggestions] = useState<string[] | null>(null);
 
   const { data } = useCategories(token, businessKey);
   const rankCategory = useMemo(() => createCategoryRanker(data?.categories || []), [data]);
@@ -84,19 +85,10 @@ export const ProductCategoriser: React.FC<Props> = ({ token, businessKey, busine
     }
   };
 
-  // Every suggested change is seller-confirmed; bulk acceptance shows the proposed mapping first.
-  const accept = async (ids: string[]) => {
+  // Bulk suggestions are reviewed in Maze's own dialog; no native confirmation popup.
+  const applySuggestions = async (ids: string[]) => {
     const valid = ids.filter((id) => suggestions.has(id));
     if (!valid.length) return;
-    if (valid.length > 1) {
-      const lines = valid.slice(0, 12).map((id) => {
-        const product = products.find((p) => p.id === id);
-        const candidate = suggestions.get(id)!;
-        return `${product?.name}: ${suggestionLabel(candidate.category, data!.categories)} (${candidate.confidence} confidence)`;
-      });
-      const more = valid.length > 12 ? `\nand ${valid.length - 12} more` : '';
-      if (!window.confirm(`Review these category suggestions before saving?\n\n${lines.join('\n')}${more}`)) return;
-    }
     setBusy(true);
     setMessage('');
     try {
@@ -105,11 +97,19 @@ export const ProductCategoriser: React.FC<Props> = ({ token, businessKey, busine
         category_id: suggestions.get(id)!.category.id,
       })));
       setMessage(`Saved ${valid.length} ${valid.length === 1 ? 'product' : 'products'} in one validated batch. Review any remaining suggestions individually.`);
+      setReviewingSuggestions(null);
     } catch (e) {
       setMessage(e instanceof Error ? e.message : 'Could not save. Check your connection and try again.');
     } finally {
       setBusy(false);
     }
+  };
+
+  const accept = (ids: string[]) => {
+    const valid = ids.filter((id) => suggestions.has(id));
+    if (!valid.length) return;
+    if (valid.length > 1) setReviewingSuggestions(valid);
+    else void applySuggestions(valid);
   };
 
   return createPortal(
@@ -198,6 +198,44 @@ export const ProductCategoriser: React.FC<Props> = ({ token, businessKey, busine
           businessTypeName={businessTypeName}
           onClose={() => setAislesOpen(false)}
         />
+      )}
+      {reviewingSuggestions && (
+        <div className="fixed inset-0 z-[10050] flex items-center justify-center bg-black/45 p-3 sm:p-6" role="dialog" aria-modal="true" aria-label="Review category suggestions">
+          <section className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
+            <header className="flex items-start justify-between gap-3 border-b border-slate-200 px-4 py-3">
+              <div className="min-w-0">
+                <h2 className="text-base font-semibold text-slate-900">Review category suggestions</h2>
+                <p className="mt-1 text-xs text-slate-600">Nothing changes until you confirm. Check the suggested category and its matching evidence.</p>
+              </div>
+              <button type="button" className="tx-icon shrink-0" onClick={() => setReviewingSuggestions(null)} aria-label="Close review">
+                <X className="h-4 w-4" strokeWidth={1.5} />
+              </button>
+            </header>
+            <div className="min-h-0 flex-1 overflow-y-auto divide-y divide-slate-100">
+              {reviewingSuggestions.map((id) => {
+                const product = products.find((item) => item.id === id);
+                const candidate = suggestions.get(id);
+                if (!product || !candidate) return null;
+                return (
+                  <div key={id} className="space-y-1 px-4 py-3">
+                    <p className="text-sm font-semibold text-slate-900">{product.name}</p>
+                    <p className="text-xs text-slate-600">Current: {bySku.get(id)?.name || 'No category'}</p>
+                    <p className="text-sm text-slate-800">Suggested: <strong>{suggestionLabel(candidate.category, data?.categories || [])}</strong></p>
+                    <p className="text-xs text-slate-500">
+                      {candidate.confidence} confidence · matched {candidate.matchedTerms.slice(0, 2).join(', ')} in {candidate.matchedFields.map((field) => MATCH_FIELD_LABELS[field] || field).join(', ')}
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+            <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-200 px-4 py-3">
+              <button type="button" className="tx-button" disabled={busy} onClick={() => setReviewingSuggestions(null)}>Cancel</button>
+              <button type="button" className="tx-button tx-primary" disabled={busy} onClick={() => void applySuggestions(reviewingSuggestions)}>
+                {busy ? 'Saving' : `Confirm ${reviewingSuggestions.length} classifications`}
+              </button>
+            </footer>
+          </section>
+        </div>
       )}
       {choosing && (
         <CategoryBrowser
