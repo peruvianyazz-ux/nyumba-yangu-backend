@@ -153,6 +153,14 @@ export const ProductCategoriser: React.FC<Props> = ({ token, businessKey, busine
                       <span className="text-xs text-slate-600">
                         Suggested: {suggestionLabel(candidate.category, data?.categories || [])}
                         {' · '}{candidate.confidence} confidence
+                        {' · Matched '}{candidate.matchedTerms.slice(0, 2).join(', ')}
+                        {' in '}{candidate.matchedFields.map((field) => ({
+                          name: 'product name',
+                          description: 'description',
+                          specs: 'specifications',
+                          attributes: 'product details',
+                          brand: 'brand',
+                        }[field] || field)).join(', ')}
                       </span>
                       <button type="button" className="tx-button" disabled={busy} onClick={() => void accept([p.id])}>
                         Confirm category
