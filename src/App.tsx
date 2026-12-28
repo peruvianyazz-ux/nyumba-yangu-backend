@@ -117,6 +117,8 @@ import {
   type SyncConflict,
 } from './shared/types.ts';
 
+import { useSystemBackNavigation } from './hooks/useSystemBackNavigation.ts';
+
 type MainTab = 'calendar' | 'purchases' | 'planner' | 'finance' | 'summary' | 'prices' | 'more';
 type PortalKind = 'consumer' | 'vendor';
 
@@ -167,6 +169,8 @@ function canonicalPeerThreadId(uidA: string, uidB: string): string {
 }
 
 export default function App() {
+  // One global back dispatcher covers consumer, business, Mall and nested overlays.
+  useSystemBackNavigation();
   const [booting, setBooting] = useState(true);
   const [showDownloads, setShowDownloads] = useState(() =>
     typeof window !== 'undefined' ? isDownloadPath(window.location.pathname) : false
