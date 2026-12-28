@@ -346,8 +346,9 @@ export default function App() {
       setShowDownloads(isDownloadPath(window.location.pathname));
       setMallRoute(parseMarketplaceRoute());
       const historyState = event.state as { mazeAppTab?: unknown } | null;
-      if (isMainTab(historyState?.mazeAppTab)) {
-        setActiveTab(historyState.mazeAppTab);
+      const historyTab = historyState?.mazeAppTab;
+      if (isMainTab(historyTab)) {
+        setActiveTab(historyTab);
       }
       if (IS_BUSINESS_FLAVOR) {
         setPortal('vendor');

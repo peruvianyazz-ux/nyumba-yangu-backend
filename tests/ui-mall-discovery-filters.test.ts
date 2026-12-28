@@ -227,8 +227,9 @@ test('consumer main-tab navigation records and restores explicit Maze tab histor
   const app = fs.readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
   assert.ok(app.includes('mazeAppTab: activeTab'));
   assert.ok(app.includes('mazeAppTab: nextTab'));
-  assert.ok(app.includes('isMainTab(historyState?.mazeAppTab)'));
-  assert.ok(app.includes("setActiveTab(historyState.mazeAppTab)"));
+  assert.ok(app.includes('const historyTab = historyState?.mazeAppTab'));
+  assert.ok(app.includes('isMainTab(historyTab)'));
+  assert.ok(app.includes('setActiveTab(historyTab)'));
   assert.ok(app.includes("onClick={() => selectMainTab('finance')}"));
   assert.ok(app.includes("onClick={() => selectMainTab('summary')}"));
 });
