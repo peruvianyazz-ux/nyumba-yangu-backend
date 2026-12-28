@@ -7,6 +7,14 @@ import { CategoryChips } from './CategoryChips.tsx';
 import { StoreAisleManager } from './StoreAisleManager.tsx';
 import { useProductCategories } from './useProductCategories.ts';
 
+const MATCH_FIELD_LABELS: Record<string, string> = {
+  name: 'product name',
+  description: 'description',
+  specs: 'specifications',
+  attributes: 'product details',
+  brand: 'brand',
+};
+
 interface Props {
   token: string | null;
   businessKey: string;
@@ -154,13 +162,7 @@ export const ProductCategoriser: React.FC<Props> = ({ token, businessKey, busine
                         Suggested: {suggestionLabel(candidate.category, data?.categories || [])}
                         {' · '}{candidate.confidence} confidence
                         {' · Matched '}{candidate.matchedTerms.slice(0, 2).join(', ')}
-                        {' in '}{candidate.matchedFields.map((field) => ({
-                          name: 'product name',
-                          description: 'description',
-                          specs: 'specifications',
-                          attributes: 'product details',
-                          brand: 'brand',
-                        }[field] || field)).join(', ')}
+                        {' in '}{candidate.matchedFields.map((field) => MATCH_FIELD_LABELS[field] || field).join(', ')}
                       </span>
                       <button type="button" className="tx-button" disabled={busy} onClick={() => void accept([p.id])}>
                         Confirm category
