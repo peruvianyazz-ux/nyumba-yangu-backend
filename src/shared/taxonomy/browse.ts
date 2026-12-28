@@ -156,16 +156,18 @@ export function createCategoryRanker(
         }
         return false;
       });
-      if (hasMatchedDescendant) candidate.score = Math.max(0, candidate.score - 5);
+      if (hasMatchedDescendant) candidate.score = Math.max(0, candidate.score - 8);
     }
     scored.sort((a, b) => b.score - a.score || a.category.sort - b.category.sort || a.category.id.localeCompare(b.category.id));
     if (!scored.length) return [];
     const best = scored[0];
     const second = scored[1];
     const margin = second ? best.score - second.score : best.score;
+    const hasDirectNameEvidence = best.matchedFields.includes('name');
     const confidence: CategoryCandidate['confidence'] =
-      best.score >= 12 && margin >= 4 ? 'high' :
-      best.score >= 8 && margin >= 2 ? 'medium' : 'low';
+      hasDirectNameEvidence && best.score >= 14 ? 'high' :
+      hasDirectNameEvidence && best.score >= 10 ? 'medium' :
+      best.score >= 10 && margin >= 3 ? 'medium' : 'low';
 
     return scored.slice(0, Math.max(1, limit)).map((candidate, index) => ({
       ...candidate,
