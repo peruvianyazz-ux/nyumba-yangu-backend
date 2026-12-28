@@ -217,7 +217,8 @@ test('leaving Maze Mall uses its explicit return route instead of unrelated brow
 
 test('Market Prices Back to Explore targets its parent screen explicitly', () => {
   const market = fs.readFileSync(new URL('../src/components/MarketPricesView.tsx', import.meta.url), 'utf8');
-  assert.ok(market.includes("onClick={() => setSubTab('landing')}"));
+  assert.ok(market.includes('window.dispatchEvent(new Event(MALL_BACK_EVENT))'));
+  assert.ok(market.includes("setSubTabState('landing')"));
   assert.ok(!market.includes('window.history.back()'));
 });
 

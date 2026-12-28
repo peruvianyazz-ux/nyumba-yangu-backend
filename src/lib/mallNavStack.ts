@@ -181,6 +181,7 @@ export function createMallNavStack(
   };
 }
 
+export const MALL_BACK_EVENT = 'maze:mall-back';
 export const MALL_SUBSCREEN_EVENT = 'maze:mall-subscreen';
 export const MALL_RESTORE_SUBTAB_EVENT = 'maze:mall-restore-subtab';
 

@@ -50,6 +50,7 @@ import { useCollapsingHeader } from '../lib/useCollapsingHeader.ts';
 import { useOverscrollStretch } from '../lib/useOverscrollStretch.ts';
 import {
   createMallNavStack,
+  MALL_BACK_EVENT,
   MALL_RESTORE_SUBTAB_EVENT,
   MALL_SUBSCREEN_EVENT,
   windowHistoryAdapter,
@@ -528,6 +529,12 @@ export const MarketplaceMallView: React.FC<MarketplaceMallViewProps> = ({
     if (result.leftMall) { onBack?.(); return; }
     if (result.screen) applyMallNavScreen(result.screen);
   }, [applyMallNavScreen, onBack]);
+
+  useEffect(() => {
+    const onRequestedBack = () => handleMallBack();
+    window.addEventListener(MALL_BACK_EVENT, onRequestedBack);
+    return () => window.removeEventListener(MALL_BACK_EVENT, onRequestedBack);
+  }, [handleMallBack]);
 
   useEffect(() => {
     saveMarketplaceCart(cart);
