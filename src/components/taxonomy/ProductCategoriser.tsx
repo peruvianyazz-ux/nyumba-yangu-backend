@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Search, X } from 'lucide-react';
-import { matchesDepartment, rankCategoryCandidates, suggestionLabel, type CategoryCandidate } from '../../shared/taxonomy/browse.ts';
+import { createCategoryRanker, matchesDepartment, suggestionLabel, type CategoryCandidate } from '../../shared/taxonomy/browse.ts';
 import { CategoryBrowser, useCategories } from './CategoryBrowser.tsx';
 import { CategoryChips } from './CategoryChips.tsx';
 import { StoreAisleManager } from './StoreAisleManager.tsx';
@@ -36,11 +36,11 @@ export const ProductCategoriser: React.FC<Props> = ({ token, businessKey, busine
   const [message, setMessage] = useState('');
 
   const { data } = useCategories(token, businessKey);
+  const rankCategory = useMemo(() => createCategoryRanker(data?.categories || []), [data]);
   const suggestions = useMemo(() => {
-    const categories = data?.categories || [];
     const ranked = new Map<string, CategoryCandidate>();
     for (const product of products) {
-      const best = rankCategoryCandidates(categories, {
+      const best = rankCategory({
         name: product.name,
         brand: product.brand,
         description: product.description,
@@ -52,7 +52,7 @@ export const ProductCategoriser: React.FC<Props> = ({ token, businessKey, busine
       if (best && best.confidence !== 'low' && best.category.id !== current?.category_id) ranked.set(product.id, best);
     }
     return ranked;
-  }, [products, bySku, data]);
+  }, [products, bySku, rankCategory]);
 
   const q = query.trim().toLowerCase();
   const shown = products.filter(
