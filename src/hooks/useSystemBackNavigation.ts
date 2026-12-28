@@ -31,7 +31,7 @@ function isDismissControl(button: HTMLButtonElement): boolean {
   const accessibleLabel = [button.getAttribute('aria-label'), button.getAttribute('title')]
     .filter(Boolean).join(' ').trim();
   if (/\\b(close|dismiss|cancel|back|return)\\b/i.test(accessibleLabel)) return true;
-  const textLabel = (button.textContent || '').replace(/\\s+/g, ' ').trim();
+    const textLabel = (button.textContent || '').replace(/\s+/g, ' ').trim();
   if (/^(close|dismiss|cancel|back|go back|return|back to .+)$/i.test(textLabel)) return true;
   return Boolean(button.querySelector('svg.lucide-x, svg.lucide-arrow-left, svg.lucide-chevron-left'));
 }
