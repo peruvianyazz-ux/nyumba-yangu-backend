@@ -14,12 +14,12 @@ export const RowCategory: React.FC<Props> = ({ current, suggestion, onChoose, on
     <button
       type="button"
       onClick={onChoose}
-      className="min-h-11 rounded-[8px] border border-[var(--maze-border)] bg-[var(--maze-surface)] px-3 text-xs font-semibold text-[var(--maze-text)]"
+      className="inline-flex min-h-9 max-w-full items-center rounded-[8px] border border-[var(--maze-border)] bg-[var(--maze-surface)] px-2.5 text-[11px] font-semibold text-[var(--maze-text)]"
     >
       {current || 'Choose category'}
     </button>
     {!current && suggestion && (
-      <button type="button" onClick={onUseSuggestion} className="min-h-11 px-2 text-xs font-semibold underline text-[var(--maze-text)]">
+      <button type="button" onClick={onUseSuggestion} className="min-h-8 px-2 text-[11px] font-semibold underline text-[var(--maze-text)]">
         Use {suggestion}
       </button>
     )}

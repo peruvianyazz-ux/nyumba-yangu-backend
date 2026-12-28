@@ -64,3 +64,46 @@ test('a business files its products; sales and returns keep the category they we
   assert.equal((await call(env, 'PUT', PATH, 'tok_a', { sku_ids: ['s1', 's2'], category_id: null })).status, 200);
   assert.deepEqual((await call(env, 'GET', PATH, 'tok_a')).json.assignments, []);
 });
+
+
+test('seller can confirm mixed product categories atomically in one batch', async () => {
+  const { sqlite, env } = createTwoBusinessEnv();
+  for (const [uid, token] of [['biz_a', 'tok_a'], ['adm', 'tok_adm']]) seedOwnerBusiness(sqlite, { uid, token });
+  sqlite.prepare("UPDATE users SET admin = 1 WHERE uid = 'adm'").run();
+  sqlite.prepare("UPDATE users SET vendor_profile = ? WHERE uid = 'biz_a'").run(JSON.stringify({ business_type: 'Shopping' }));
+  assert.equal((await call(env, 'POST', '/api/v2/admin/taxonomy/publish', 'tok_adm', {})).status, 200);
+
+  const milk = 'shp.dairy-and-eggs.fresh-milk';
+  const mixed = [
+    { sku_id: 'seller-rice', category_id: RICE },
+    { sku_id: 'seller-milk', category_id: milk },
+  ];
+  assert.equal((await call(env, 'PUT', PATH, undefined, { assignments: mixed })).status, 401);
+  const saved = await call(env, 'PUT', PATH, 'tok_a', { assignments: mixed });
+  assert.equal(saved.status, 200, JSON.stringify(saved.json));
+  assert.equal(saved.json.updated, 2);
+
+  const assignments = await call(env, 'GET', PATH, 'tok_a');
+  assert.deepEqual(
+    assignments.json.assignments.map((row: { sku_id: string; category_id: string }) => [row.sku_id, row.category_id]).sort(),
+    [['seller-milk', milk], ['seller-rice', RICE]]
+  );
+
+  const rejected = await call(env, 'PUT', PATH, 'tok_a', {
+    assignments: [
+      { sku_id: 'should-not-save', category_id: RICE },
+      { sku_id: 'wrong-vertical', category_id: 'phm.prescription-medicines' },
+    ],
+  });
+  assert.equal(rejected.status, 400);
+  const after = await call(env, 'GET', PATH, 'tok_a');
+  assert.equal(after.json.assignments.length, 2, 'invalid mixed batch leaves existing classifications untouched');
+
+  const duplicate = await call(env, 'PUT', PATH, 'tok_a', {
+    assignments: [
+      { sku_id: 'same-product', category_id: RICE },
+      { sku_id: 'same-product', category_id: milk },
+    ],
+  });
+  assert.equal(duplicate.status, 400);
+});

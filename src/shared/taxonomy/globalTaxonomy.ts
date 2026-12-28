@@ -1,11 +1,11 @@
-import data from './globalTaxonomy.v1.json' with { type: 'json' };
+import data from './globalTaxonomy.v3.json' with { type: 'json' };
 import { BUSINESS_VERTICALS } from '../businessVerticals.ts';
 
 /**
  * Maze's standard categories. This file is the source a platform admin publishes into the database.
  * A category ID is permanent: rename the label freely, never change or reuse the ID.
  */
-export const GLOBAL_TAXONOMY_VERSION = 'v2';
+export const GLOBAL_TAXONOMY_VERSION = 'v3';
 
 /** [category_id, parent_id, vertical_id, name, sort_order, item_type_hint, regulatory_group] */
 export type CategoryRow = [string, string | null, string, string, number, string | null, string | null];
@@ -50,7 +50,23 @@ export function validateTaxonomy(tree: typeof GLOBAL_TAXONOMY = GLOBAL_TAXONOMY)
       seen.add(up);
     }
   }
-  for (const [id] of tree.aliases) if (!byId.has(id)) problems.push(`alias for unknown id ${id}`);
+  const aliasOwners = new Map<string, string>();
+  for (const [id, locale, alias] of tree.aliases) {
+    const row = byId.get(id);
+    if (!row) {
+      problems.push(`alias for unknown id ${id}`);
+      continue;
+    }
+    const normalized = normalizeAlias(alias);
+    if (!normalized) {
+      problems.push(`empty alias on ${id}`);
+      continue;
+    }
+    const key = `${row[2]}|${locale.toLowerCase()}|${normalized}`;
+    const owner = aliasOwners.get(key);
+    if (owner && owner !== id) problems.push(`ambiguous alias "${alias}" in ${row[2]} (${locale})`);
+    else aliasOwners.set(key, id);
+  }
   for (const v of verticals) {
     if (!tree.categories.some((r) => r[2] === v)) problems.push(`no categories for ${v}`);
   }

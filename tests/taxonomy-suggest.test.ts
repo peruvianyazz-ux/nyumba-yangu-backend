@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { categorySuggester } from '../src/shared/taxonomy/browse.ts';
+import { categorySuggester, rankCategoryCandidates } from '../src/shared/taxonomy/browse.ts';
 import { GLOBAL_TAXONOMY } from '../src/shared/taxonomy/globalTaxonomy.ts';
 
 const shop = GLOBAL_TAXONOMY.categories
@@ -23,20 +23,19 @@ test('suggests precise product categories and stays quiet when the product is am
 });
 
 test('uses Kenyan and common retail aliases for dairy, snacks and cereals', () => {
-  const suggest = categorySuggester(shop);
-  assert.equal(suggest('Maziwa')?.id, 'shp.dairy-and-eggs');
-  assert.equal(suggest('Brookside Fresh Milk 500ml')?.id, 'shp.dairy-and-eggs.fresh-milk');
-  assert.equal(suggest('UHT milk 1 litre')?.id, 'shp.dairy-and-eggs.long-life-milk');
-  assert.equal(suggest('Maziwa mala 500ml')?.id, 'shp.dairy-and-eggs.fermented-milk-and-yoghurt');
-  assert.equal(suggest('Potato crisps 100g')?.id, 'shp.snacks-and-confectionery.crisps');
-  assert.equal(suggest('Breakfast cereal corn flakes')?.id, 'shp.flour-cereals-and-grains.breakfast-cereals.cornflakes');
+  const best = (value: string) => rankCategoryCandidates(shop, value, 1)[0]?.category.id;
+  assert.equal(best('Maziwa'), 'shp.dairy-and-eggs');
+  assert.equal(best('Brookside Fresh Milk 500ml'), 'shp.dairy-and-eggs.fresh-milk');
+  assert.equal(best('UHT milk 1 litre'), 'shp.dairy-and-eggs.long-life-milk');
+  assert.equal(best('Maziwa mala 500ml'), 'shp.dairy-and-eggs.fermented-milk-and-yoghurt');
+  assert.equal(best('Potato crisps 100g'), 'shp.snacks-and-confectionery.crisps');
+  assert.equal(best('Breakfast cereal corn flakes'), 'shp.flour-cereals-and-grains.breakfast-cereals.cornflakes');
 });
 
 test('uses product description and structured details as supporting signals, not silent assignments', () => {
   const suggest = categorySuggester(shop);
-  assert.equal(
-    suggest({ name: 'Brookside 1L', brand: 'Brookside', description: 'UHT long-life milk' })?.id,
-    'shp.dairy-and-eggs.long-life-milk'
-  );
-  assert.equal(suggest({ name: 'Everyday item', description: 'unclassified general goods' }), null);
+  const supported = rankCategoryCandidates(shop, { name: 'Brookside 1L', brand: 'Brookside', description: 'UHT long-life milk' }, 1)[0];
+  assert.equal(supported?.category.id, 'shp.dairy-and-eggs.long-life-milk');
+  assert.equal(supported?.confidence, 'low', 'description-only evidence remains reviewable, not auto-assignable');
+  assert.equal(categorySuggester(shop)({ name: 'Everyday item', description: 'unclassified general goods' }), null);
 });
