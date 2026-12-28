@@ -45,5 +45,14 @@ export function useProductCategories(token: string | null, businessKey: string) 
     },
     [token]
   );
-  return { bySku, assign };
+  const assignMany = useCallback(
+    async (items: Array<{ sku_id: string; category_id: string }>) => {
+      for (let i = 0; i < items.length; i += 500) {
+        await api.setProductCategories(token, items.slice(i, i + 500));
+      }
+      window.dispatchEvent(new Event(CHANGED));
+    },
+    [token]
+  );
+  return { bySku, assign, assignMany };
 }
