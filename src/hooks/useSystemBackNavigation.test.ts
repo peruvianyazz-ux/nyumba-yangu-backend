@@ -12,6 +12,9 @@ test('system Back is installed once at the application root for both portals', (
 
 test('the topmost visible dialog or drawer is dismissed before route history', () => {
   assert.ok(source.includes('const BACK_LAYER_SELECTOR'));
+  assert.ok(source.includes('[role="menu"]'));
+  assert.ok(source.includes('[role="listbox"]'));
+  assert.ok(source.includes('dialog[open]'));
   assert.ok(source.includes('getVisibleBackLayers()'));
   assert.ok(source.includes('requestBackDismiss(topmost)'));
   assert.ok(source.includes("key: 'Escape'"));
