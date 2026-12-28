@@ -191,8 +191,9 @@ export function rankCategoryCandidates(
 export function categorySuggester(
   list: TaxonomyCategory[]
 ): (product: string | ProductCategorySignals) => TaxonomyCategory | null {
+  const rank = createCategoryRanker(list);
   return (input) => {
-    const best = rankCategoryCandidates(list, input, 1)[0];
+    const best = rank(input, 1)[0];
     return best && best.confidence !== 'low' ? best.category : null;
   };
 }
