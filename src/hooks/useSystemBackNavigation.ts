@@ -2,7 +2,6 @@ import { useEffect } from 'react';
 
 const BACK_LAYER_SELECTOR =
   '[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"], [data-maze-back-layer="true"]';
-const GUARD_KEY = '__mazeSystemBackGuard';
 
 function isVisible(element: HTMLElement): boolean {
   if (!element.isConnected || element.closest('[hidden], [aria-hidden="true"], [inert]')) return false;
@@ -58,60 +57,38 @@ export function requestBackDismiss(layer: HTMLElement): boolean {
 }
 
 /**
- * A single cross-platform Back layer for browser Back, Android/PWA system Back,
- * Escape and keyboard navigation. Each visible modal/drawer receives one
- * same-URL history guard. Closing it from its own UI removes that guard;
- * consuming system Back dismisses only the topmost layer.
+ * Shared Back handling for the consumer and business applications, Mall and
+ * every mounted dialog/drawer. When browser/system Back reaches an open layer,
+ * immediately restore the history position and dismiss only the topmost layer.
+ * This avoids adding persistent sentinel entries that could make later Back
+ * actions skip a real screen.
  */
 export function useSystemBackNavigation(): void {
   useEffect(() => {
-    let guardDepth = 0;
-    let suppressPopState = false;
-    let disposed = false;
-
-    const currentUrl = () =>
-      `${window.location.pathname}${window.location.search}${window.location.hash}`;
-
-    const pushGuard = () => {
-      const state = window.history.state && typeof window.history.state === 'object'
-        ? window.history.state
-        : {};
-      guardDepth += 1;
-      window.history.pushState({ ...state, [GUARD_KEY]: guardDepth }, '', currentUrl());
-    };
-
-    const syncGuards = () => {
-      if (disposed) return;
-      const visibleCount = getVisibleBackLayers().length;
-      if (visibleCount > guardDepth) {
-        while (guardDepth < visibleCount) pushGuard();
-      } else if (visibleCount < guardDepth) {
-        guardDepth -= 1;
-        suppressPopState = true;
-        window.history.back();
-      }
-    };
+    let restoringHistory = false;
+    let restoreTimeout: number | undefined;
 
     const onPopState = () => {
-      if (suppressPopState) {
-        suppressPopState = false;
-        syncGuards();
-        return;
-      }
-      const layers = getVisibleBackLayers();
-      const topmost = layers[layers.length - 1];
-      if (!topmost) {
-        guardDepth = Math.max(0, guardDepth - 1);
+      if (restoringHistory) {
+        restoringHistory = false;
+        if (restoreTimeout !== undefined) window.clearTimeout(restoreTimeout);
+        restoreTimeout = undefined;
         return;
       }
 
-      // The browser/system has already consumed this layer's guard entry.
-      guardDepth = Math.max(0, guardDepth - 1);
-      if (!requestBackDismiss(topmost)) {
-        // A non-dismissible/security-critical surface must not be abandoned.
-        pushGuard();
-      }
-      queueMicrotask(syncGuards);
+      const layers = getVisibleBackLayers();
+      const topmost = layers[layers.length - 1];
+      if (!topmost) return;
+
+      // Back has moved one entry too far. Return to the current screen before
+      // dismissing the overlay, so the next Back still reaches its real parent.
+      restoringHistory = true;
+      window.history.forward();
+      restoreTimeout = window.setTimeout(() => {
+        restoringHistory = false;
+        restoreTimeout = undefined;
+      }, 1000);
+      requestBackDismiss(topmost);
     };
 
     const onKeyDown = (event: KeyboardEvent) => {
@@ -126,23 +103,13 @@ export function useSystemBackNavigation(): void {
       }
     };
 
-    const observer = new MutationObserver(syncGuards);
-    observer.observe(document.documentElement, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ['hidden', 'aria-hidden', 'aria-modal', 'data-maze-back-layer', 'class', 'style'],
-    });
-
     window.addEventListener('popstate', onPopState);
     document.addEventListener('keydown', onKeyDown, true);
-    syncGuards();
 
     return () => {
-      disposed = true;
-      observer.disconnect();
       window.removeEventListener('popstate', onPopState);
       document.removeEventListener('keydown', onKeyDown, true);
+      if (restoreTimeout !== undefined) window.clearTimeout(restoreTimeout);
     };
   }, []);
 }
