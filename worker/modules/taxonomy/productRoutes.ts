@@ -211,9 +211,9 @@ export function registerProductCategoryRoutes(router: ModuleRouter): void {
         env.DB.prepare(
           `INSERT OR REPLACE INTO business_sku_categories
              (business_id, sku_id, business_category_id, is_primary, source, created_at)
-           SELECT ?1, json_extract(value, '$.sku_id'), 'std:' || json_extract(value, '$.category_id'), 1, 'manual', ?3
-             FROM json_each(?4)`
-        ).bind(ctx.business_id, null, now, JSON.stringify(valid)),
+           SELECT ?1, json_extract(value, '$.sku_id'), 'std:' || json_extract(value, '$.category_id'), 1, 'manual', ?2
+             FROM json_each(?3)`
+        ).bind(ctx.business_id, now, JSON.stringify(valid)),
       ]);
       await env.DB.prepare(
         `INSERT INTO kv_store (k, v) VALUES ('vendor:rev', '2')
