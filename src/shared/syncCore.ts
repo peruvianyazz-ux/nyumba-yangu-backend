@@ -1,5 +1,6 @@
 import { DEFAULT_PRODUCTS, defaultProductDicts } from './catalog.ts';
 import { sanitizeProductPhotoDataUrl } from '../lib/imageCompression.ts';
+import { isSafeAdVideoUrl } from './adMarketplace/media.ts';
 import type {
   AdTierId,
   AdTierSpec,
