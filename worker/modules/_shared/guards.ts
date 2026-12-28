@@ -658,6 +658,26 @@ export function requireBusiness(request: Request, env: Env): Promise<BusinessCon
   return resolveBusinessContext(request, env);
 }
 
+/**
+ * Account identity, password, device-session, deletion and personal-vault controls are
+ * reserved to the household account holder or the business owner. Ordinary business
+ * staff keep their operational permissions but cannot administer the owner account.
+ */
+export async function requireAccountOwner(
+  request: Request,
+  env: Env,
+  identity: Pick<SessionIdentity, 'role' | 'admin'>
+): Promise<void> {
+  if (Boolean(identity.admin) || identity.role === 'consumer') return;
+  if (identity.role !== 'vendor') {
+    throw new GuardError(403, 'ACCOUNT_OWNER_REQUIRED', 'Only the account owner can change account security settings.');
+  }
+  const ctx = await requireBusiness(request, env);
+  if (ctx.role !== 'owner') {
+    throw new GuardError(403, 'ACCOUNT_OWNER_REQUIRED', 'Only the business owner can change account security settings.');
+  }
+}
+
 async function resolveBusinessContext(
   request: Request,
   env: Env

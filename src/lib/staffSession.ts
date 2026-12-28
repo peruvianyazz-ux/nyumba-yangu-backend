@@ -1,10 +1,11 @@
-// Holds the short-lived staff token the server issues after a cashier PIN (or an owner "lock to cashier").
+// Holds the short-lived staff token the server issues after a staff company ID/password sign-in (including the owner).
 // Kept in sessionStorage (this tab only, gone when the tab closes) so a page reload while the till is
 // locked keeps working. The token is bound to the owner's login session on the server and only ever
 // carries that staff member's own permissions.
 
 const KEY_PREFIX = 'maze_staff_token_';
-let memory: { uid: string; token: string } | null = null;
+const ROLE_KEY_PREFIX = 'maze_staff_role_';
+let memory: { uid: string; token: string; role?: string } | null = null;
 
 export const STAFF_TOKEN_INVALID_EVENT = 'maze:staff-token-invalid';
 
@@ -16,14 +17,16 @@ function storage(): Storage | null {
   }
 }
 
-export function setStaffToken(uid: string, token: string | null): void {
+export function setStaffToken(uid: string, token: string | null, role?: string): void {
   if (!token) {
     clearStaffToken(uid);
     return;
   }
-  memory = { uid, token };
+  memory = { uid, token, ...(role ? { role } : {}) };
   try {
-    storage()?.setItem(`${KEY_PREFIX}${uid}`, token);
+    const st = storage();
+    st?.setItem(`${KEY_PREFIX}${uid}`, token);
+    if (role) st?.setItem(`${ROLE_KEY_PREFIX}${uid}`, role);
   } catch {
     // storage blocked: the in-memory copy still works for this page load
   }
@@ -36,14 +39,25 @@ export function clearStaffToken(uid?: string): void {
   try {
     if (uid) {
       st.removeItem(`${KEY_PREFIX}${uid}`);
+      st.removeItem(`${ROLE_KEY_PREFIX}${uid}`);
       return;
     }
     for (let i = st.length - 1; i >= 0; i -= 1) {
       const k = st.key(i);
-      if (k && k.startsWith(KEY_PREFIX)) st.removeItem(k);
+      if (k && (k.startsWith(KEY_PREFIX) || k.startsWith(ROLE_KEY_PREFIX))) st.removeItem(k);
     }
   } catch {
     // ignore
+  }
+}
+
+/** Returns the server-issued role captured at company sign-in; used only to shape the UI. */
+export function loadStaffRole(uid: string): string | null {
+  if (memory?.uid === uid && memory.role) return memory.role;
+  try {
+    return storage()?.getItem(`${ROLE_KEY_PREFIX}${uid}`) || null;
+  } catch {
+    return null;
   }
 }
 

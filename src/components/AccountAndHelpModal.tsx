@@ -3,6 +3,7 @@ import { PasswordInput } from './ui/PasswordInput.tsx';
 import {
   AlertTriangle,
   BookOpen,
+  ChevronDown,
   Download,
   Eye,
   FileText,
@@ -55,6 +56,7 @@ import {
   listAllVerticalDocGuides,
 } from '../shared/appDocumentation.ts';
 import { validateUsernamePolicy } from '../shared/usernamePolicy.ts';
+import { canManageSensitiveAccountSettings } from './business/roleSignInModel.ts';
 
 function resolveVerticalDocId(raw?: string | null): BusinessVerticalId {
   if (raw && BUSINESS_VERTICALS.some((v) => v.id === raw)) {
@@ -76,6 +78,8 @@ interface AccountAndHelpModalProps {
   initialTab?: 'account' | 'help' | 'admin';
   onClose: () => void;
   session: SessionInfo;
+  /** Role captured from the verified company sign-in; null means unknown and is denied by default. */
+  staffRole?: string | null;
   lastSynced: string | null;
   pendingCount: number;
   syncing: boolean;
@@ -110,6 +114,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
   initialTab = 'account',
   onClose,
   session,
+  staffRole = null,
   lastSynced,
   pendingCount,
   syncing,
@@ -171,6 +176,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
 
   const hasLocalPassword = session.has_local_password !== false;
   const hasVault = Boolean(session.vault_envelope);
+  const canManageSensitiveSettings = canManageSensitiveAccountSettings(session.role, session.admin, staffRole);
 
   const activeVerticalDoc = useMemo(
     () => BUSINESS_VERTICAL_GUIDES[selectedVerticalDoc] || BUSINESS_VERTICAL_GUIDES.Shopping,
@@ -217,7 +223,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
   }, [open, initialTab, session.username, session.vendor_profile?.business_type]);
 
   useEffect(() => {
-    if (open && tab === 'account' && session.token) {
+    if (open && tab === 'account' && session.token && canManageSensitiveSettings) {
       setLoadingSessions(true);
       api
         .listSessions(session.token)
@@ -229,7 +235,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
         .then((res) => setEncryptedFiles(res.files || []))
         .catch(() => setEncryptedFiles([]));
     }
-  }, [open, tab, session.token]);
+  }, [open, tab, session.token, canManageSensitiveSettings]);
 
   if (!open) return null;
 
@@ -252,6 +258,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
 
   const handleRename = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canManageSensitiveSettings) return;
     setFeedback(null);
     const check = validateUsernamePolicy(newUsername, { allowAdminOwned: Boolean(session.admin) });
     if (!check.ok) {
@@ -273,6 +280,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
   };
 
   const handleVisibilityToggle = async () => {
+    if (!canManageSensitiveSettings) return;
     setFeedback(null);
     setBusy(true);
     try {
@@ -418,6 +426,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
 
   const handlePasswordChange = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canManageSensitiveSettings) return;
     setFeedback(null);
     if (newPass.length < 8) {
       setFeedback({ type: 'err', text: 'New password must be at least 8 characters' });
@@ -449,6 +458,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
 
   const handleEnableE2EE = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canManageSensitiveSettings) return;
     if (!onEnableEncryption) return;
     setFeedback(null);
     if (e2eePassphrase.length < 8) {
@@ -477,6 +487,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
 
   const handleDisableE2EE = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canManageSensitiveSettings) return;
     if (!onDisableEncryption) return;
     setFeedback(null);
     if (!vaultDek) {
@@ -515,6 +526,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
 
   const handleDeleteAccount = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canManageSensitiveSettings) return;
     setFeedback(null);
     if (!hasLocalPassword && deletePass.trim().toUpperCase() !== 'DELETE') {
       setFeedback({ type: 'err', text: 'Type DELETE to permanently remove your account.' });
@@ -720,8 +732,9 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                 </div>
               )}
 
-              {/* Visibility Toggle Switch */}
-              <div className="p-4 rounded-2xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#0A0A0A] flex items-center justify-between gap-4">
+{/* Visibility Toggle Switch */}
+{canManageSensitiveSettings && (
+<div className="p-4 rounded-2xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#0A0A0A] flex items-center justify-between gap-4">
                 <div className="min-w-0">
                   <h4 className="text-sm font-bold text-[#141414] dark:text-white flex items-center gap-1.5">
                     <Eye className="w-4 h-4 text-[#141414] dark:text-white shrink-0" />
@@ -753,11 +766,14 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                 </button>
               </div>
 
-              {/* Collapsed Section 1: Appearance & Language */}
+              )}
+
+                            {/* Collapsed Section 1: Appearance & Language */}
               <UiPreferencesPanel />
 
-              {/* Collapsed Section 2: Combined Username & Password */}
-              <details className="rounded-2xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#0A0A0A] group">
+{/* Collapsed Section 2: Combined Username & Password */}
+{canManageSensitiveSettings && (
+<details className="rounded-2xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#0A0A0A] group">
                 <summary className="flex cursor-pointer list-none items-center justify-between gap-3 p-4 text-sm font-bold text-[#141414] dark:text-white [&::-webkit-details-marker]:hidden">
                   <span className="flex items-center gap-2">
                     <KeyRound className="w-4 h-4 shrink-0" />
@@ -765,8 +781,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                   </span>
                   <span className="flex items-center gap-2 text-xs font-medium text-[#7A7A7E] dark:text-[#B4B4BA]">
                     <span className="group-open:hidden">@{session.username}</span>
-                    <span className="text-sm font-semibold group-open:hidden">+</span>
-                    <span className="hidden text-sm font-semibold group-open:inline">−</span>
+                    <ChevronDown aria-hidden="true" className="h-4 w-4 transition-transform duration-200 group-open:rotate-180" />
                   </span>
                 </summary>
                 <div className="border-t border-[#E5E5E7] dark:border-[#2C2C2E] p-4 space-y-4">
@@ -849,16 +864,18 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                 </div>
               </details>
 
+              )}
+
               {/* Collapsed Section 3: Signed-in Devices */}
-              <details className="rounded-2xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#0A0A0A] group">
+{canManageSensitiveSettings && (
+<details className="rounded-2xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#0A0A0A] group">
                 <summary className="flex cursor-pointer list-none items-center justify-between gap-3 p-4 text-sm font-bold text-[#141414] dark:text-white [&::-webkit-details-marker]:hidden">
                   <span className="flex items-center gap-2">
                     <Laptop className="w-4 h-4 shrink-0" />
                     <span>Signed-in devices ({activeSessions.length})</span>
                   </span>
                   <span className="flex items-center gap-2 text-xs font-medium text-[#7A7A7E] dark:text-[#B4B4BA]">
-                    <span className="text-sm font-semibold group-open:hidden">+</span>
-                    <span className="hidden text-sm font-semibold group-open:inline">−</span>
+                    <ChevronDown aria-hidden="true" className="h-4 w-4 transition-transform duration-200 group-open:rotate-180" />
                   </span>
                 </summary>
                 <div className="border-t border-[#E5E5E7] dark:border-[#2C2C2E] p-4 space-y-3">
@@ -908,8 +925,11 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                 </div>
               </details>
 
+              )}
+
               {/* Collapsed Section 4: Encryption & Sync Mode */}
-              <details className="rounded-2xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#0A0A0A] group">
+{canManageSensitiveSettings && (
+<details className="rounded-2xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-white dark:bg-[#0A0A0A] group">
                 <summary className="flex cursor-pointer list-none items-center justify-between gap-3 p-4 text-sm font-bold text-[#141414] dark:text-white [&::-webkit-details-marker]:hidden">
                   <span className="flex items-center gap-2">
                     <Lock className="w-4 h-4 shrink-0" />
@@ -919,8 +939,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                     <span className="group-open:hidden">
                       {hasVault ? 'E2EE' : 'Standard'}
                     </span>
-                    <span className="text-sm font-semibold group-open:hidden">+</span>
-                    <span className="hidden text-sm font-semibold group-open:inline">−</span>
+                    <ChevronDown aria-hidden="true" className="h-4 w-4 transition-transform duration-200 group-open:rotate-180" />
                   </span>
                 </summary>
                 <div className="border-t border-[#E5E5E7] dark:border-[#2C2C2E] p-4 space-y-3 bg-[#F8F8F8] dark:bg-[#141414] rounded-b-2xl">
@@ -1161,8 +1180,11 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                 </div>
               </details>
 
+              )}
+
               {/* Danger Zone */}
-              <div className="p-4 rounded-xl border border-red-200 dark:border-[#881337] bg-red-50/40 dark:bg-[#4C0519]/40 space-y-3">
+{canManageSensitiveSettings && (
+<div className="p-4 rounded-xl border border-red-200 dark:border-[#881337] bg-red-50/40 dark:bg-[#4C0519]/40 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h4 className="text-sm font-bold text-[#D92B2B] dark:text-[#FDA4AF]">
@@ -1220,7 +1242,9 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                   </form>
                 )}
               </div>
-            </>
+              )}
+
+                          </>
           )}
 
           {tab === 'help' && (

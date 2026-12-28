@@ -5,17 +5,43 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { t, UI_VOCABULARY_EN } from '../../lib/i18n.ts';
 import {
   COMPANY_ID_PATTERN,
+  canManageSensitiveAccountSettings,
   companyLoginMessageKey,
+  formatCompanyIdInput,
   shouldLockToCounter,
   validateCompanyLogin,
 } from './roleSignInModel.ts';
 import { RoleSignInForm, storeCounterLock } from './RoleSignInPanel.tsx';
 import { StaffDeviceGate } from './StaffDeviceGate.tsx';
+import { AccountAndHelpModal } from '../AccountAndHelpModal.tsx';
+import { clearStaffToken, loadStaffRole, setStaffToken } from '../../lib/staffSession.ts';
 import { StaffManagerModal } from '../BusinessModals.tsx';
 import { publicTitle, safeColour, visibleSections } from './publicBusinessModel.ts';
 import { PublicBusinessView } from './PublicBusinessView.tsx';
 import { ProfilePageEditor } from './ProfilePageEditor.tsx';
 import { toEditorState, toSaveBody, toggle, type ProfileEditorState } from './profilePageModel.ts';
+
+describe('company ID input formatting', () => {
+  it('inserts the separator after the three-letter role code while typing or pasting', () => {
+    assert.equal(formatCompanyIdInput('c'), 'C');
+    assert.equal(formatCompanyIdInput('cas'), 'CAS');
+    assert.equal(formatCompanyIdInput('casp'), 'CAS-P');
+    assert.equal(formatCompanyIdInput('cas-p34'), 'CAS-P34');
+    assert.equal(formatCompanyIdInput('CASP34'), 'CAS-P34');
+    assert.equal(formatCompanyIdInput('cas-p0o1i'), 'CAS-P');
+  });
+});
+
+describe('sensitive account settings access', () => {
+  it('allows household account holders and platform admins, but denies non-owner business staff and unknown roles', () => {
+    assert.equal(canManageSensitiveAccountSettings('consumer', false, null), true);
+    assert.equal(canManageSensitiveAccountSettings('vendor', true, 'cashier'), true);
+    assert.equal(canManageSensitiveAccountSettings('vendor', false, 'owner'), true);
+    for (const role of ['cashier', 'sales_attendant', 'accountant', 'auditor', 'manager', null, undefined]) {
+      assert.equal(canManageSensitiveAccountSettings('vendor', false, role), false, String(role));
+    }
+  });
+});
 
 describe('validateCompanyLogin', () => {
   it('asks for a company ID in the XXX-XXX shape and a password', () => {
@@ -78,10 +104,16 @@ describe('counter lock after staff sign-in', () => {
       removeItem: (k: string) => { store.delete(k); },
     };
     try {
+      setStaffToken('owner-1', 'staff-token', 'cashier');
+      assert.equal(loadStaffRole('owner-1'), 'cashier');
       storeCounterLock('owner-1', { id: 'st-1', name: 'Wanjiru', role: 'cashier' }, 'cashier');
       assert.deepEqual(JSON.parse(store.get('maze_cashier_owner-1') || 'null'), { id: 'st-1', name: 'Wanjiru', role: 'cashier' });
       storeCounterLock('owner-1', { id: 'st-2', name: 'Otieno', role: 'manager' }, 'manager');
       assert.equal(store.has('maze_cashier_owner-1'), false);
+      setStaffToken('owner-1', 'owner-token', 'owner');
+      assert.equal(loadStaffRole('owner-1'), 'owner');
+      clearStaffToken('owner-1');
+      assert.equal(loadStaffRole('owner-1'), null);
     } finally {
       delete (globalThis as { sessionStorage?: unknown }).sessionStorage;
     }
@@ -211,5 +243,51 @@ describe('profile page editor', () => {
     assert.deepEqual(toggle(before, 'hours'), ['about', 'hours']);
     assert.deepEqual(toggle(before, 'about'), []);
     assert.deepEqual(before, ['about']);
+  });
+});
+
+
+describe('account settings role visibility', () => {
+  const common = {
+    open: true,
+    initialTab: 'account' as const,
+    onClose() {},
+    lastSynced: null,
+    pendingCount: 0,
+    syncing: false,
+    conflicts: [],
+    policies: {} as never,
+    onSyncNow: async () => {},
+    onResolveConflict() {},
+    onRenameUsername: async () => {},
+    onToggleMessageVisibility: async () => {},
+    onChangePassword: async () => {},
+    onDeleteAccount: async () => {},
+    onSignOut: async () => {},
+    onSavePolicies: async () => {},
+  };
+
+  it('does not render account security controls for a sales attendant', () => {
+    const html = renderToStaticMarkup(h(AccountAndHelpModal, {
+      ...common,
+      session: { token: 't', username: 'staff', uid: 'u', admin: false, role: 'vendor', msg_visible: true } as never,
+      staffRole: 'cashier',
+    }));
+    for (const label of ['Visibility', 'Username & Password', 'Signed-in devices', 'Encryption & Sync Mode', 'Delete Account']) {
+      assert.doesNotMatch(html, new RegExp(label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+    }
+    assert.match(html, /Appearance/);
+    assert.match(html, /Help &amp; Legal/);
+  });
+
+  it('renders owner account controls for the business owner', () => {
+    const html = renderToStaticMarkup(h(AccountAndHelpModal, {
+      ...common,
+      session: { token: 't', username: 'owner', uid: 'u', admin: false, role: 'vendor', msg_visible: true } as never,
+      staffRole: 'owner',
+    }));
+    for (const label of ['Visibility', 'Username &amp; Password', 'Signed-in devices', 'Encryption &amp; Sync Mode', 'Delete Account']) {
+      assert.ok(html.includes(label), label);
+    }
   });
 });

@@ -270,6 +270,42 @@ test('the owner is not refused the sensitive legacy routes by the permission gat
   }
 });
 
+
+const ACCOUNT_SECURITY: Array<['GET' | 'POST', string, Record<string, unknown> | undefined]> = [
+  ['POST', '/api/change-password', { current_password: 'wrong', new_password: 'new-password-123' }],
+  ['POST', '/api/username', { new_username: 'changed_owner_name' }],
+  ['POST', '/api/profile/settings', { msg_visible: false }],
+  ['GET', '/api/sessions', undefined],
+  ['POST', '/api/sessions/revoke', { id: 'other-session' }],
+  ['POST', '/api/account/delete', { password: 'wrong' }],
+  ['POST', '/api/vault/envelope', {}],
+  ['POST', '/api/vault/disable', { confirm: 'DISABLE' }],
+  ['POST', '/api/vault/pull', {}],
+  ['POST', '/api/vault/push', { vault_ciphertext: 'ciphertext', expected_version: 0 }],
+  ['GET', '/api/vault/files', undefined],
+];
+
+test('business staff cannot access owner account security, device, deletion or E2EE endpoints', async () => {
+  const { env, sqlite } = setup();
+  seedScopedStaff(sqlite, { businessId: LP_UID, staffId: 'stf_lp_manager', name: 'Manager', role: 'manager', scopeType: 'business', scopeId: LP_UID });
+  for (const staffId of ['stf_lp_cashier', 'stf_lp_manager']) {
+    for (const [method, path, body] of ACCOUNT_SECURITY) {
+      const res = await reqJson(env, { method, path, token: LP_TOKEN, staffId, body });
+      assert.equal(
+        res.status,
+        403,
+        `${staffId} must be denied ${method} ${path}, got ${res.status}: ${JSON.stringify(res.json)}`
+      );
+      assert.ok(
+        JSON.stringify(res.json).includes('ACCOUNT_OWNER_REQUIRED') ||
+          JSON.stringify(res.json).includes('account owner') ||
+          JSON.stringify(res.json).includes('business owner'),
+        `${method} ${path} should explain the owner-only restriction: ${JSON.stringify(res.json)}`
+      );
+    }
+  }
+});
+
 test('branch-scoped role permissions are returned for accessible UI workspaces', async () => {
   const { env, sqlite } = setup();
   seedScopedStaff(sqlite, {
@@ -330,7 +366,8 @@ test('shop profile saves need branches.manage for signed-in staff; the owner is 
     }
   }
   assert.equal(profile(), before);
-  assert.equal((await save('stf_lp_cashier', { msg_visible: true })).status, 200);
+  assert.equal((await save('stf_lp_cashier', { msg_visible: true })).status, 403, 'cashiers cannot change account visibility');
+  assert.equal((await save(undefined, { msg_visible: true })).status, 200, 'the owner can change account visibility');
 
   for (const staffId of ['stf_lp_manager', undefined]) {
     const res = await save(staffId, { vendor_profile: { ...JSON.parse(before || '{}'), shop_name: 'Renamed shop', county: 'Nairobi', town: 'Westlands', exact_location: 'Synthetic test street' } });

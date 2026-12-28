@@ -3,6 +3,7 @@ import type { SessionInfo } from '../../shared/types.ts';
 import { normalizeBusinessVerticalId, verticalBackgroundImage } from '../../shared/businessVerticals.ts';
 import { api, ApiHttpError } from '../../lib/api.ts';
 import { setStaffToken } from '../../lib/staffSession.ts';
+import { storeCounterLock } from './RoleSignInPanel.tsx';
 import { t } from '../../lib/i18n.ts';
 import { CompanyBrandBanner, useCompanyBranding } from './CompanyBrand.tsx';
 import { brandCssVars } from '../../shared/orgRegistry/branding.ts';
@@ -43,7 +44,8 @@ export const StaffDeviceGate: React.FC<StaffDeviceGateProps> = ({ session, onSig
     setContinueError('');
     try {
       const res = await api.companyLogin(session.token, { company_id: pending.companyId, password: pending.password });
-      setStaffToken(session.uid, res.staff_token);
+      setStaffToken(session.uid, res.staff_token, res.role);
+      storeCounterLock(session.uid, res.staff, res.role);
       onSignedIn();
     } catch {
       setContinueError('Sign in with your company ID and password to continue.');
