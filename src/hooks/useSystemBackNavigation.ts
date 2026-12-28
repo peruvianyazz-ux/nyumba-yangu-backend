@@ -39,12 +39,13 @@ function isDismissControl(button: HTMLButtonElement): boolean {
 export function requestBackDismiss(layer: HTMLElement): boolean {
   const active = document.activeElement;
   const eventTarget = active instanceof HTMLElement && layer.contains(active) ? active : layer;
-  eventTarget.dispatchEvent(new KeyboardEvent('keydown', {
+  const escapeEvent = new KeyboardEvent('keydown', {
     key: 'Escape',
     bubbles: true,
     cancelable: true,
-  }));
-  if (!layer.isConnected || !isVisible(layer)) return true;
+  });
+  eventTarget.dispatchEvent(escapeEvent);
+  if (!layer.isConnected || !isVisible(layer) || escapeEvent.defaultPrevented) return true;
 
   const buttons = Array.from(layer.querySelectorAll<HTMLButtonElement>('button'));
   const dismiss = buttons.find((button) => button.hasAttribute('data-maze-back-dismiss')) ??
