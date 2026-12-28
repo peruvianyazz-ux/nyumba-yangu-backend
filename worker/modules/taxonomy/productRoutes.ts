@@ -155,7 +155,72 @@ export function registerProductCategoryRoutes(router: ModuleRouter): void {
   router.put('/api/v2/business/taxonomy/assignments', async ({ request, env }) => {
     const ctx = await requireBusiness(request, env);
     requirePermission(ctx, 'inventory.adjust');
-    const body = (await request.json().catch(() => ({}))) as { sku_ids?: unknown; category_id?: unknown };
+    const body = (await request.json().catch(() => ({}))) as {
+      sku_ids?: unknown;
+      category_id?: unknown;
+      assignments?: unknown;
+    };
+    if (Array.isArray(body.assignments)) {
+      const raw = body.assignments as unknown[];
+      const assignments = raw.map((item) => {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
+        const row = item as Record<string, unknown>;
+        const sku_id = String(row.sku_id ?? '').trim();
+        const category_id = String(row.category_id ?? '').trim();
+        return sku_id && sku_id.length <= 80 && category_id && category_id.length <= 160
+          ? { sku_id, category_id }
+          : null;
+      });
+      if (!raw.length || raw.length > MAX_PRODUCTS || assignments.some((item) => !item)) {
+        throw new GuardError(400, 'INVALID_PRODUCTS', `Choose between 1 and ${MAX_PRODUCTS} valid product-category pairs.`);
+      }
+      const valid = assignments as Array<{ sku_id: string; category_id: string }>;
+      if (new Set(valid.map((item) => item.sku_id)).size !== valid.length) {
+        throw new GuardError(400, 'DUPLICATE_PRODUCTS', 'Each product can appear only once in a category update.');
+      }
+      const vertical = await businessVertical(env, ctx.business_id);
+      const categoryIds = [...new Set(valid.map((item) => item.category_id))];
+      const categoryJson = JSON.stringify(categoryIds);
+      const found = await env.DB.prepare(
+        `SELECT r.category_id
+           FROM taxonomy_category_revisions r
+          WHERE r.taxonomy_version_id = (${PUBLISHED}) AND r.vertical_id = ? AND r.is_selectable = 1
+            AND r.category_id IN (SELECT value FROM json_each(?))`
+      ).bind(vertical, categoryJson).all<{ category_id: string }>();
+      if ((found.results || []).length !== categoryIds.length) {
+        throw new GuardError(400, 'UNKNOWN_CATEGORY', 'One or more suggested categories are not available for your business type.');
+      }
+      const now = new Date().toISOString();
+      await env.DB.batch!([
+        env.DB.prepare(
+          `INSERT OR IGNORE INTO business_categories
+             (business_id, business_category_id, global_category_id, department_id, created_at)
+           SELECT ?1, 'std:' || r.category_id, r.category_id, COALESCE(g.category_id, p.category_id, r.category_id), ?3
+             FROM taxonomy_category_revisions r
+             LEFT JOIN taxonomy_category_revisions p
+               ON p.taxonomy_version_id = r.taxonomy_version_id AND p.category_id = r.parent_category_id
+             LEFT JOIN taxonomy_category_revisions g
+               ON g.taxonomy_version_id = r.taxonomy_version_id AND g.category_id = p.parent_category_id
+            WHERE r.taxonomy_version_id = (${PUBLISHED}) AND r.vertical_id = ?2 AND r.is_selectable = 1
+              AND r.category_id IN (SELECT value FROM json_each(?4))`
+        ).bind(ctx.business_id, vertical, now, categoryJson),
+        env.DB.prepare(
+          `DELETE FROM business_sku_categories
+            WHERE business_id = ? AND sku_id IN (SELECT json_extract(value, '$.sku_id') FROM json_each(?)) AND is_primary = 1`
+        ).bind(ctx.business_id, JSON.stringify(valid)),
+        env.DB.prepare(
+          `INSERT OR REPLACE INTO business_sku_categories
+             (business_id, sku_id, business_category_id, is_primary, source, created_at)
+           SELECT ?1, json_extract(value, '$.sku_id'), 'std:' || json_extract(value, '$.category_id'), 1, 'manual', ?3
+             FROM json_each(?4)`
+        ).bind(ctx.business_id, null, now, JSON.stringify(valid)),
+      ]);
+      await env.DB.prepare(
+        `INSERT INTO kv_store (k, v) VALUES ('vendor:rev', '2')
+         ON CONFLICT(k) DO UPDATE SET v = CAST(CAST(v AS INTEGER) + 1 AS TEXT)`
+      ).run();
+      return jsonResponse({ updated: valid.length });
+    }
     const skuIds = Array.isArray(body.sku_ids)
       ? [...new Set(body.sku_ids.map((v) => String(v ?? '').trim()).filter((v) => v && v.length <= 80))]
       : [];
