@@ -1322,6 +1322,22 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
   });
   seedScopedStaff(sqlite, {
     businessId: bizA,
+    staffId: 'stf_a_hr',
+    name: 'Alpha HR',
+    role: 'hr_manager',
+    scopeType: 'business',
+    scopeId: bizA,
+  });
+  seedScopedStaff(sqlite, {
+    businessId: bizA,
+    staffId: 'stf_a_hr_west',
+    name: 'Alpha West HR',
+    role: 'hr_manager',
+    scopeType: 'branch',
+    scopeId: 'br_west',
+  });
+  seedScopedStaff(sqlite, {
+    businessId: bizA,
     staffId: 'stf_a_acc',
     name: 'Alpha Acc',
     role: 'accountant',
@@ -1341,6 +1357,14 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
     staffId: 'stf_b_mgr',
     name: 'Beta Mgr',
     role: 'manager',
+    scopeType: 'business',
+    scopeId: bizB,
+  });
+  seedScopedStaff(sqlite, {
+    businessId: bizB,
+    staffId: 'stf_b_hr',
+    name: 'Beta HR',
+    role: 'hr_manager',
     scopeType: 'business',
     scopeId: bizB,
   });
@@ -1560,7 +1584,7 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
     method: 'POST',
     path: '/api/v2/payroll/pay-changes',
     token: tokB,
-    staffId: 'stf_b_mgr',
+    staffId: 'stf_b_hr',
     idempotencyKey: 'pcr-b-1',
     body: { employee_id: 'emp_b_1', contract_id: ctrBId, reason: 'Raise', new_basic_minor: 5_500_000 },
   });
@@ -1571,7 +1595,7 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
     method: 'POST',
     path: '/api/v2/payroll/pay-changes',
     token: tokA,
-    staffId: 'stf_a_west',
+    staffId: 'stf_a_hr_west',
     idempotencyKey: 'pcr-a-west',
     body: { employee_id: 'emp_a_west', contract_id: ctrAWestId, branch_id: 'br_west', effective_date: '2026-06-01', reason: 'Annual raise', new_basic_minor: 4_200_000 },
   });
@@ -1676,7 +1700,7 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
     method: 'POST',
     path: '/api/v2/payroll/leave/types',
     token: tokB,
-    staffId: 'stf_b_mgr',
+    staffId: 'stf_b_hr',
     idempotencyKey: 'lt-b-1',
     body: { id: 'lt_custom_b', code: 'STUDY', name: 'Study Leave', is_paid: 1 },
   });
@@ -1686,7 +1710,7 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
     method: 'POST',
     path: '/api/v2/payroll/leave/types',
     token: tokA,
-    staffId: 'stf_a_mgr',
+    staffId: 'stf_a_hr',
     idempotencyKey: 'lt-a-1',
     body: { id: 'lt_custom_a', code: 'MATERNITY', name: 'Maternity Leave', is_paid: 1 },
   });
@@ -1698,7 +1722,7 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
         method: 'POST',
         path: '/api/v2/payroll/leave/types',
         token: tokA,
-        staffId: 'stf_a_mgr',
+        staffId: 'stf_a_hr',
         idempotencyKey: 'lt-xtenant',
         body: { id: 'lt_custom_b', code: 'STUDY', name: 'Tampered' },
       })
@@ -1713,7 +1737,7 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
         method: 'POST',
         path: '/api/v2/payroll/leave/balances',
         token: tokA,
-        staffId: 'stf_a_west',
+        staffId: 'stf_a_hr_west',
         idempotencyKey: 'lb-ok',
         body: { employee_id: 'emp_a_west', branch_id: 'br_west', leave_type_id: 'lt_custom_a', leave_year: 2026, entitled_days: 21 },
       })
@@ -1726,7 +1750,7 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
         method: 'POST',
         path: '/api/v2/payroll/leave/balances',
         token: tokA,
-        staffId: 'stf_a_west',
+        staffId: 'stf_a_hr_west',
         idempotencyKey: 'lb-xtenant',
         body: { employee_id: 'emp_a_west', branch_id: 'br_west', leave_type_id: 'lt_custom_b', leave_year: 2026, entitled_days: 10 },
       })
@@ -1739,7 +1763,7 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
         method: 'POST',
         path: '/api/v2/payroll/leave/balances',
         token: tokA,
-        staffId: 'stf_a_west',
+        staffId: 'stf_a_hr_west',
         idempotencyKey: 'lb-xbranch',
         body: { employee_id: 'emp_a_cbd', leave_type_id: 'lt_custom_a', branch_id: 'br_west', leave_year: 2026, entitled_days: 10 },
       })
@@ -1813,7 +1837,6 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
         method: 'POST',
         path: `/api/v2/payroll/leave/requests/${lrBId}/decide`,
         token: tokA,
-        staffId: 'stf_a_mgr',
         idempotencyKey: 'lr-dec-xtenant',
         body: { decision: 'APPROVE' },
       })
@@ -1826,7 +1849,7 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
         method: 'POST',
         path: `/api/v2/payroll/leave/requests/${lrACbdId}/decide`,
         token: tokA,
-        staffId: 'stf_a_west',
+        staffId: 'stf_a_hr_west',
         idempotencyKey: 'lr-dec-xbranch',
         body: { branch_id: 'br_west', decision: 'APPROVE' },
       })
@@ -1839,7 +1862,7 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
         method: 'POST',
         path: `/api/v2/payroll/leave/requests/${lrAWestId}/decide`,
         token: tokA,
-        staffId: 'stf_a_mgr',
+        staffId: 'stf_a_hr_west',
         idempotencyKey: 'lr-dec-ok',
         body: { decision: 'APPROVE' },
       })
@@ -2047,7 +2070,7 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
         method: 'POST',
         path: '/api/v2/payroll/employee-deductions',
         token: tokA,
-        staffId: 'stf_a_west',
+        staffId: 'stf_a_hr_west',
         idempotencyKey: 'ed-ok',
         body: { employee_id: 'emp_a_west', branch_id: 'br_west', deduction_type_id: dtAId, amount_minor: 50_000 },
       })
@@ -2060,7 +2083,7 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
         method: 'POST',
         path: '/api/v2/payroll/employee-deductions',
         token: tokA,
-        staffId: 'stf_a_west',
+        staffId: 'stf_a_hr_west',
         idempotencyKey: 'ed-xtenant',
         body: { employee_id: 'emp_a_west', branch_id: 'br_west', deduction_type_id: dtBId, amount_minor: 50_000 },
       })
@@ -2073,7 +2096,7 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
         method: 'POST',
         path: '/api/v2/payroll/employee-deductions',
         token: tokA,
-        staffId: 'stf_a_west',
+        staffId: 'stf_a_hr_west',
         idempotencyKey: 'ed-xbranch',
         body: { employee_id: 'emp_a_cbd', branch_id: 'br_west', deduction_type_id: dtAId, amount_minor: 50_000 },
       })
@@ -2251,7 +2274,7 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
     method: 'POST',
     path: '/api/v2/payroll/runs',
     token: tokB,
-    staffId: 'stf_b_mgr',
+    staffId: 'stf_b_hr',
     idempotencyKey: 'pr-b-1',
     body: { branch_id: 'main', period_ym: periodYm, pay_date: '2026-06-28' },
   });
@@ -2263,7 +2286,7 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
     method: 'POST',
     path: '/api/v2/payroll/runs',
     token: tokA,
-    staffId: 'stf_a_west',
+    staffId: 'stf_a_hr_west',
     idempotencyKey: 'pr-a-west',
     body: { branch_id: 'br_west', period_ym: periodYm, pay_date: '2026-06-28' },
   });
@@ -2275,7 +2298,7 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
     method: 'POST',
     path: '/api/v2/payroll/runs',
     token: tokA,
-    staffId: 'stf_a_mgr',
+    staffId: 'stf_a_hr',
     idempotencyKey: 'pr-a-cbd',
     body: { branch_id: 'br_cbd', period_ym: periodYm, pay_date: '2026-06-28' },
   });
@@ -2288,7 +2311,7 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
         method: 'POST',
         path: '/api/v2/payroll/runs',
         token: tokA,
-        staffId: 'stf_a_west',
+        staffId: 'stf_a_hr_west',
         idempotencyKey: 'pr-xbranch',
         body: { branch_id: 'br_cbd', period_ym: periodYm },
       })
