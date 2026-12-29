@@ -1042,6 +1042,6 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 
 ## One product-code rule for every business type (29 Dec 2026, branch feat/unified-product-codes)
 - Done: codes are <business type prefix>-001, unique per business (SKU, SRV, MNU, FRM, ...). Listed products with app-made, wrong-prefix or repeated codes are renumbered when the business next loads; typed unique codes are kept; barcodes unchanged; the old code is kept so till files still match.
-- Files: src/shared/productCodes.ts, worker/index.ts, src/components/BusinessApp.tsx, src/shared/types.ts, migrations/0114_refresh_state_for_product_codes.sql, tests.
+- Files: src/shared/productCodes.ts, worker/index.ts, src/components/BusinessApp.tsx, src/shared/types.ts, migrations/0115_refresh_state_for_product_codes.sql, tests.
 - Results: lint PASS; full npm test run once, its two failures fixed and re-run PASS; browser check NOT RUN.
 - Open: server.ts (local dev) and the opt-in V2 offline sync path (VITE_BUSINESS_SYNC_V2, off by default) do not apply the rule; past receipts keep the code they were recorded with.
