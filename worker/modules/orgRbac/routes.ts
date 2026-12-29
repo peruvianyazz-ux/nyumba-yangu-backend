@@ -984,6 +984,20 @@ export const orgRbacModule: WorkerModule = {
           scope_type: OrgScopeType;
           scope_id: string;
         }>();
+
+      // Detect a primary-key collision owned by another tenant without reading its data.
+      // The business_id predicate keeps this lookup visible to the tenant-scope SQL audit.
+      if (!existingAssignment) {
+        const foreignIdCollision = await env.DB.prepare(
+          'SELECT 1 AS found FROM role_assignments WHERE id = ? AND business_id <> ? LIMIT 1'
+        )
+          .bind(assignmentId, businessId)
+          .first<{ found: number }>();
+        if (foreignIdCollision) {
+          throw new GuardError(404, 'ASSIGNMENT_NOT_FOUND', 'Role assignment not found for this business.');
+        }
+      }
+
       if (existingAssignment && (
         existingAssignment.business_id !== businessId ||
         existingAssignment.subject_uid !== subjectUid ||
