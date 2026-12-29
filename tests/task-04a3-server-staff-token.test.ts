@@ -552,8 +552,8 @@ test('04A-3: server.ts and Worker return identical answers for valid, forged, ex
       token: 'tok_a',
       headers: { 'x-staff-token': nodeManagerToken },
     });
-    assert.equal(managerCanReadStaff.worker.status, 200);
-    assert.equal(managerCanReadStaff.node.status, 200);
+    assert.equal(managerCanReadStaff.worker.status, 403);
+    assert.equal(managerCanReadStaff.node.status, 403);
 
     const cashierCannotReadStaff = await both({
       method: 'GET',
@@ -573,7 +573,7 @@ test('04A-3: server.ts and Worker return identical answers for valid, forged, ex
     assert.equal(managerSubscriptionDenied.worker.status, 403);
     assert.equal(managerSubscriptionDenied.node.status, 403);
 
-    // Sensitive settings are owner-only; staff management is manager/owner only.
+    // Sensitive settings and employee administration are owner/authorised-HR only.
     const managerSettingsDenied = await both({
       method: 'GET',
       path: '/api/business/mpesa/config',
@@ -600,8 +600,8 @@ test('04A-3: server.ts and Worker return identical answers for valid, forged, ex
       headers: { 'x-staff-token': nodeManagerToken },
       body: { id: 'stf_new_cash', name: 'New Cashier', role: 'cashier', active: false },
     });
-    assert.equal(managerCanManageStaff.worker.status, 200, JSON.stringify(managerCanManageStaff.worker.json));
-    assert.equal(managerCanManageStaff.node.status, 200, JSON.stringify(managerCanManageStaff.node.json));
+    assert.equal(managerCanManageStaff.worker.status, 403, JSON.stringify(managerCanManageStaff.worker.json));
+    assert.equal(managerCanManageStaff.node.status, 403, JSON.stringify(managerCanManageStaff.node.json));
 
     const managerCanCreateAuditor = await both({
       method: 'POST',
@@ -610,12 +610,9 @@ test('04A-3: server.ts and Worker return identical answers for valid, forged, ex
       headers: { 'x-staff-token': nodeManagerToken },
       body: { id: 'stf_new_auditor', name: 'New Auditor', role: 'auditor', active: false },
     });
-    assert.equal(managerCanCreateAuditor.worker.status, 200);
-    assert.equal(managerCanCreateAuditor.node.status, 200);
-    const workerAuditorStaff = managerCanCreateAuditor.worker.json.staff as Array<{ id: string; role: string }>;
-    const nodeAuditorStaff = managerCanCreateAuditor.node.json.staff as Array<{ id: string; role: string }>;
-    assert.equal(workerAuditorStaff.find((member) => member.id === 'stf_new_auditor')?.role, 'auditor');
-    assert.equal(nodeAuditorStaff.find((member) => member.id === 'stf_new_auditor')?.role, 'auditor');
+    assert.equal(managerCanCreateAuditor.worker.status, 403);
+    assert.equal(managerCanCreateAuditor.node.status, 403);
+    assert.equal(sqlite.prepare("SELECT 1 FROM shop_staff WHERE id = 'stf_new_auditor'").get(), undefined);
 
     const cashierCannotManageStaff = await both({
       method: 'POST',

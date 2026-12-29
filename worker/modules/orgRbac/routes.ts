@@ -762,6 +762,9 @@ export const orgRbacModule: WorkerModule = {
     router.get('/api/v2/business/rbac/roles', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'staff.manage');
+      if (!canManageRole(ctx.role, 'cashier')) {
+        throw new GuardError(403, 'ROLE_ABOVE_CLEARANCE', 'Only the owner or authorised HR may view staff role assignments.');
+      }
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
 
       const [rolesRes, permsRes, assignRes, staffRes] = await Promise.all([
