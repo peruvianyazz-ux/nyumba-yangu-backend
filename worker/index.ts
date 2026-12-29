@@ -1,4 +1,5 @@
 import { canManageRole, isAssignableRole } from '../src/shared/orgRbac/assignableRoles.ts';
+import { assignProductCodes } from '../src/shared/productCodes.ts';
 import { isLogoDataUrl, parseColors, parseDetails } from '../src/shared/orgRegistry/branding.ts';
 import { firstWithSessionScope, staffTokenState } from './modules/_shared/sessionScope.ts';
 import { validateShopperIdentity } from '../src/shared/shopperIdentity.ts';
@@ -2136,6 +2137,30 @@ async function stampRecordCategories(
   }
 }
 
+async function businessTypeFor(db: D1Database, uid: string): Promise<string | undefined> {
+  const row = await db.prepare('SELECT vendor_profile FROM users WHERE uid = ?').bind(uid).first<{ vendor_profile: string | null }>();
+  return parseVendorProfile(row?.vendor_profile ?? null)?.business_type;
+}
+
+/** Keep the normalised catalogue, where a business has one, showing the same codes. */
+async function syncProductCodes(db: D1Database, uid: string, changed: VendorSku[]): Promise<void> {
+  // One statement per 2,000 products: D1 caps the number of queries in a request.
+  const statements = [];
+  for (let i = 0; i < changed.length; i += 2000) {
+    const codes = JSON.stringify(Object.fromEntries(changed.slice(i, i + 2000).map((sku) => [sku.id, sku.sku_code])));
+    statements.push(
+      db
+        .prepare(
+          'UPDATE vendor_skus SET sku_code = codes.value FROM json_each(?) AS codes WHERE vendor_skus.business_id = ? AND vendor_skus.id = codes.key'
+        )
+        .bind(codes, uid)
+    );
+  }
+  if (statements.length === 0) return;
+  if (typeof db.batch === 'function') await db.batch(statements).catch(() => undefined);
+  else for (const statement of statements) await statement.run().catch(() => undefined);
+}
+
 async function mutateVendorStateEdge<T>(
   db: D1Database,
   uid: string,
@@ -2187,6 +2212,9 @@ async function mutateVendorStateEdge<T>(
       return { state, result, version: prevUpdated };
     }
     const trimmed = trimVendorStateDoc(state);
+    const businessType = await businessTypeFor(db, uid);
+    const renumbered = businessType ? assignProductCodes(trimmed.skus, businessType) : [];
+    await syncProductCodes(db, uid, renumbered);
     await stampRecordCategories(db, uid, trimmed, knownSaleIds, knownRestockIds);
     const encoded = encodeZ(trimmed);
     const nextStamp = nextVendorStateStamp(prevUpdated);
@@ -7139,8 +7167,16 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             return json({ unchanged: true, state_version: currentVer });
           }
         }
+        // Bring older product codes onto the current rule before they are shown.
+        const businessType = parseVendorProfile(user.vendor_profile)?.business_type;
+        const loaded = await loadVendorStateWithVersion(env.DB, user.uid);
+        const needsCodes =
+          Boolean(businessType) && assignProductCodes(loaded.state.skus.map((sku) => ({ ...sku })), businessType).length > 0;
+        const current = needsCodes
+          ? await mutateVendorStateEdge(env.DB, user.uid, () => ({ changed: true, result: undefined }))
+          : loaded;
         const [{ state, version }, ads, staff, policies, subPayRows] = await Promise.all([
-          loadVendorStateWithVersion(env.DB, user.uid),
+          current,
           listOwnerAdsEdge(env.DB, user.uid),
           listShopStaffEdge(env.DB, user.uid),
           getPolicies(env.DB),
@@ -7332,15 +7368,16 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           }
           for (const { id, raw: r, name } of preparedRows) {
             touchedIds.add(id);
-            const skuCode =
-              String(r.sku_code || '').trim().slice(0, 40) ||
-              name.replace(/[^A-Za-z0-9]+/g, '-').toUpperCase().slice(0, 16);
+            const sentCode = String(r.sku_code || '').trim().slice(0, 40);
             const cost = Number(r.cost_price ?? 0);
             const sell = Number(r.sell_price ?? 0);
             const units = Number(r.units_remaining ?? 0);
             const reorder = Number(r.reorder_level ?? 5);
             const existingIdx = s.skus.findIndex((item) => item.id === id);
             const existingSku = existingIdx >= 0 ? s.skus[existingIdx] : undefined;
+            // A device with an old copy may still send the code this product had before renumbering.
+            const skuCode =
+              existingSku && (!sentCode || sentCode === existingSku.previous_code) ? existingSku.sku_code : sentCode;
             const roundedUnits = Math.round(units * 1000) / 1000;
             const explicitInit =
               r.initial_stock !== undefined &&
@@ -7448,6 +7485,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
                 : existingSku?.linked_event_id
                   ? { linked_event_id: existingSku.linked_event_id }
                   : {}),
+              ...(existingSku?.previous_code ? { previous_code: existingSku.previous_code } : {}),
               ...(taxTyCd ? { tax_ty_cd: taxTyCd } : {}),
               ...(explicitTaxOverride !== undefined ? { tax_override: explicitTaxOverride } : {}),
               ...(itemClsCd ? { item_cls_cd: itemClsCd } : {}),
@@ -7637,7 +7675,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
                 const cleanUnit = String(r.unit || 'unit(s)').trim().slice(0, 20);
                 const newSku: VendorSku = {
                   id: newId,
-                  sku_code: itemName.replace(/[^A-Za-z0-9]+/g, '-').toUpperCase().slice(0, 16),
+                  sku_code: '', // numbered when the state is saved
                   canonical_key: buildCanonicalProductKey(itemName, cleanBrand, cleanUnit) || undefined,
                   specs: String(r.specs || '').trim().slice(0, 240) || undefined,
                   name: itemName,
@@ -8381,7 +8419,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
                 }
                 const newSku: VendorSku = {
                   id: newId,
-                  sku_code: item.item_name.replace(/[^A-Za-z0-9]+/g, '-').toUpperCase().slice(0, 16),
+                  sku_code: '', // numbered when the state is saved
                   canonical_key: buildCanonicalProductKey(item.item_name, item.brand, item.unit) || undefined,
                   name: item.item_name,
                   ...(item.brand ? { brand: item.brand } : {}),
@@ -13025,7 +13063,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
                 (needle && k.sku_code.toLowerCase() === needle) ||
                 (needle && (k.barcode || '').toLowerCase() === needle) ||
                 (needle && k.name.toLowerCase() === needle)
-            );
+            ) ?? s.skus.find((k) => needle && (k.previous_code || '').toLowerCase() === needle);
 
             let evRow: PosSyncEvent;
             if (!sku) {

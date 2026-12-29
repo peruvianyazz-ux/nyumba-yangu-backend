@@ -405,3 +405,44 @@ test('shop profile saves need branches.manage for signed-in staff; the owner is 
     assert.equal(res.status, 200, `${staffId ?? 'owner'}: ${JSON.stringify(res.json)}`);
   }
 });
+
+test('already listed products are renumbered on load and old till codes still match', async () => {
+  const { env, sqlite } = setup();
+  const profile = { shop_name: 'Synthetic Salon', county: 'Nairobi', town: 'Westlands', exact_location: 'Test street', business_type: 'Services' };
+  sqlite.prepare('UPDATE users SET vendor_profile = ? WHERE uid = ?').run(JSON.stringify(profile), LP_UID);
+  const sku = (id: string, name: string, sku_code: string) => ({ id, name, sku_code, category: 'Services', unit: 'session', cost_price: 0, sell_price: 100, units_remaining: 5, published: false });
+  sqlite
+    .prepare('INSERT OR REPLACE INTO vendor_states (uid, payload, updated) VALUES (?, ?, ?)')
+    .run(LP_UID, JSON.stringify({ skus: [sku('p2', 'Braids', 'SKU-002'), sku('p1', 'Wash', 'SKU-001')] }), 'v1');
+
+  const get = () => reqJson(env, { method: 'GET', path: '/api/business/state', token: LP_TOKEN });
+  const codes = (json: unknown) => (json as { skus: { sku_code: string }[] }).skus.map((s) => s.sku_code);
+  const first = await get();
+  assert.equal(first.status, 200, JSON.stringify(first.json));
+  assert.deepEqual(codes(first.json), ['SRV-002', 'SRV-001']);
+  assert.deepEqual(codes((await get()).json), ['SRV-002', 'SRV-001']);
+
+  const added = await reqJson(env, {
+    method: 'POST', path: '/api/business/skus/bulk', token: LP_TOKEN,
+    body: { upserts: [{ name: 'Beard Fade', category: 'Services', unit: 'session', sell_price: 200, sku_code: '' }, { id: 'p1', name: 'Wash', category: 'Services', unit: 'session', sell_price: 100, sku_code: 'SKU-001' }] },
+  });
+  assert.equal(added.status, 200, JSON.stringify(added.json));
+  const after = codes(added.json);
+  assert.equal(new Set(after).size, 3);
+  assert.ok(after.every((c) => /^SRV-\d{3}$/.test(c)), after.join(','));
+});
+
+test('renumbering also updates the normalised product table', async () => {
+  const { env, sqlite } = setup();
+  const profile = { shop_name: 'Synthetic Salon', county: 'Nairobi', town: 'Westlands', exact_location: 'Test street', business_type: 'Services' };
+  sqlite.prepare('UPDATE users SET vendor_profile = ? WHERE uid = ?').run(JSON.stringify(profile), LP_UID);
+  sqlite
+    .prepare("INSERT INTO vendor_skus (business_id, id, sku_code, name, category, unit, updated_at) VALUES (?, 'p1', 'SKU-001', 'Wash', 'Services', 'session', ?)")
+    .run(LP_UID, new Date().toISOString());
+  sqlite
+    .prepare('INSERT OR REPLACE INTO vendor_states (uid, payload, updated) VALUES (?, ?, ?)')
+    .run(LP_UID, JSON.stringify({ skus: [{ id: 'p1', name: 'Wash', sku_code: 'SKU-001', category: 'Services', unit: 'session' }] }), 'v1');
+  assert.equal((await reqJson(env, { method: 'GET', path: '/api/business/state', token: LP_TOKEN })).status, 200);
+  const row = sqlite.prepare("SELECT sku_code FROM vendor_skus WHERE business_id = ? AND id = 'p1'").get(LP_UID) as { sku_code: string };
+  assert.equal(row.sku_code, 'SRV-001');
+});
