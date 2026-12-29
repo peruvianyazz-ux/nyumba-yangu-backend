@@ -350,7 +350,7 @@ export function registerCommerceVanAndRepRoutes(router: ModuleRouter): void {
     const body = await readJsonBody(request);
     const businessId = resolveBusinessId(ctx, body.business_id);
     const branchId = resolveBranchId(ctx, body.branch_id);
-    requirePermission(ctx, 'staff.manage', branchId);
+    requirePermission(ctx, 'branches.manage', branchId);
     const idempotencyKey = requireIdempotencyKey(request, body);
     const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
     if (replay) return jsonResponse(replay);
