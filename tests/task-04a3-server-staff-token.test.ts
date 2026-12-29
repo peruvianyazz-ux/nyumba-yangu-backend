@@ -598,38 +598,6 @@ test('04A-3: server.ts and Worker return identical answers for valid, forged, ex
     assert.equal(hrCannotDemoteAnotherHr.worker.status, 403);
     assert.equal(hrCannotDemoteAnotherHr.node.status, 403);
 
-    const okHr = await both({
-      method: 'POST',
-      path: '/api/business/staff/verify-pin',
-      token: 'tok_a',
-      body: { pin: '3333' },
-    });
-    assert.equal(okHr.worker.status, 200);
-    assert.equal(okHr.node.status, 200);
-    const hrToken = String(okHr.worker.json.staff_token || '');
-    assert.match(hrToken, /^stf1\./);
-
-    const hrCanCreateSupervisor = await both({
-      method: 'POST',
-      path: '/api/business/staff/save',
-      token: 'tok_a',
-      headers: { 'x-staff-token': hrToken },
-      body: { id: 'stf_new_supervisor', name: 'New Supervisor', role: 'supervisor', active: true },
-    });
-    assert.equal(hrCanCreateSupervisor.worker.status, 200, JSON.stringify(hrCanCreateSupervisor.worker.json));
-    assert.equal(hrCanCreateSupervisor.node.status, 200, JSON.stringify(hrCanCreateSupervisor.node.json));
-    assert.equal((sqlite.prepare("SELECT role FROM shop_staff WHERE id = 'stf_new_supervisor'").get() as { role: string }).role, 'supervisor');
-
-    const hrCannotDemoteAnotherHr = await both({
-      method: 'POST',
-      path: '/api/business/staff/save',
-      token: 'tok_a',
-      headers: { 'x-staff-token': hrToken },
-      body: { id: 'stf_hr_a', name: 'HR Manager A', role: 'cashier', active: true },
-    });
-    assert.equal(hrCannotDemoteAnotherHr.worker.status, 403);
-    assert.equal(hrCannotDemoteAnotherHr.node.status, 403);
-
     const managerSubscriptionDenied = await both({
       method: 'GET',
       path: '/api/business/subscription/payments',
