@@ -699,11 +699,19 @@ test('TASK 04B-1 (Business Admin, Sync, Devices, Org/RBAC, Governance): all 22 r
 
   // 8. POST /api/v2/business/rbac/assignments
   {
-    const okAssign = await reqJson(env, {
+    const managerAssignDenied = await reqJson(env, {
       method: 'POST',
       path: '/api/v2/business/rbac/assignments',
       token: tokA,
       staffId: 'stf_a_mgr',
+      body: { subject_uid: 'usr_a_viewer', subject_type: 'user', role_id: 'auditor', scope_type: 'branch', scope_id: 'br_west' },
+    });
+    assert.equal(managerAssignDenied.status, 403);
+
+    const okAssign = await reqJson(env, {
+      method: 'POST',
+      path: '/api/v2/business/rbac/assignments',
+      token: tokA,
       body: { subject_uid: 'usr_a_viewer', subject_type: 'user', role_id: 'auditor', scope_type: 'branch', scope_id: 'br_west' },
     });
     assert.equal(okAssign.status, 200);
@@ -713,7 +721,6 @@ test('TASK 04B-1 (Business Admin, Sync, Devices, Org/RBAC, Governance): all 22 r
       method: 'POST',
       path: '/api/v2/business/rbac/assignments',
       token: tokA,
-      staffId: 'stf_a_mgr',
       body: {
         id: `ra_${bizB}_stf_b_mgr`,
         subject_uid: 'attacker',
@@ -1392,8 +1399,9 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
         body: { id: 'emp_b_1', branch_id: 'main', employee_code: 'HACK', full_name: 'Hacked' },
       })
     ).status,
-    404
+    403
   );
+  // Authorization is evaluated before the foreign employee ID; the protected row remains unchanged.
   assert.equal(
     (sqlite.prepare('SELECT full_name FROM hr_employees WHERE id = ?').get('emp_b_1') as { full_name: string }).full_name,
     'Beta Emp'
