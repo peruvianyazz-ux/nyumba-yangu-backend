@@ -587,6 +587,16 @@ test('04A-3: server.ts and Worker return identical answers for valid, forged, ex
     assert.equal(hrCanCreateSupervisor.node.status, 200, JSON.stringify(hrCanCreateSupervisor.node.json));
     assert.equal((sqlite.prepare("SELECT role FROM shop_staff WHERE id = 'stf_new_supervisor'").get() as { role: string }).role, 'supervisor');
 
+    const hrCannotPostManualJournal = await both({
+      method: 'POST',
+      path: '/api/business/erp/manual-journal',
+      token: 'tok_a',
+      headers: { 'x-staff-token': hrToken },
+      body: { date: '2026-06-15', description: 'HR must not post', lines: [] },
+    });
+    assert.equal(hrCannotPostManualJournal.worker.status, 403);
+    assert.equal(hrCannotPostManualJournal.node.status, 403);
+
     const hrCannotAssignLegacyManager = await both({
       method: 'POST',
       path: '/api/business/staff/save',
