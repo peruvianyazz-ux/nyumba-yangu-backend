@@ -441,3 +441,41 @@ test('role assignment idempotency replay still enforces role clearance', async (
     .all('biz_life_a', 'usr_manager_replay') as Array<{ role_id: string }>;
   assert.deepEqual(rows.map((row) => row.role_id), ['manager']);
 });
+
+
+test('an assignment ID cannot be rebound to another subject or role', async () => {
+  const { sqlite, env } = setupTenant();
+  const created = await reqJson(env, {
+    method: 'POST',
+    path: ASSIGN_PATH,
+    token: 'tok_life_a',
+    body: {
+      id: 'ra_existing_target',
+      subject_uid: 'usr_existing_target',
+      subject_type: 'user',
+      role_id: 'auditor',
+      scope_type: 'branch',
+      scope_id: 'br_west',
+    },
+  });
+  assert.equal(created.status, 200);
+
+  const rebound = await assign(env, {
+    id: 'ra_existing_target',
+    subject_uid: 'usr_other_target',
+    subject_type: 'user',
+    role_id: 'auditor',
+    scope_type: 'branch',
+    scope_id: 'br_west',
+  });
+  assert.equal(rebound.status, 404);
+
+  const rows = sqlite
+    .prepare('SELECT subject_uid, role_id, scope_id FROM role_assignments WHERE id = ?')
+    .get('ra_existing_target') as { subject_uid: string; role_id: string; scope_id: string };
+  assert.deepEqual(rows, {
+    subject_uid: 'usr_existing_target',
+    role_id: 'auditor',
+    scope_id: 'br_west',
+  });
+});
