@@ -1076,6 +1076,7 @@ export const orgRbacModule: WorkerModule = {
           scope: { scopeType, scopeId },
         },
         licences,
+        branchLegalEntityMap: ctx.branch_legal_entity_map,
         now: new Date(),
       });
       if (!check.ok) {
