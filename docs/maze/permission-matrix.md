@@ -60,7 +60,7 @@ Planned keys are not enforced by any route yet. This is a design record, not cur
 | settings.price_master | settings | planned | x |  |  |  |  | x |  |  |  |  |  |  |
 | settings.promotions | settings | planned | x |  |  |  |  | x |  |  |  |  |  |  |
 | settings.backup_export | settings | planned | x |  |  |  |  |  |  |  |  |  |  |  |
-| settings.subscription | settings | yes | x |  |  |  |  |  |  |  |  |  |  |  |
+| settings.subscription | settings | yes |  |  |  |  |  |  |  |  |  |  |  |  |
 | settings.role_assign | settings | planned | x |  |  |  |  |  |  |  |  |  |  |  |
 | approvals.authorize | approvals | planned | x |  |  |  |  |  | x | x |  |  |  |  |
 | people.add_employee | people | planned | x |  |  |  |  |  |  |  |  |  |  |  |
