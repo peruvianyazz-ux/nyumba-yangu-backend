@@ -1534,8 +1534,7 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
       await reqJson(env, {
         method: 'POST',
         path: '/api/v2/payroll/contracts',
-        token: tokA,
-        staffId: 'stf_a_west',
+        token: tokA, // owner reaches the tenant-bound lookup; foreign employee IDs remain concealed
         idempotencyKey: 'ctr-xtenant',
         body: { employee_id: 'emp_b_1', branch_id: 'br_west', basic_salary_minor: 100_000 },
       })
@@ -1608,8 +1607,7 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
       await reqJson(env, {
         method: 'POST',
         path: '/api/v2/payroll/pay-changes',
-        token: tokA,
-        staffId: 'stf_a_west',
+        token: tokA, // owner reaches the tenant-bound lookup; foreign employee IDs remain concealed
         idempotencyKey: 'pcr-xtenant',
         body: { employee_id: 'emp_b_1', contract_id: ctrBId, branch_id: 'br_west', reason: 'Hack', new_basic_minor: 9_000_000 },
       })
