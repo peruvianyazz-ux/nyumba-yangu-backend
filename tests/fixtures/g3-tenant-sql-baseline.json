@@ -101,7 +101,6 @@
   "worker/modules/jobs/d1JobBus.ts | UPDATE jobs SET status = ?, next_run_at = ?, last_error = ?, locked_by = NULL, locked_at = NULL, updated_at = ? WHERE id = ?",
   "worker/modules/jobs/d1JobBus.ts | UPDATE jobs SET status = ?, next_run_at = ?, last_error = ?, locked_by = NULL, locked_at = NULL, updated_at = ? WHERE id = ? AND status = 'running' AND locked_b",
   "worker/modules/jobs/d1JobBus.ts | UPDATE jobs SET status = CASE WHEN attempts >= max_attempts THEN 'dead_letter' ELSE 'failed' END, next_run_at = CASE WHEN attempts >= max_attempts THEN next_run",
-  "worker/modules/orgRbac/routes.ts | SELECT business_id, scope_type, scope_id FROM role_assignments WHERE id = ? LIMIT 1",
   "worker/modules/partnerAffiliate/jobs.ts | SELECT id, business_id, branch_id, sync_interval_minutes, last_feed_sync_at FROM partners WHERE status = 'ACTIVE' AND feed_format IN ('CSV', 'JSON', 'XML') AND ",
   "worker/modules/partnerAffiliate/routes.ts | SELECT * FROM partner_clicks WHERE click_token = ? LIMIT 1",
   "worker/modules/partnerAffiliate/routes.ts | SELECT * FROM partners WHERE id = ? LIMIT 1",

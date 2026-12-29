@@ -866,10 +866,6 @@ export const orgRbacModule: WorkerModule = {
       requirePermission(ctx, 'staff.manage', verifiedBranchScopeId);
 
       const idempotencyKey = extractIdempotencyKey(request, body);
-      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
-      if (replay) {
-        return jsonResponse({ ...replay, idempotent_replay: true });
-      }
 
       const subjectUid = cleanText(body.subject_uid, 96);
       const roleId = cleanText(body.role_id, 48)?.toLowerCase() || '';
@@ -878,6 +874,12 @@ export const orgRbacModule: WorkerModule = {
       }
       if (roleId === 'admin' && ctx.role !== 'admin') {
         throw new GuardError(403, 'FORBIDDEN', 'Only platform admins may assign admin role.');
+      }
+      if (!canManageRole(ctx.role, roleId)) {
+        throw new GuardError(403, 'ROLE_ABOVE_CLEARANCE', 'You cannot assign a role at or above your own.');
+      }
+      if (ctx.staff_id && subjectUid === ctx.staff_id && ctx.role !== 'owner') {
+        throw new GuardError(403, 'OWN_ROLE', 'You cannot change your own role.');
       }
       await assertRoleFitsBusinessType(env, businessId, roleId);
 
@@ -972,15 +974,41 @@ export const orgRbacModule: WorkerModule = {
         `ra_${cleanId(subjectUid, 24)}_${cleanId(roleId, 16)}_${cleanId(scopeType, 10)}_${cleanId(scopeId, 16)}`;
 
       const existingAssignment = await env.DB.prepare(
-        'SELECT business_id, scope_type, scope_id FROM role_assignments WHERE id = ? LIMIT 1'
+        'SELECT business_id, subject_uid, role_id, scope_type, scope_id FROM role_assignments WHERE business_id = ? AND id = ? LIMIT 1'
       )
-        .bind(assignmentId)
-        .first<{ business_id: string; scope_type: OrgScopeType; scope_id: string }>();
-      if (existingAssignment && existingAssignment.business_id !== businessId) {
+        .bind(businessId, assignmentId)
+        .first<{
+          business_id: string;
+          subject_uid: string;
+          role_id: string;
+          scope_type: OrgScopeType;
+          scope_id: string;
+        }>();
+
+      // Detect a primary-key collision owned by another tenant without reading its data.
+      // The business_id predicate keeps this lookup visible to the tenant-scope SQL audit.
+      if (!existingAssignment) {
+        const foreignIdCollision = await env.DB.prepare(
+          'SELECT 1 AS found FROM role_assignments WHERE id = ? AND business_id <> ? LIMIT 1'
+        )
+          .bind(assignmentId, businessId)
+          .first<{ found: number }>();
+        if (foreignIdCollision) {
+          throw new GuardError(404, 'ASSIGNMENT_NOT_FOUND', 'Role assignment not found for this business.');
+        }
+      }
+
+      if (existingAssignment && (
+        existingAssignment.business_id !== businessId ||
+        existingAssignment.subject_uid !== subjectUid ||
+        existingAssignment.role_id !== roleId ||
+        existingAssignment.scope_type !== scopeType ||
+        existingAssignment.scope_id !== scopeId
+      )) {
         throw new GuardError(
           404,
           'ASSIGNMENT_NOT_FOUND',
-          'Role assignment ID does not belong to this business.'
+          'Role assignment ID does not match this business, subject, role and scope.'
         );
       }
       if (existingAssignment && existingAssignment.scope_type === 'branch') {
@@ -988,12 +1016,10 @@ export const orgRbacModule: WorkerModule = {
         requirePermission(ctx, 'staff.manage', existingBr);
       }
 
-      // Clearance: the original and core job roles follow the reporting order; vertical and custom roles are the owner's.
-      if (!canManageRole(ctx.role, roleId)) {
-        throw new GuardError(403, 'ROLE_ABOVE_CLEARANCE', 'You cannot assign a role at or above your own.');
-      }
-      if (ctx.staff_id && String(body.subject_uid || '').trim() === ctx.staff_id && ctx.role !== 'owner') {
-        throw new GuardError(403, 'OWN_ROLE', 'You cannot change your own role.');
+      // Authorize before replay: cached responses must not disclose assignments the actor cannot manage.
+      const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
+      if (replay) {
+        return jsonResponse({ ...replay, idempotent_replay: true });
       }
 
       const permsRes = await env.DB.prepare(

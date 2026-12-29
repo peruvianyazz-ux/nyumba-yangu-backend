@@ -54,6 +54,8 @@ export function isBranchBoundRole(id: string): boolean {
  * Nobody gives their own role or a higher one; only the owner handles owner authority.
  */
 export function canManageRole(actor: string, target: string): boolean {
+  // IT & Systems Administrator is a technical trust role: only the business owner may grant it.
+  if (target === 'it_admin') return actor === 'owner';
   if (actor === 'owner' || actor === 'admin') return true;
   // The legacy generic manager is compatibility-only; its reassignment is owner-reviewed.
   if (actor === 'hr_manager') return target !== 'owner' && target !== 'hr_manager' && target !== 'admin' && target !== 'manager';
