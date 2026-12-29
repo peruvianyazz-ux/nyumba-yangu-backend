@@ -1500,7 +1500,7 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
         method: 'POST',
         path: '/api/v2/payroll/employees',
         token: tokA,
-        staffId: 'stf_a_west',
+        staffId: 'stf_a_hr_west',
         idempotencyKey: 'emp-xbranch-move',
         body: { id: 'emp_a_cbd', branch_id: 'br_west', employee_code: 'EAC1', full_name: 'Hijack' },
       })
@@ -1571,7 +1571,7 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
         method: 'POST',
         path: '/api/v2/payroll/contracts',
         token: tokA,
-        staffId: 'stf_a_west',
+        staffId: 'stf_a_hr_west',
         idempotencyKey: 'ctr-xbranch',
         body: { employee_id: 'emp_a_cbd', branch_id: 'br_west', basic_salary_minor: 100_000 },
       })
@@ -1644,7 +1644,7 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
         method: 'POST',
         path: '/api/v2/payroll/pay-changes',
         token: tokA,
-        staffId: 'stf_a_west',
+        staffId: 'stf_a_hr_west',
         idempotencyKey: 'pcr-xbranch',
         body: { employee_id: 'emp_a_cbd', contract_id: ctrACbdId, branch_id: 'br_west', reason: 'X', new_basic_minor: 9_000_000 },
       })
