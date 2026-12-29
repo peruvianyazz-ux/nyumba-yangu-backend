@@ -681,7 +681,7 @@ test('TASK 04B-1 (Business Admin, Sync, Devices, Org/RBAC, Governance): all 22 r
     });
     assert.equal(branchManagerUnitDenied.status, 403);
     assert.equal(
-      sqlite.prepare("SELECT 1 FROM org_units WHERE id = 'dep_a_west'").get(),
+      sqlite.prepare("SELECT 1 FROM departments WHERE business_id = 'biz_scope_a' AND id = 'dep_a_west'").get(),
       undefined
     );
 
