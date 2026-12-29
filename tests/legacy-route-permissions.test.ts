@@ -326,7 +326,8 @@ test('branch-scoped role permissions are returned for accessible UI workspaces',
   const keys = result.json.permissions as string[];
   assert.ok(keys.includes('reports.view'), 'branch-scoped manager should see reporting workspace');
   assert.ok(keys.includes('purchases.create'), 'branch-scoped manager should see purchasing workspace');
-  assert.ok(keys.includes('staff.manage'), 'branch-scoped manager should see staff workspace');
+  assert.equal(keys.includes('staff.manage'), false, 'legacy manager must not receive employee administration');
+  assert.equal(keys.includes('branches.manage'), false, 'branch manager cannot administer branch structure');
 });
 
 test('ERP journal, asset and depreciation writes need ledger.post', async () => {
