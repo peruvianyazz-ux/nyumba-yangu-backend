@@ -84,12 +84,13 @@ test('every vertical id has exactly one preset', () => {
   assert.deepEqual(VERTICAL_PRESETS.map((v) => v.id), ids);
 });
 
-test('business owner role excludes platform administration and Maze subscription billing', () => {
+test('business owner role excludes platform administration but retains business subscription billing', () => {
   const owner = CORE_ROLES.find((r) => r.id === 'owner');
   assert.ok(owner);
-  for (const key of ['admin.catalog', 'migration.read', 'migration.write', 'settings.subscription']) {
+  for (const key of ['admin.catalog', 'migration.read', 'migration.write']) {
     assert.equal(owner.permissions.includes(key), false, `owner must not hold ${key}`);
   }
+  assert.equal(owner.permissions.includes('settings.subscription'), true, 'owner must retain business subscription checkout');
 });
 
 test('no role references an unknown permission and registry keys are unique', () => {
