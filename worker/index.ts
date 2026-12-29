@@ -2,6 +2,7 @@ import { canManageRole, isAssignableRole } from '../src/shared/orgRbac/assignabl
 import { assignProductCodes } from '../src/shared/productCodes.ts';
 import { isLogoDataUrl, parseColors, parseDetails } from '../src/shared/orgRegistry/branding.ts';
 import { firstWithSessionScope, staffTokenState } from './modules/_shared/sessionScope.ts';
+import { commitSale, readSaleContext, type SaleContext, type SaleLookup } from './modules/rowStore/salesStore.ts';
 import { validateShopperIdentity } from '../src/shared/shopperIdentity.ts';
 import { attachListingRatings } from './modules/marketplaceReviews/routes.ts';
 import { attachShelfCategories, mallFacets, shelfCategories, shelfListingRows } from './modules/taxonomy/productRoutes.ts';
@@ -510,6 +511,8 @@ interface DbUserRow {
 }
 
 interface VendorStateDoc {
+  /** Products and sales live in the row store, not in this record. Off unless set. */
+  rows_store?: boolean;
   skus: VendorSku[];
   restocks: VendorRestockPurchase[];
   b2b_restock_orders?: B2bRestockOrder[];
@@ -2001,6 +2004,7 @@ function parseVendorStateDoc(payload?: string | null): VendorStateDoc {
   try {
     const doc = decodeZ<Partial<VendorStateDoc>>(payload) || {};
     return {
+      ...(doc.rows_store === true ? { rows_store: true } : {}),
       skus: Array.isArray(doc.skus) ? doc.skus : [],
       restocks: Array.isArray(doc.restocks) ? doc.restocks : [],
       b2b_restock_orders: Array.isArray(doc.b2b_restock_orders) ? doc.b2b_restock_orders : [],
@@ -2161,11 +2165,24 @@ async function syncProductCodes(db: D1Database, uid: string, changed: VendorSku[
   else for (const statement of statements) await statement.run().catch(() => undefined);
 }
 
+interface SaleRows {
+  lookup: SaleLookup;
+  /** Rows already read by the caller, used once so they are not read twice. */
+  initial?: SaleContext;
+}
+
+/** Fills the record with just the rows this request needs. Copies, so the stored values stay comparable. */
+function hydrateSaleRows(state: VendorStateDoc, context: SaleContext): void {
+  state.skus = [...context.products.values()].map(({ product }) => ({ ...product }));
+  state.sales = context.matches.map((sale) => ({ ...sale }));
+}
+
 async function mutateVendorStateEdge<T>(
   db: D1Database,
   uid: string,
   fn: (state: VendorStateDoc) => { changed: boolean; result: T },
-  initialSnapshot?: { state: VendorStateDoc; version: string | null }
+  initialSnapshot?: { state: VendorStateDoc; version: string | null },
+  rows?: SaleRows
 ): Promise<{ state: VendorStateDoc; result: T; version: string | null }> {
   for (let attempt = 0; attempt < 5; attempt += 1) {
     // A caller may hand off a previously loaded snapshot to avoid a duplicate read.
@@ -2180,6 +2197,16 @@ async function mutateVendorStateEdge<T>(
           .first<{ payload: string; updated: string }>();
     const prevUpdated = useInitialSnapshot ? initialSnapshot.version : row?.updated ?? null;
     const state = useInitialSnapshot ? initialSnapshot.state : parseVendorStateDoc(row?.payload);
+    // A caller that does not say which rows it needs would see an empty catalogue and overwrite it.
+    if (state.rows_store && !rows) {
+      throw new EdgeApiError(409, 'This action is not available yet for this store.', 'ROWS_STORE_UNSUPPORTED');
+    }
+    let context: SaleContext | null = null;
+    if (state.rows_store && rows) {
+      context = useInitialSnapshot && rows.initial ? rows.initial : await readSaleContext(db, uid, rows.lookup);
+      hydrateSaleRows(state, context);
+    }
+    const storedSales = context ? new Map(context.matches.map((sale) => [sale.id, JSON.stringify(sale)])) : null;
     const knownSaleIds = new Set(state.sales.map((sale) => sale.id));
     const knownRestockIds = new Set(state.restocks.map((restock) => restock.id));
     let mutation: { changed: boolean; result: T };
@@ -2212,6 +2239,28 @@ async function mutateVendorStateEdge<T>(
       return { state, result, version: prevUpdated };
     }
     const trimmed = trimVendorStateDoc(state);
+    if (context && storedSales) {
+      // Only what was sold or changed is written. Product codes are not renumbered from a partial list.
+      await stampRecordCategories(db, uid, trimmed, knownSaleIds, knownRestockIds);
+      const next = nextVendorStateStamp(prevUpdated);
+      const sold = trimmed.skus.filter(
+        (sku) => sku.units_remaining !== context.products.get(sku.id)?.product.units_remaining
+      );
+      const added = trimmed.sales.filter((sale) => !knownSaleIds.has(sale.id));
+      const saved = await commitSale(db, uid, {
+        stock: sold.map((sku) => ({ id: sku.id, rev: context.products.get(sku.id)!.rev, stock: sku.units_remaining })),
+        sales: added,
+        updatedSales: trimmed.sales.filter(
+          (sale) => knownSaleIds.has(sale.id) && storedSales.get(sale.id) !== JSON.stringify(sale)
+        ),
+        saleUuid: added.length > 0 ? rows!.lookup.saleUuid : undefined,
+        receiptId: added.length > 0 ? added[0]!.receipt_id : undefined,
+        record: { payload: encodeZ({ ...trimmed, skus: [], sales: [] }), expected: prevUpdated!, next },
+        stamp: nowUtcIso(),
+      });
+      if (saved === 'saved') return { state: trimmed, result, version: next };
+      continue;
+    }
     const businessType = await businessTypeFor(db, uid);
     const renumbered = businessType ? assignProductCodes(trimmed.skus, businessType) : [];
     await syncProductCodes(db, uid, renumbered);
@@ -8675,6 +8724,21 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         // Pre-reserve KRA invoice number outside CAS retry loop only if shop has eTIMS auto-fiscalize enabled
         const preSnapshot = await loadVendorStateWithVersion(env.DB, user.uid);
         const preState = preSnapshot.state;
+        let saleRows: SaleRows | undefined;
+        if (preState.rows_store) {
+          const lines = itemsRaw.filter((raw): raw is Record<string, unknown> => Boolean(raw) && typeof raw === 'object');
+          const lookup: SaleLookup = {
+            productIds: lines.map((line) => String(line.sku_id || '').trim()).filter(Boolean),
+            saleUuid: requestedSaleUuid || undefined,
+            receiptId: requestedReceiptId || undefined,
+            paymentRefs: lines
+              .flatMap((line) => [line.c2b_trans_id, line.payment_reference])
+              .map((value) => String(value || '').trim().toUpperCase().slice(0, 64))
+              .filter(Boolean),
+          };
+          saleRows = { lookup, initial: await readSaleContext(env.DB, user.uid, lookup) };
+          hydrateSaleRows(preState, saleRows.initial!);
+        }
         const preCfg = sanitizePublicEtimsConfig(
           preState.etims_config,
           Boolean(preState.etims_cmc_enc),
@@ -8686,8 +8750,11 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           null;
         if (preIdempotentMatch) {
           return json({
+            ...(saleRows ? { delta: true } : {}),
             skus: preState.skus,
-            sales: preState.sales,
+            sales: saleRows
+              ? preState.sales.filter((s) => s.receipt_id === preIdempotentMatch.receipt_id)
+              : preState.sales,
             receipt_id: preIdempotentMatch.receipt_id || requestedReceiptId,
             etims_config: preCfg,
             etims_queue: preState.etims_queue || [],
@@ -9225,6 +9292,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
                   etimsOverrideReason: s.etims_override_reason || null,
                   pricing: creditEntitlementContext!.pricing,
                   override: creditEntitlementContext!.override || s.subscription_override || null,
+                  // In row mode this is only the products sold; it does not affect the credit gate.
                   skuCount: s.skus.length,
                   staff: creditEntitlementContext!.staff,
                 });
@@ -9402,15 +9470,19 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               },
             };
           },
-          preSnapshot
+          preSnapshot,
+          saleRows
         );
 
         let finalState = committedState;
         let finalVersion = committedVersion;
         if (commitMeta.idempotentReplay) {
           return json({
+            ...(saleRows ? { delta: true } : {}),
             skus: finalState.skus,
-            sales: finalState.sales,
+            sales: saleRows
+              ? finalState.sales.filter((s) => s.receipt_id === commitMeta.batchReceiptId)
+              : finalState.sales,
             receipt_id: commitMeta.batchReceiptId,
             etims_config: commitMeta.cfg,
             etims_queue: finalState.etims_queue || [],
@@ -9494,8 +9566,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               s.etims_config.last_synced_at = nowStamp;
             }
             return { changed: true, result: undefined };
-          });
-          finalState = oscuUpdate.state;
+          }, undefined, saleRows && { lookup: { productIds: [], receiptId: commitMeta.batchReceiptId } });
+          // In row mode the second save reads no products, so keep the ones just sold.
+          finalState = saleRows ? { ...oscuUpdate.state, skus: committedState.skus } : oscuUpdate.state;
           finalVersion = oscuUpdate.version;
         }
 
@@ -9621,8 +9694,11 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           }
         }
         return json({
+          ...(saleRows ? { delta: true } : {}),
           skus: finalState.skus,
-          sales: finalState.sales,
+          sales: saleRows
+            ? finalState.sales.filter((s) => s.receipt_id === commitMeta.batchReceiptId)
+            : finalState.sales,
           receipt_id: commitMeta.batchReceiptId,
           etims_config: sanitizePublicEtimsConfig(
             finalState.etims_config,

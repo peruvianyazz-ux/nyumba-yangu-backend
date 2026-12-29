@@ -778,3 +778,95 @@ test('legacy fixed-asset depreciation shares journal idempotency and period read
   }
 });
 
+
+function moveToRowStore(sqlite: DatabaseSync, uid: string, extraProducts = 0) {
+  let skus: Array<Record<string, unknown>> = [];
+  updateSeedVendorState(sqlite, uid, (state) => {
+    skus = state.skus as Array<Record<string, unknown>>;
+    state.skus = [];
+    state.rows_store = true;
+  });
+  const insert = sqlite.prepare(
+    'INSERT INTO biz_products (business_id, id, sku_code, stock, doc) VALUES (?, ?, ?, ?, ?)'
+  );
+  skus.forEach((sku, i) => insert.run(uid, String(sku.id), `SKU-${i}`, Number(sku.units_remaining), JSON.stringify(sku)));
+  for (let i = 0; i < extraProducts; i += 1) {
+    const id = `bulk_${i}`;
+    insert.run(uid, id, `BULK-${i}`, 5, JSON.stringify({ id, name: id, sell_price: 10, cost_price: 5 }));
+  }
+}
+
+test('a row-store business checks out without loading or returning its catalogue', async () => {
+  const { sqlite, db, env } = createMigratedWorkerEnv();
+  try {
+    const uid = 'rows_vendor';
+    seedWorkerVendor(sqlite, { uid, username: 'rowsvendor', token: 'rows_token' });
+    moveToRowStore(sqlite, uid, 500);
+    const call = async (path: string, body: unknown) => {
+      const response = await workerApp.fetch(
+        new Request(`https://maze.test${path}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', authorization: 'Bearer rows_token' },
+          body: JSON.stringify(body),
+        }),
+        env
+      );
+      return { status: response.status, body: (await response.json()) as Record<string, any> };
+    };
+    const sell = (saleUuid: string, ids: string[]) =>
+      call('/api/business/sales', {
+        items: ids.map((sku_id) => ({
+          sku_id,
+          qty: 1,
+          payment_method: 'cash',
+          sale_uuid: saleUuid,
+          receipt_id: `r_${saleUuid}`,
+        })),
+      });
+    const state = () =>
+      decodeZ<Record<string, any>>(
+        (sqlite.prepare('SELECT payload FROM vendor_states WHERE uid = ?').get(uid) as { payload: string }).payload
+      );
+    const stock = (id: string) =>
+      (sqlite.prepare('SELECT stock FROM biz_products WHERE business_id = ? AND id = ?').get(uid, id) as { stock: number })
+        .stock;
+    const first = `sku_${uid}_1`;
+
+    const sold = await sell('s1', [first]);
+    assert.equal(sold.status, 200, JSON.stringify(sold.body));
+    assert.equal(sold.body.delta, true);
+    assert.equal(sold.body.skus.length, 1);
+    assert.equal(sold.body.sales.length, 1);
+    assert.equal(stock(first), 39);
+    assert.equal(stock('bulk_499'), 5);
+    assert.deepEqual([state().skus.length, state().sales.length, state().rows_store], [0, 0, true]);
+
+    const replay = await sell('s1', [first]);
+    assert.equal(replay.body.idempotent_replay, true, JSON.stringify(replay.body));
+    assert.equal(stock(first), 39);
+
+    const trips = async (saleUuid: string, ids: string[]) => {
+      const before = db.getQueryLog().length;
+      assert.equal((await sell(saleUuid, ids)).status, 200);
+      // Marketplace listings are one row per published product sold, sent together in one batch.
+      return db.getQueryLog().slice(before).filter((sql) => !/vendor_listings/.test(sql)).length;
+    };
+    await trips('warm', [first]);
+    const small = await trips('s2', ['bulk_0']);
+    const large = await trips('s3', Array.from({ length: 50 }, (_, i) => `bulk_${i + 1}`));
+    // Selling 50 different products must not read or write any more than selling one.
+    assert.equal(large, small);
+
+    const before = (sqlite.prepare('SELECT payload FROM vendor_states WHERE uid = ?').get(uid) as { payload: string })
+      .payload;
+    const voided = await call('/api/business/sales/manage', { action: 'delete', id: sold.body.sales[0].id });
+    assert.notEqual(voided.status, 200);
+    assert.equal(
+      (sqlite.prepare('SELECT payload FROM vendor_states WHERE uid = ?').get(uid) as { payload: string }).payload,
+      before
+    );
+    assert.equal(stock(first), 38);
+  } finally {
+    sqlite.close();
+  }
+});
