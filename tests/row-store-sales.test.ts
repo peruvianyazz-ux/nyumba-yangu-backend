@@ -9,7 +9,7 @@ const BIZ = 'biz_rows';
 /** A D1 stand-in that runs each batch as one transaction and counts round trips and statements. */
 function setup(products: number) {
   const sqlite = new DatabaseSync(':memory:');
-  for (const file of ['0116_row_store_products_sales', '0117_row_store_sale_mpesa_code', '0118_row_store_shift_and_repayment_lookup']) {
+  for (const file of ['0116_row_store_products_sales', '0117_row_store_sale_mpesa_code', '0118_row_store_shift_and_repayment_lookup', '0119_row_store_product_name_lookup']) {
     sqlite.exec(readFileSync(new URL(`../migrations/${file}.sql`, import.meta.url), 'utf8'));
   }
   const insert = sqlite.prepare('INSERT INTO biz_products (business_id, id, sku_code, stock, doc) VALUES (?, ?, ?, 10, ?)');
@@ -70,6 +70,8 @@ test('a sale reads and writes by index, never by scanning the catalogue', () => 
     'SELECT doc FROM biz_sales WHERE business_id = ? AND c2b_ref = ?',
     'SELECT doc FROM biz_sales WHERE business_id = ? AND shift_id = ?',
     'SELECT doc FROM biz_sales WHERE business_id = ? AND repaid_on >= ?',
+    'SELECT id FROM biz_products WHERE business_id = ? AND name_key IN (SELECT value FROM json_each(?))',
+    'SELECT id FROM biz_products WHERE business_id = ? AND sku_code COLLATE NOCASE IN (SELECT value FROM json_each(?))',
   ].map((sql) => sqlite.prepare(`EXPLAIN QUERY PLAN ${sql}`).all('b', '[]').map((r) => String(r.detail)).join(' | '));
   for (const plan of plans) assert.doesNotMatch(plan, /SCAN biz_/, plan);
 });

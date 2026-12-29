@@ -7,6 +7,7 @@ export interface SaleResult {
   sales?: VendorSale[];
   /** Lines voided, for a reply that holds only changes. */
   removed_sale_ids?: string[];
+  removed_sku_ids?: string[];
 }
 
 /** The full product list and sales history after a sale, whichever kind of reply came back. */
@@ -28,12 +29,13 @@ export function mergeSaleResult(
     });
     return { next, added: [...changed.values()] };
   };
-  const mergedSkus = merge(current.skus, changedSkus);
+  const gone = new Set(res.removed_sku_ids || []);
+  const mergedSkus = merge(current.skus.filter((sku) => !gone.has(sku.id)), changedSkus);
   const removed = new Set(res.removed_sale_ids || []);
   const mergedSales = merge(current.sales.filter((sale) => !removed.has(sale.id)), changedSales);
   return {
-    skus: [...mergedSkus.next, ...mergedSkus.added],
-    // Sales are listed newest first.
+    // Both lists are newest first.
+    skus: [...mergedSkus.added, ...mergedSkus.next],
     sales: [...mergedSales.added, ...mergedSales.next],
   };
 }

@@ -2550,7 +2550,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       const res = await businessStore.bulkSaveSkus(session.token, [payload], []);
       if (res.state_version) stateVersionRef.current = res.state_version;
       clearCatalogCache();
-      const savedSkus = res.skus || [];
+      const savedSkus = applySaleResult(res).skus;
       setSkus(savedSkus);
       const savedMatch =
         savedSkus.find((s) => !targetDraft.isNew && s.id === targetDraft.id) ||
@@ -2607,7 +2607,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       const res = await businessStore.bulkSaveSkus(session.token, upserts, deletedSkuIds);
       if (res.state_version) stateVersionRef.current = res.state_version;
       clearCatalogCache();
-      const savedSkus = res.skus || [];
+      const savedSkus = applySaleResult(res).skus;
       setSkus(savedSkus);
       setSkuDrafts(savedSkus.map(toSkuDraft));
       setDeletedSkuIds([]);
@@ -2794,7 +2794,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
       setSaving(true);
       const res = await businessStore.bulkSaveSkus(session.token, imported, []);
-      const savedSkus = res.skus || [];
+      const savedSkus = applySaleResult(res).skus;
       setSkus(savedSkus);
       setSkuDrafts(savedSkus.map(toSkuDraft));
       await onRefreshVendorMarket();
@@ -2852,8 +2852,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         }));
         const res = await businessStore.bulkSaveSkus(session.token, upserts, []);
         if (res.skus) {
-          setSkus(res.skus);
-          setSkuDrafts(res.skus.map(toSkuDraft));
+          const savedList = applySaleResult(res).skus;
+          setSkus(savedList);
+          setSkuDrafts(savedList.map(toSkuDraft));
         }
       } catch (err) {
         onNotify(err instanceof Error ? err.message : 'Bulk tax update failed', 'err');
@@ -3070,8 +3071,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         supplier_kra_pin: ord.supplier_kra_pin || undefined,
         verified_by: activeCashier?.name || session.username || 'Purchaser',
       });
-      setSkus(res.skus || []);
-      setSkuDrafts((res.skus || []).map(toSkuDraft));
+      const savedList = applySaleResult(res).skus;
+      setSkus(savedList);
+      setSkuDrafts(savedList.map(toSkuDraft));
       setRestocks(res.restocks || []);
       setB2bRestockOrders(res.b2b_restock_orders || []);
       await onRefreshVendorMarket();
@@ -3311,8 +3313,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
           tax_ty_cd: receiveDraftVatEligible ? 'B' : 'D',
         })),
       });
-      setSkus(res.skus || []);
-      setSkuDrafts((res.skus || []).map(toSkuDraft));
+      const savedList = applySaleResult(res).skus;
+      setSkus(savedList);
+      setSkuDrafts(savedList.map(toSkuDraft));
       setRestocks(res.restocks || []);
       setB2bRestockOrders(res.b2b_restock_orders || []);
       await onRefreshVendorMarket();
@@ -3404,8 +3407,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     try {
       const res = await businessStore.recordVendorRestocks(session.token, cleaned, restockDate);
       if (res.state_version) stateVersionRef.current = res.state_version;
-      setSkus(res.skus || []);
-      setSkuDrafts((res.skus || []).map(toSkuDraft));
+      const savedList = applySaleResult(res).skus;
+      setSkus(savedList);
+      setSkuDrafts(savedList.map(toSkuDraft));
       setRestocks(res.restocks || []);
       setRestockRows([emptyRestockRow(vertical)]);
       await onRefreshVendorMarket();
@@ -3564,8 +3568,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     try {
       const res = await businessStore.manageVendorRestock(session.token, payload);
       if (res.state_version) stateVersionRef.current = res.state_version;
-      setSkus(res.skus || []);
-      setSkuDrafts((res.skus || []).map(toSkuDraft));
+      const savedList = applySaleResult(res).skus;
+      setSkus(savedList);
+      setSkuDrafts(savedList.map(toSkuDraft));
       setRestocks(res.restocks || []);
       setEditingRestock(null);
       await onRefreshVendorMarket();
@@ -3586,8 +3591,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     try {
       const res = await businessStore.manageVendorRestock(session.token, { action: 'delete', id });
       if (res.state_version) stateVersionRef.current = res.state_version;
-      setSkus(res.skus || []);
-      setSkuDrafts((res.skus || []).map(toSkuDraft));
+      const savedList = applySaleResult(res).skus;
+      setSkus(savedList);
+      setSkuDrafts(savedList.map(toSkuDraft));
       setRestocks(res.restocks || []);
       await onRefreshVendorMarket();
       onNotify('Restock entry deleted and stock rolled back');
@@ -3869,8 +3875,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         ],
         eventCostForm.date || todayIsoDate()
       );
-      setSkus(res.skus || []);
-      setSkuDrafts((res.skus || []).map(toSkuDraft));
+      const savedList = applySaleResult(res).skus;
+      setSkus(savedList);
+      setSkuDrafts(savedList.map(toSkuDraft));
       setRestocks(res.restocks || []);
       setEventCostModalOpen(false);
       onNotify('Event setup cost logged (kept separate from sellable stock)');
@@ -3942,7 +3949,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         ],
         []
       );
-      const savedSkus = res.skus || [];
+      const savedSkus = applySaleResult(res).skus;
       setSkus(savedSkus);
       setSkuDrafts(savedSkus.map(toSkuDraft));
       setTransportRouteModalOpen(false);
@@ -4870,8 +4877,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
             payload_gz_b64: payloadGzB64,
           });
           if (res.skus) {
-            setSkus(res.skus);
-            setSkuDrafts(res.skus.map(toSkuDraft));
+            const savedList = applySaleResult(res).skus;
+            setSkus(savedList);
+            setSkuDrafts(savedList.map(toSkuDraft));
           }
           if (res.sales) setSales(res.sales);
           syncedTotal += 1;
@@ -4953,8 +4961,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       if (restoredSkus.length > 0 && locationComplete) {
         const res = await businessStore.bulkSaveSkus(session.token, restoredSkus, []);
         if (res.skus) {
-          setSkus(res.skus);
-          setSkuDrafts(res.skus.map(toSkuDraft));
+          const savedList = applySaleResult(res).skus;
+          setSkus(savedList);
+          setSkuDrafts(savedList.map(toSkuDraft));
         }
       } else if (restoredSkus.length > 0) {
         setSkus(restoredSkus);
