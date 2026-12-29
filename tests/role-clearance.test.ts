@@ -12,6 +12,15 @@ test('every core job role and HR Manager is assignable and seeded with exactly i
   const db = new DatabaseSync(':memory:');
   applySqliteMigrations(db);
   assert.equal(ASSIGNABLE_ROLES.length, 14);
+  assert.equal(
+    db.prepare("SELECT 1 FROM role_permissions WHERE role_id = 'manager' AND permission_key = 'staff.manage'").get(),
+    undefined,
+    'migration revokes employee administration from legacy managers'
+  );
+  assert.ok(
+    db.prepare("SELECT 1 FROM role_permissions WHERE role_id = 'manager' AND permission_key = 'branches.manage'").get(),
+    'legacy manager retains operational branch workflows'
+  );
   for (const role of ASSIGNABLE_ROLES) {
     assert.ok(db.prepare('SELECT 1 FROM roles WHERE id = ?').get(role.id), role.id);
     if (!role.permissions) continue;
@@ -25,7 +34,10 @@ test('nobody gives their own role or a higher one', () => {
   assert.equal(canManageRole('hr_manager', 'branch_manager'), true);
   assert.equal(canManageRole('hr_manager', 'owner'), false);
   assert.equal(canManageRole('hr_manager', 'hr_manager'), false);
-  assert.equal(canManageRole('manager', 'cashier'), true);
+  assert.equal(canManageRole('hr_manager', 'manager'), false);
+  assert.equal(manageableRoles('hr_manager').some((r) => r.id === 'manager'), false);
+  assert.equal(canManageRole('manager', 'cashier'), false);
+  assert.equal(manageableRoles('manager').length, 0);
   for (const target of ['owner', 'manager', 'hr_manager', 'operations_manager', 'branch_manager', 'not_a_role']) {
     assert.equal(canManageRole('manager', target), false, target);
   }
@@ -76,6 +88,10 @@ test('the server enforces clearance when saving staff and issuing sign-in detail
   // The hierarchy backfill records the real job title, not 'cashier'.
   assert.equal((sqlite.prepare("SELECT role_id FROM role_assignments WHERE id = 'ra_staff_st_hr'").get() as { role_id: string }).role_id, 'hr_manager');
 
-  // A new role cannot manage staff.
+  // Legacy generic managers cannot create employees, assign roles or issue credentials; only owner and HR can.
+  assert.equal((await post('st_mgr', '/api/business/staff/save', { name: 'New cashier', role: 'cashier' })).status, 403);
+  assert.equal((await post('st_mgr', '/api/business/staff/credentials', { staff_id: 'st_hr' })).status, 403);
+
+  // A new operational role cannot manage staff.
   assert.equal((await post('st_new', '/api/business/staff/save', { name: 'Y', role: 'cashier' })).status, 403);
 });

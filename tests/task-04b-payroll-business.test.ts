@@ -136,7 +136,7 @@ function seedScopedStaff(
     businessId: string;
     staffId: string;
     name: string;
-    role: 'cashier' | 'manager' | 'accountant' | 'auditor';
+    role: 'cashier' | 'manager' | 'accountant' | 'auditor' | 'hr_manager';
     scopeType: 'business' | 'branch';
     scopeId: string;
   }
@@ -231,6 +231,14 @@ test('TASK 04B-1 (Business Admin, Sync, Devices, Org/RBAC, Governance): all 22 r
     staffId: 'stf_a_mgr',
     name: 'Alpha Mgr',
     role: 'manager',
+    scopeType: 'business',
+    scopeId: bizA,
+  });
+  seedScopedStaff(sqlite, {
+    businessId: bizA,
+    staffId: 'stf_a_hr',
+    name: 'Alpha HR',
+    role: 'hr_manager',
     scopeType: 'business',
     scopeId: bizA,
   });
@@ -595,11 +603,28 @@ test('TASK 04B-1 (Business Admin, Sync, Devices, Org/RBAC, Governance): all 22 r
 
   // 5. POST /api/v2/business/org/branches
   {
-    const okBr = await reqJson(env, {
+    const managerBranchDenied = await reqJson(env, {
       method: 'POST',
       path: '/api/v2/business/org/branches',
       token: tokA,
       staffId: 'stf_a_mgr',
+      body: { id: 'br_manager_denied', code: 'MGR-DENIED', name: 'Manager Denied Branch' },
+    });
+    assert.equal(managerBranchDenied.status, 403);
+
+    const hrBranch = await reqJson(env, {
+      method: 'POST',
+      path: '/api/v2/business/org/branches',
+      token: tokA,
+      staffId: 'stf_a_hr',
+      body: { id: 'br_hr_created', code: 'HR-NEW', name: 'HR Created Branch' },
+    });
+    assert.equal(hrBranch.status, 200);
+
+    const okBr = await reqJson(env, {
+      method: 'POST',
+      path: '/api/v2/business/org/branches',
+      token: tokA,
       body: { id: 'br_east', code: 'EAST', name: 'East Branch' },
     });
     assert.equal(okBr.status, 200);
@@ -629,14 +654,36 @@ test('TASK 04B-1 (Business Admin, Sync, Devices, Org/RBAC, Governance): all 22 r
 
   // 6. POST /api/v2/business/org/units
   {
-    const okUnit = await reqJson(env, {
+    const managerUnitDenied = await reqJson(env, {
+      method: 'POST',
+      path: '/api/v2/business/org/units',
+      token: tokA,
+      staffId: 'stf_a_mgr',
+      body: { unit_type: 'department', id: 'dep_manager_denied', branch_id: 'main', name: 'Manager Denied Unit' },
+    });
+    assert.equal(managerUnitDenied.status, 403);
+
+    const hrUnit = await reqJson(env, {
+      method: 'POST',
+      path: '/api/v2/business/org/units',
+      token: tokA,
+      staffId: 'stf_a_hr',
+      body: { unit_type: 'department', id: 'dep_hr_created', branch_id: 'main', name: 'HR Created Unit' },
+    });
+    assert.equal(hrUnit.status, 200);
+
+    const branchManagerUnitDenied = await reqJson(env, {
       method: 'POST',
       path: '/api/v2/business/org/units',
       token: tokA,
       staffId: 'stf_a_west',
       body: { unit_type: 'department', id: 'dep_a_west', branch_id: 'br_west', code: 'DEPW', name: 'West Dept' },
     });
-    assert.equal(okUnit.status, 200);
+    assert.equal(branchManagerUnitDenied.status, 403);
+    assert.equal(
+      sqlite.prepare("SELECT 1 FROM departments WHERE business_id = 'biz_scope_a' AND id = 'dep_a_west'").get(),
+      undefined
+    );
 
     // Cross-tenant denied
     const xTenant = await reqJson(env, {
@@ -671,7 +718,10 @@ test('TASK 04B-1 (Business Admin, Sync, Devices, Org/RBAC, Governance): all 22 r
 
   // 7. GET /api/v2/business/rbac/roles
   {
-    const okRoles = await reqJson(env, { method: 'GET', path: '/api/v2/business/rbac/roles', token: tokA, staffId: 'stf_a_mgr' });
+    const managerRolesDenied = await reqJson(env, { method: 'GET', path: '/api/v2/business/rbac/roles', token: tokA, staffId: 'stf_a_mgr' });
+    assert.equal(managerRolesDenied.status, 403);
+
+    const okRoles = await reqJson(env, { method: 'GET', path: '/api/v2/business/rbac/roles', token: tokA });
     assert.equal(okRoles.status, 200);
     const assignments = okRoles.json.assignments as Array<{ business_id: string; id: string }>;
     assert.ok(assignments.some((a) => a.business_id === bizA));
@@ -688,11 +738,19 @@ test('TASK 04B-1 (Business Admin, Sync, Devices, Org/RBAC, Governance): all 22 r
 
   // 8. POST /api/v2/business/rbac/assignments
   {
-    const okAssign = await reqJson(env, {
+    const managerAssignDenied = await reqJson(env, {
       method: 'POST',
       path: '/api/v2/business/rbac/assignments',
       token: tokA,
       staffId: 'stf_a_mgr',
+      body: { subject_uid: 'usr_a_viewer', subject_type: 'user', role_id: 'auditor', scope_type: 'branch', scope_id: 'br_west' },
+    });
+    assert.equal(managerAssignDenied.status, 403);
+
+    const okAssign = await reqJson(env, {
+      method: 'POST',
+      path: '/api/v2/business/rbac/assignments',
+      token: tokA,
       body: { subject_uid: 'usr_a_viewer', subject_type: 'user', role_id: 'auditor', scope_type: 'branch', scope_id: 'br_west' },
     });
     assert.equal(okAssign.status, 200);
@@ -702,7 +760,6 @@ test('TASK 04B-1 (Business Admin, Sync, Devices, Org/RBAC, Governance): all 22 r
       method: 'POST',
       path: '/api/v2/business/rbac/assignments',
       token: tokA,
-      staffId: 'stf_a_mgr',
       body: {
         id: `ra_${bizB}_stf_b_mgr`,
         subject_uid: 'attacker',
@@ -1265,6 +1322,22 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
   });
   seedScopedStaff(sqlite, {
     businessId: bizA,
+    staffId: 'stf_a_hr',
+    name: 'Alpha HR',
+    role: 'hr_manager',
+    scopeType: 'business',
+    scopeId: bizA,
+  });
+  seedScopedStaff(sqlite, {
+    businessId: bizA,
+    staffId: 'stf_a_hr_west',
+    name: 'Alpha West HR',
+    role: 'hr_manager',
+    scopeType: 'branch',
+    scopeId: 'br_west',
+  });
+  seedScopedStaff(sqlite, {
+    businessId: bizA,
     staffId: 'stf_a_acc',
     name: 'Alpha Acc',
     role: 'accountant',
@@ -1284,6 +1357,14 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
     staffId: 'stf_b_mgr',
     name: 'Beta Mgr',
     role: 'manager',
+    scopeType: 'business',
+    scopeId: bizB,
+  });
+  seedScopedStaff(sqlite, {
+    businessId: bizB,
+    staffId: 'stf_b_hr',
+    name: 'Beta HR',
+    role: 'hr_manager',
     scopeType: 'business',
     scopeId: bizB,
   });
@@ -1317,7 +1398,6 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
     method: 'POST',
     path: '/api/v2/payroll/employees',
     token: tokB,
-    staffId: 'stf_b_mgr',
     idempotencyKey: 'emp-b-1',
     body: {
       id: 'emp_b_1',
@@ -1330,11 +1410,20 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
   });
   assert.equal(empBRes.status, 201);
 
+  const managerEmployeeDenied = await reqJson(env, {
+    method: 'POST',
+    path: '/api/v2/payroll/employees',
+    token: tokB,
+    staffId: 'stf_b_mgr',
+    idempotencyKey: 'emp-b-manager-denied',
+    body: { id: 'emp_b_mgr_denied', branch_id: 'main', employee_code: 'EB-MGR', full_name: 'Manager Denied' },
+  });
+  assert.equal(managerEmployeeDenied.status, 403);
+
   const empAWestRes = await reqJson(env, {
     method: 'POST',
     path: '/api/v2/payroll/employees',
     token: tokA,
-    staffId: 'stf_a_west',
     idempotencyKey: 'emp-a-west',
     body: {
       id: 'emp_a_west',
@@ -1351,7 +1440,6 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
     method: 'POST',
     path: '/api/v2/payroll/employees',
     token: tokA,
-    staffId: 'stf_a_mgr',
     idempotencyKey: 'emp-a-cbd',
     body: {
       id: 'emp_a_cbd',
@@ -1363,14 +1451,13 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
   });
   assert.equal(empACbdRes.status, 201);
 
-  // Cross-tenant PK overwrite, foreign staff_id, foreign user_uid, cross-branch overwrite denied
+  // Cross-tenant primary-key collisions are concealed as not-found; the protected row remains unchanged.
   assert.equal(
     (
       await reqJson(env, {
         method: 'POST',
         path: '/api/v2/payroll/employees',
         token: tokA,
-        staffId: 'stf_a_mgr',
         idempotencyKey: 'emp-xtenant-id',
         body: { id: 'emp_b_1', branch_id: 'main', employee_code: 'HACK', full_name: 'Hacked' },
       })
@@ -1392,7 +1479,7 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
         body: { branch_id: 'main', staff_id: 'stf_b_mgr', employee_code: 'XSTF', full_name: 'X' },
       })
     ).status,
-    404
+    403
   );
   assert.equal(
     (
@@ -1413,7 +1500,7 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
         method: 'POST',
         path: '/api/v2/payroll/employees',
         token: tokA,
-        staffId: 'stf_a_west',
+        staffId: 'stf_a_hr_west',
         idempotencyKey: 'emp-xbranch-move',
         body: { id: 'emp_a_cbd', branch_id: 'br_west', employee_code: 'EAC1', full_name: 'Hijack' },
       })
@@ -1435,19 +1522,31 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
   const ctrAWestRes = await reqJson(env, {
     method: 'POST',
     path: '/api/v2/payroll/contracts',
-    token: tokA,
-    staffId: 'stf_a_mgr', // mgr activates for West Emp (non-self)
+    token: tokA, // owner authorises the employment contract
     idempotencyKey: 'ctr-a-west',
     body: { employee_id: 'emp_a_west', branch_id: 'br_west', start_date: '2026-06-01', basic_salary_minor: 4_000_000, activate: true },
   });
   assert.equal(ctrAWestRes.status, 201);
   const ctrAWestId = ctrAWestRes.json.contract_id as string;
 
+  // Legacy manager cannot administer employment contracts; owner performs the valid setup.
+  assert.equal(
+    (
+      await reqJson(env, {
+        method: 'POST',
+        path: '/api/v2/payroll/contracts',
+        token: tokA,
+        staffId: 'stf_a_mgr',
+        idempotencyKey: 'ctr-a-cbd-manager-denied',
+        body: { employee_id: 'emp_a_cbd', branch_id: 'br_cbd', start_date: '2026-06-01', basic_salary_minor: 6_000_000, activate: true },
+      })
+    ).status,
+    403
+  );
   const ctrACbdRes = await reqJson(env, {
     method: 'POST',
     path: '/api/v2/payroll/contracts',
     token: tokA,
-    staffId: 'stf_a_mgr',
     idempotencyKey: 'ctr-a-cbd',
     body: { employee_id: 'emp_a_cbd', branch_id: 'br_cbd', start_date: '2026-06-01', basic_salary_minor: 6_000_000, activate: true },
   });
@@ -1459,8 +1558,7 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
       await reqJson(env, {
         method: 'POST',
         path: '/api/v2/payroll/contracts',
-        token: tokA,
-        staffId: 'stf_a_west',
+        token: tokA, // owner reaches the tenant-bound lookup; foreign employee IDs remain concealed
         idempotencyKey: 'ctr-xtenant',
         body: { employee_id: 'emp_b_1', branch_id: 'br_west', basic_salary_minor: 100_000 },
       })
@@ -1473,7 +1571,7 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
         method: 'POST',
         path: '/api/v2/payroll/contracts',
         token: tokA,
-        staffId: 'stf_a_west',
+        staffId: 'stf_a_hr_west',
         idempotencyKey: 'ctr-xbranch',
         body: { employee_id: 'emp_a_cbd', branch_id: 'br_west', basic_salary_minor: 100_000 },
       })
@@ -1486,7 +1584,7 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
     method: 'POST',
     path: '/api/v2/payroll/pay-changes',
     token: tokB,
-    staffId: 'stf_b_mgr',
+    staffId: 'stf_b_hr',
     idempotencyKey: 'pcr-b-1',
     body: { employee_id: 'emp_b_1', contract_id: ctrBId, reason: 'Raise', new_basic_minor: 5_500_000 },
   });
@@ -1497,18 +1595,31 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
     method: 'POST',
     path: '/api/v2/payroll/pay-changes',
     token: tokA,
-    staffId: 'stf_a_west',
+    staffId: 'stf_a_hr',
     idempotencyKey: 'pcr-a-west',
     body: { employee_id: 'emp_a_west', contract_id: ctrAWestId, branch_id: 'br_west', effective_date: '2026-06-01', reason: 'Annual raise', new_basic_minor: 4_200_000 },
   });
   assert.equal(pcrAWestRes.status, 201);
   const pcrAWestId = pcrAWestRes.json.pay_change_request_id as string;
 
+  // Legacy manager cannot submit employee pay changes; owner performs the valid setup.
+  assert.equal(
+    (
+      await reqJson(env, {
+        method: 'POST',
+        path: '/api/v2/payroll/pay-changes',
+        token: tokA,
+        staffId: 'stf_a_mgr',
+        idempotencyKey: 'pcr-a-cbd-manager-denied',
+        body: { employee_id: 'emp_a_cbd', contract_id: ctrACbdId, branch_id: 'br_cbd', effective_date: '2026-06-01', reason: 'CBD raise', new_basic_minor: 6_200_000 },
+      })
+    ).status,
+    403
+  );
   const pcrACbdRes = await reqJson(env, {
     method: 'POST',
     path: '/api/v2/payroll/pay-changes',
     token: tokA,
-    staffId: 'stf_a_mgr',
     idempotencyKey: 'pcr-a-cbd',
     body: { employee_id: 'emp_a_cbd', contract_id: ctrACbdId, branch_id: 'br_cbd', effective_date: '2026-06-01', reason: 'CBD raise', new_basic_minor: 6_200_000 },
   });
@@ -1520,8 +1631,7 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
       await reqJson(env, {
         method: 'POST',
         path: '/api/v2/payroll/pay-changes',
-        token: tokA,
-        staffId: 'stf_a_west',
+        token: tokA, // owner reaches the tenant-bound lookup; foreign employee IDs remain concealed
         idempotencyKey: 'pcr-xtenant',
         body: { employee_id: 'emp_b_1', contract_id: ctrBId, branch_id: 'br_west', reason: 'Hack', new_basic_minor: 9_000_000 },
       })
@@ -1534,7 +1644,7 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
         method: 'POST',
         path: '/api/v2/payroll/pay-changes',
         token: tokA,
-        staffId: 'stf_a_west',
+        staffId: 'stf_a_hr_west',
         idempotencyKey: 'pcr-xbranch',
         body: { employee_id: 'emp_a_cbd', contract_id: ctrACbdId, branch_id: 'br_west', reason: 'X', new_basic_minor: 9_000_000 },
       })
@@ -1565,7 +1675,7 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
         method: 'POST',
         path: `/api/v2/payroll/pay-changes/${pcrACbdId}/decide`,
         token: tokA,
-        staffId: 'stf_a_west',
+        staffId: 'stf_a_hr_west',
         idempotencyKey: 'pcr-dec-xbranch',
         body: { branch_id: 'br_west', decision: 'APPROVE' },
       })
@@ -1578,6 +1688,7 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
         method: 'POST',
         path: `/api/v2/payroll/pay-changes/${pcrAWestId}/decide`,
         token: tokA,
+        staffId: 'stf_a_hr_west',
         idempotencyKey: 'pcr-dec-ok',
         body: { decision: 'APPROVE' },
       })
@@ -1585,12 +1696,32 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
     200
   );
 
+  const managerPayDecisionReplayDenied = await reqJson(env, {
+    method: 'POST',
+    path: `/api/v2/payroll/pay-changes/${pcrAWestId}/decide`,
+    token: tokA,
+    staffId: 'stf_a_mgr',
+    idempotencyKey: 'pcr-dec-ok',
+    body: { decision: 'APPROVE' },
+  });
+  assert.equal(managerPayDecisionReplayDenied.status, 403);
+
   // 5, 6, 7, 8. Leave types, balances, requests, decide
-  const ltBRes = await reqJson(env, {
+  const managerLeaveTypeDenied = await reqJson(env, {
     method: 'POST',
     path: '/api/v2/payroll/leave/types',
     token: tokB,
     staffId: 'stf_b_mgr',
+    idempotencyKey: 'lt-b-manager-denied',
+    body: { code: 'MGR', name: 'Manager Must Not Create Leave Types' },
+  });
+  assert.equal(managerLeaveTypeDenied.status, 403);
+
+  const ltBRes = await reqJson(env, {
+    method: 'POST',
+    path: '/api/v2/payroll/leave/types',
+    token: tokB,
+    staffId: 'stf_b_hr',
     idempotencyKey: 'lt-b-1',
     body: { id: 'lt_custom_b', code: 'STUDY', name: 'Study Leave', is_paid: 1 },
   });
@@ -1600,7 +1731,7 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
     method: 'POST',
     path: '/api/v2/payroll/leave/types',
     token: tokA,
-    staffId: 'stf_a_mgr',
+    staffId: 'stf_a_hr',
     idempotencyKey: 'lt-a-1',
     body: { id: 'lt_custom_a', code: 'MATERNITY', name: 'Maternity Leave', is_paid: 1 },
   });
@@ -1612,7 +1743,7 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
         method: 'POST',
         path: '/api/v2/payroll/leave/types',
         token: tokA,
-        staffId: 'stf_a_mgr',
+        staffId: 'stf_a_hr',
         idempotencyKey: 'lt-xtenant',
         body: { id: 'lt_custom_b', code: 'STUDY', name: 'Tampered' },
       })
@@ -1620,14 +1751,24 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
     404
   );
 
-  // Leave balances
+  // Leave balances: HR may administer balances only within its assigned scope.
+  const managerLeaveBalanceDenied = await reqJson(env, {
+    method: 'POST',
+    path: '/api/v2/payroll/leave/balances',
+    token: tokA,
+    staffId: 'stf_a_west',
+    idempotencyKey: 'lb-manager-denied',
+    body: { employee_id: 'emp_a_west', branch_id: 'br_west', leave_type_id: 'lt_custom_a', leave_year: 2026, entitled_days: 21 },
+  });
+  assert.equal(managerLeaveBalanceDenied.status, 403);
+  assert.equal(sqlite.prepare("SELECT 1 FROM hr_leave_balances WHERE business_id = ? AND employee_id = ?").get(bizA, 'emp_a_west'), undefined);
   assert.equal(
     (
       await reqJson(env, {
         method: 'POST',
         path: '/api/v2/payroll/leave/balances',
         token: tokA,
-        staffId: 'stf_a_west',
+        staffId: 'stf_a_hr_west',
         idempotencyKey: 'lb-ok',
         body: { employee_id: 'emp_a_west', branch_id: 'br_west', leave_type_id: 'lt_custom_a', leave_year: 2026, entitled_days: 21 },
       })
@@ -1640,7 +1781,7 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
         method: 'POST',
         path: '/api/v2/payroll/leave/balances',
         token: tokA,
-        staffId: 'stf_a_west',
+        staffId: 'stf_a_hr_west',
         idempotencyKey: 'lb-xtenant',
         body: { employee_id: 'emp_a_west', branch_id: 'br_west', leave_type_id: 'lt_custom_b', leave_year: 2026, entitled_days: 10 },
       })
@@ -1653,7 +1794,7 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
         method: 'POST',
         path: '/api/v2/payroll/leave/balances',
         token: tokA,
-        staffId: 'stf_a_west',
+        staffId: 'stf_a_hr_west',
         idempotencyKey: 'lb-xbranch',
         body: { employee_id: 'emp_a_cbd', leave_type_id: 'lt_custom_a', branch_id: 'br_west', leave_year: 2026, entitled_days: 10 },
       })
@@ -1721,13 +1862,22 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
     ).status,
     403
   );
+  const managerLeaveDecisionDenied = await reqJson(env, {
+    method: 'POST',
+    path: `/api/v2/payroll/leave/requests/${lrAWestId}/decide`,
+    token: tokA,
+    staffId: 'stf_a_west',
+    idempotencyKey: 'lr-dec-manager-denied',
+    body: { decision: 'APPROVE' },
+  });
+  assert.equal(managerLeaveDecisionDenied.status, 403);
+
   assert.equal(
     (
       await reqJson(env, {
         method: 'POST',
         path: `/api/v2/payroll/leave/requests/${lrBId}/decide`,
         token: tokA,
-        staffId: 'stf_a_mgr',
         idempotencyKey: 'lr-dec-xtenant',
         body: { decision: 'APPROVE' },
       })
@@ -1740,7 +1890,7 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
         method: 'POST',
         path: `/api/v2/payroll/leave/requests/${lrACbdId}/decide`,
         token: tokA,
-        staffId: 'stf_a_west',
+        staffId: 'stf_a_hr_west',
         idempotencyKey: 'lr-dec-xbranch',
         body: { branch_id: 'br_west', decision: 'APPROVE' },
       })
@@ -1753,13 +1903,23 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
         method: 'POST',
         path: `/api/v2/payroll/leave/requests/${lrAWestId}/decide`,
         token: tokA,
-        staffId: 'stf_a_mgr',
+        staffId: 'stf_a_hr_west',
         idempotencyKey: 'lr-dec-ok',
         body: { decision: 'APPROVE' },
       })
     ).status,
     200
   );
+
+  const managerLeaveDecisionReplayDenied = await reqJson(env, {
+    method: 'POST',
+    path: `/api/v2/payroll/leave/requests/${lrAWestId}/decide`,
+    token: tokA,
+    staffId: 'stf_a_mgr',
+    idempotencyKey: 'lr-dec-ok',
+    body: { decision: 'APPROVE' },
+  });
+  assert.equal(managerLeaveDecisionReplayDenied.status, 403);
 
   // 9 & 10. Attendance & Sync Shifts
   assert.equal(
@@ -1955,13 +2115,23 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
   assert.equal(dtARes.status, 201);
   const dtAId = dtARes.json.deduction_type_id as string;
 
+  const managerEmployeeDeductionDenied = await reqJson(env, {
+    method: 'POST',
+    path: '/api/v2/payroll/employee-deductions',
+    token: tokA,
+    staffId: 'stf_a_west',
+    idempotencyKey: 'ed-manager-denied',
+    body: { employee_id: 'emp_a_west', branch_id: 'br_west', deduction_type_id: dtAId, amount_minor: 50_000 },
+  });
+  assert.equal(managerEmployeeDeductionDenied.status, 403);
+
   assert.equal(
     (
       await reqJson(env, {
         method: 'POST',
         path: '/api/v2/payroll/employee-deductions',
         token: tokA,
-        staffId: 'stf_a_west',
+        staffId: 'stf_a_hr_west',
         idempotencyKey: 'ed-ok',
         body: { employee_id: 'emp_a_west', branch_id: 'br_west', deduction_type_id: dtAId, amount_minor: 50_000 },
       })
@@ -1974,7 +2144,7 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
         method: 'POST',
         path: '/api/v2/payroll/employee-deductions',
         token: tokA,
-        staffId: 'stf_a_west',
+        staffId: 'stf_a_hr_west',
         idempotencyKey: 'ed-xtenant',
         body: { employee_id: 'emp_a_west', branch_id: 'br_west', deduction_type_id: dtBId, amount_minor: 50_000 },
       })
@@ -1987,7 +2157,7 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
         method: 'POST',
         path: '/api/v2/payroll/employee-deductions',
         token: tokA,
-        staffId: 'stf_a_west',
+        staffId: 'stf_a_hr_west',
         idempotencyKey: 'ed-xbranch',
         body: { employee_id: 'emp_a_cbd', branch_id: 'br_west', deduction_type_id: dtAId, amount_minor: 50_000 },
       })
@@ -2160,12 +2330,23 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
     403
   );
 
+  // Legacy managers cannot create payroll runs; HR owns the employee/payroll administration workflow.
+  const managerPayrollRunDenied = await reqJson(env, {
+    method: 'POST',
+    path: '/api/v2/payroll/runs',
+    token: tokA,
+    staffId: 'stf_a_west',
+    idempotencyKey: 'pr-manager-denied',
+    body: { branch_id: 'br_west', period_ym: periodYm, pay_date: '2026-06-28' },
+  });
+  assert.equal(managerPayrollRunDenied.status, 403);
+
   // Create run for Tenant B (isolated)
   const runBRes = await reqJson(env, {
     method: 'POST',
     path: '/api/v2/payroll/runs',
     token: tokB,
-    staffId: 'stf_b_mgr',
+    staffId: 'stf_b_hr',
     idempotencyKey: 'pr-b-1',
     body: { branch_id: 'main', period_ym: periodYm, pay_date: '2026-06-28' },
   });
@@ -2177,7 +2358,7 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
     method: 'POST',
     path: '/api/v2/payroll/runs',
     token: tokA,
-    staffId: 'stf_a_west',
+    staffId: 'stf_a_hr_west',
     idempotencyKey: 'pr-a-west',
     body: { branch_id: 'br_west', period_ym: periodYm, pay_date: '2026-06-28' },
   });
@@ -2189,7 +2370,7 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
     method: 'POST',
     path: '/api/v2/payroll/runs',
     token: tokA,
-    staffId: 'stf_a_mgr',
+    staffId: 'stf_a_hr',
     idempotencyKey: 'pr-a-cbd',
     body: { branch_id: 'br_cbd', period_ym: periodYm, pay_date: '2026-06-28' },
   });
@@ -2202,7 +2383,7 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
         method: 'POST',
         path: '/api/v2/payroll/runs',
         token: tokA,
-        staffId: 'stf_a_west',
+        staffId: 'stf_a_hr_west',
         idempotencyKey: 'pr-xbranch',
         body: { branch_id: 'br_cbd', period_ym: periodYm },
       })

@@ -1,4 +1,4 @@
-import { isBranchBoundRole } from '../../../src/shared/orgRbac/assignableRoles.ts';
+import { canManageRole, isBranchBoundRole } from '../../../src/shared/orgRbac/assignableRoles.ts';
 import { makeJournalId } from '../../../src/shared/accounting/posting.ts';
 import {
   assertLeaveDecisionAllowed,
@@ -1252,15 +1252,12 @@ export const payrollModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const requestedBranch = resolveRequestedBranch(ctx, body.branch_id, 'staff.manage');
-      if (!requestedBranch) {
-        requirePermission(ctx, 'staff.manage');
+      if (!canManageRole(ctx.role, 'cashier')) {
+        throw new GuardError(403, 'ROLE_ABOVE_CLEARANCE', 'Only the owner or authorised HR may decide employee pay changes.');
       }
+      const requestedBranch = resolveRequestedBranch(ctx, body.branch_id, 'staff.manage');
       const idempotencyKey = requireIdempotencyKey(request, body);
       const reqId = String(params.id || '').trim();
-
-      const dup = await checkSyncIdempotency(env.DB, businessId, 'hr_pay_change_decisions', idempotencyKey);
-      if (dup) return jsonResponse({ ok: true, deduplicated: true, ...dup });
 
       const decision = String(body.decision || '').trim().toUpperCase();
       if (decision !== 'APPROVE' && decision !== 'REJECT') {
@@ -1279,6 +1276,9 @@ export const payrollModule: WorkerModule = {
       }
       const reqBranch = assertBranchBelongsToBusiness(ctx, reqRow.branch_id);
       requirePermission(ctx, 'staff.manage', reqBranch);
+
+      const dup = await checkSyncIdempotency(env.DB, businessId, 'hr_pay_change_decisions', idempotencyKey);
+      if (dup) return jsonResponse({ ok: true, deduplicated: true, ...dup });
 
       const employee = await env.DB
         .prepare('SELECT id, user_uid, staff_id FROM hr_employees WHERE business_id = ? AND id = ? LIMIT 1')
@@ -1653,15 +1653,12 @@ export const payrollModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
-      const requestedBranch = resolveRequestedBranch(ctx, body.branch_id, 'staff.manage');
-      if (!requestedBranch) {
-        requirePermission(ctx, 'staff.manage');
+      if (!canManageRole(ctx.role, 'cashier')) {
+        throw new GuardError(403, 'ROLE_ABOVE_CLEARANCE', 'Only the owner or authorised HR may decide employee leave requests.');
       }
+      const requestedBranch = resolveRequestedBranch(ctx, body.branch_id, 'staff.manage');
       const idempotencyKey = requireIdempotencyKey(request, body);
       const reqId = String(params.id || '').trim();
-
-      const dup = await checkSyncIdempotency(env.DB, businessId, 'hr_leave_decisions', idempotencyKey);
-      if (dup) return jsonResponse({ ok: true, deduplicated: true, ...dup });
 
       const decision = String(body.decision || '').trim().toUpperCase();
       if (decision !== 'APPROVE' && decision !== 'REJECT') {
@@ -1678,6 +1675,9 @@ export const payrollModule: WorkerModule = {
       }
       const lrBranch = assertBranchBelongsToBusiness(ctx, lr.branch_id);
       requirePermission(ctx, 'staff.manage', lrBranch);
+
+      const dup = await checkSyncIdempotency(env.DB, businessId, 'hr_leave_decisions', idempotencyKey);
+      if (dup) return jsonResponse({ ok: true, deduplicated: true, ...dup });
 
       const employee = await env.DB
         .prepare('SELECT id, user_uid, staff_id FROM hr_employees WHERE business_id = ? AND id = ? LIMIT 1')

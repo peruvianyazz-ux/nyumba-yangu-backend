@@ -402,7 +402,7 @@ export const CommerceVanRepsPanel: React.FC<CommerceVanRepsPanelProps> = ({
             </h4>
           </div>
           {!isReadOnlyRole && (
-            <Allow need="staff.manage"><form onSubmit={handleCreateRep} className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <Allow need="branches.manage"><form onSubmit={handleCreateRep} className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               <input
                 value={repCode}
                 onChange={(e) => setRepCode(e.target.value)}
@@ -469,7 +469,7 @@ export const CommerceVanRepsPanel: React.FC<CommerceVanRepsPanelProps> = ({
             Salesperson Commission Rules &amp; Payouts
           </h4>
           {!isReadOnlyRole && (
-            <Allow need="staff.manage"><form onSubmit={handleCreateCommRule} className="flex flex-wrap items-center gap-2">
+            <Allow need="branches.manage"><form onSubmit={handleCreateCommRule} className="flex flex-wrap items-center gap-2">
               <input
                 value={ruleName}
                 onChange={(e) => setRuleName(e.target.value)}

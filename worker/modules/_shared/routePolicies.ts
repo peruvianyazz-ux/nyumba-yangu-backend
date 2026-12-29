@@ -1,7 +1,7 @@
 import type { CanonicalPermissionKey } from '../../../src/shared/orgRbac/permissions.ts';
 
 export type RoutePolicyKind = 'public' | 'session' | 'business' | 'platform_admin';
-export type RouteBranchScope = 'none' | 'branch' | 'consolidated';
+export type RouteBranchScope = 'none' | 'branch' | 'consolidated' | 'resource';
 export type RouteAltAuthKind = 'analytics_api_key' | 'partner_postback';
 export type RouteWildcardBusinessMode = 'star' | 'any_for_admin';
 
@@ -10,6 +10,10 @@ export interface RoutePolicy {
   permission?: CanonicalPermissionKey;
   anyPermission?: readonly CanonicalPermissionKey[];
   allPermissions?: readonly CanonicalPermissionKey[];
+  /**
+   * `resource` means the handler must authorize the stored resource branch using
+   * `permission` before returning data, replaying idempotency, or mutating.
+   */
   branchScope?: RouteBranchScope;
   allowStarBranch?: boolean;
   altAuth?: RouteAltAuthKind;
@@ -37,8 +41,8 @@ export const ROUTE_POLICIES: Record<string, RoutePolicy> = {
   "POST /api/v2/devices/heartbeat": {"kind":"business","permission":"sync.write","branchScope":"branch"},
   "POST /api/v2/business/offline-sales/sync": {"kind":"business","permission":"sales.create","branchScope":"branch"},
   "GET /api/v2/business/org/structure": {"kind":"business","permission":"reports.view","branchScope":"none"},
-  "POST /api/v2/business/org/branches": {"kind":"business","permission":"branches.manage","branchScope":"none"},
-  "POST /api/v2/business/org/units": {"kind":"business","permission":"branches.manage","branchScope":"none"},
+  "POST /api/v2/business/org/branches": {"kind":"business","permission":"staff.manage","branchScope":"none"},
+  "POST /api/v2/business/org/units": {"kind":"business","permission":"staff.manage","branchScope":"none"},
   "GET /api/v2/business/rbac/roles": {"kind":"business","permission":"staff.manage","branchScope":"none"},
   "POST /api/v2/business/rbac/assignments": {"kind":"business","permission":"staff.manage","branchScope":"none"},
   "POST /api/v2/business/order-codes": {"kind":"business","permission":"sales.create","branchScope":"none"},
@@ -197,7 +201,7 @@ export const ROUTE_POLICIES: Record<string, RoutePolicy> = {
   "POST /api/v2/inventory/consignment": {"kind":"business","permission":"inventory.adjust","branchScope":"branch"},
   "POST /api/v2/inventory/adjustments": {"kind":"business","permission":"inventory.adjust","branchScope":"branch"},
   "GET /api/v2/warehouse/stock": {"kind":"business","permission":"reports.view","branchScope":"consolidated"},
-  "POST /api/v2/warehouse/warehouses": {"kind":"business","permission":"branches.manage","branchScope":"branch"},
+  "POST /api/v2/warehouse/warehouses": {"kind":"business","permission":"staff.manage","branchScope":"branch"},
   "GET /api/v2/warehouse/reorder-rules": {"kind":"business","permission":"reports.view","branchScope":"consolidated"},
   "POST /api/v2/warehouse/reorder-rules": {"kind":"business","permission":"inventory.adjust","branchScope":"branch","allowStarBranch":true},
   "POST /api/v2/warehouse/reservations": {"kind":"business","permission":"inventory.adjust","branchScope":"branch"},
@@ -255,11 +259,11 @@ export const ROUTE_POLICIES: Record<string, RoutePolicy> = {
   "POST /api/v2/payroll/employees": {"kind":"business","permission":"staff.manage","branchScope":"none"},
   "POST /api/v2/payroll/contracts": {"kind":"business","permission":"staff.manage","branchScope":"none"},
   "POST /api/v2/payroll/pay-changes": {"kind":"business","permission":"staff.manage","branchScope":"none"},
-  "POST /api/v2/payroll/pay-changes/:id/decide": {"kind":"business","permission":"staff.manage","branchScope":"none"},
+  "POST /api/v2/payroll/pay-changes/:id/decide": {"kind":"business","permission":"staff.manage","branchScope":"resource"},
   "POST /api/v2/payroll/leave/types": {"kind":"business","permission":"staff.manage","branchScope":"none"},
   "POST /api/v2/payroll/leave/balances": {"kind":"business","permission":"staff.manage","branchScope":"none"},
   "POST /api/v2/payroll/leave/requests": {"kind":"business","permission":"shifts.manage","branchScope":"none"},
-  "POST /api/v2/payroll/leave/requests/:id/decide": {"kind":"business","permission":"staff.manage","branchScope":"none"},
+  "POST /api/v2/payroll/leave/requests/:id/decide": {"kind":"business","permission":"staff.manage","branchScope":"resource"},
   "POST /api/v2/payroll/attendance": {"kind":"business","permission":"shifts.manage","branchScope":"none"},
   "POST /api/v2/payroll/attendance/sync-shifts": {"kind":"business","permission":"shifts.manage","branchScope":"none"},
   "POST /api/v2/payroll/statutory/rules": {"kind":"business","permission":"ledger.post","branchScope":"none"},
@@ -486,9 +490,9 @@ export const ROUTE_POLICIES: Record<string, RoutePolicy> = {
   "GET /api/v2/commerce/territories": {"kind":"business","permission":"sales.read","branchScope":"none"},
   "POST /api/v2/commerce/territories": {"kind":"business","permission":"branches.manage","branchScope":"branch"},
   "GET /api/v2/commerce/reps": {"kind":"business","permission":"sales.read","branchScope":"none"},
-  "POST /api/v2/commerce/reps": {"kind":"business","permission":"staff.manage","branchScope":"branch"},
+  "POST /api/v2/commerce/reps": {"kind":"business","permission":"branches.manage","branchScope":"branch"},
   "GET /api/v2/commerce/commission-rules": {"kind":"business","permission":"reports.view","branchScope":"none"},
-  "POST /api/v2/commerce/commission-rules": {"kind":"business","permission":"staff.manage","branchScope":"branch"},
+  "POST /api/v2/commerce/commission-rules": {"kind":"business","permission":"branches.manage","branchScope":"branch"},
   "GET /api/v2/commerce/commissions": {"kind":"business","permission":"reports.view","branchScope":"none"},
   "POST /api/v2/commerce/commissions/:id/pay": {"kind":"business","permission":"ledger.post","branchScope":"branch"},
   "GET /api/v2/commerce/van-routes": {"kind":"business","permission":"sales.read","branchScope":"none"},

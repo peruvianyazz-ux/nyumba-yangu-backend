@@ -54,6 +54,7 @@ import {
   ensureBusinessCoa,
 } from '../accounting/posting.ts';
 import { appendAuditEventD1 } from '../governance/enforce.ts';
+import { canManageRole } from '../../../src/shared/orgRbac/assignableRoles.ts';
 import type { WorkerModule } from '../registry.ts';
 import { applyStocktakeToBlob, loadBlobSkus, type BlobSku } from './blobStock.ts';
 import { enqueueAnalyticsAggregateJob } from '../analytics/aggregateJob.ts';
@@ -747,7 +748,10 @@ export const warehouseModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      requirePermission(ctx, 'branches.manage', branchId);
+      if (!canManageRole(ctx.role, 'cashier')) {
+        throw new GuardError(403, 'ROLE_ABOVE_CLEARANCE', 'Only the owner or authorised HR may create or administer warehouses.');
+      }
+      requirePermission(ctx, 'staff.manage', branchId);
       const idempotencyKey = requireIdempotencyKey(request, body);
 
       const code = cleanText(body.code, 24)?.toUpperCase();
@@ -763,7 +767,7 @@ export const warehouseModule: WorkerModule = {
         .first<{ branch_id: string }>();
       if (existingWarehouse) {
         const existingBranchId = resolveTenantBranchId(ctx, existingWarehouse.branch_id);
-        requirePermission(ctx, 'branches.manage', existingBranchId);
+        requirePermission(ctx, 'staff.manage', existingBranchId);
       }
       const scopedIdempotencyKey = `${branchId}:${idempotencyKey}`;
       const replay = await checkIdempotencyReplay(env.DB, businessId, scopedIdempotencyKey);

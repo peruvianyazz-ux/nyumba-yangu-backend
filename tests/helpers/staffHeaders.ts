@@ -34,7 +34,7 @@ export async function signStaffHeaders(
 /** Test-only: seeds an active staff member with a role assignment (mirrors the PIN-login staff model). */
 export function seedTestStaff(
   sqlite: { prepare: (sql: string) => { run: (...v: never[]) => unknown } },
-  opts: { businessId: string; staffId: string; role: 'cashier' | 'manager' | 'accountant' | 'auditor' }
+  opts: { businessId: string; staffId: string; role: 'cashier' | 'manager' | 'accountant' | 'auditor' | 'hr_manager' }
 ): void {
   const nowIso = new Date().toISOString();
   sqlite

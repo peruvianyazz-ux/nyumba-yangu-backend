@@ -389,6 +389,9 @@ test('04B-10 warehouse direct-ID mutations reject another branch and preserve st
     const businessId = 'authz_warehouse_writes';
     seedBusiness(sqlite, businessId, 'authz-warehouse-writes-token');
     seedBranchManager(sqlite, businessId, 'authz_warehouse_writes_manager', 'branch_a');
+    seedTestStaff(sqlite, { businessId, staffId: 'authz_warehouse_writes_hr', role: 'hr_manager' });
+    sqlite.prepare(`UPDATE role_assignments SET scope_type = 'branch', scope_id = 'branch_a'
+      WHERE id = ? AND business_id = ?`).run(`ra_${businessId}_authz_warehouse_writes_hr`, businessId);
     seedSku(sqlite, businessId);
     seedWarehouse(sqlite, businessId, 'warehouse_b', 'branch_b');
     seedReservation(sqlite, businessId, 'reservation_b', 'branch_b');
@@ -396,9 +399,39 @@ test('04B-10 warehouse direct-ID mutations reject another branch and preserve st
     seedTransfer(sqlite, businessId, 'transfer_to_b', 'branch_a', 'branch_b', 'IN_TRANSIT');
     seedStocktake(sqlite, businessId, 'stocktake_b', 'branch_b', 'PENDING_APPROVAL');
 
-    const warehouseMove = await requestJson(env, {
+    const managerWarehouseCreate = await requestJson(env, {
       token: 'authz-warehouse-writes-token', method: 'POST',
       path: '/api/v2/warehouse/warehouses', staffId: 'authz_warehouse_writes_manager',
+      body: {
+        business_id: businessId, branch_id: 'branch_a', id: 'warehouse_manager_new',
+        code: 'MGR-NEW', name: 'Manager Must Not Create Warehouse', idempotency_key: 'warehouse-manager-denied',
+      },
+    });
+    assert.equal(managerWarehouseCreate.status, 403);
+
+    const hrWarehouseCreate = await requestJson(env, {
+      token: 'authz-warehouse-writes-token', method: 'POST',
+      path: '/api/v2/warehouse/warehouses', staffId: 'authz_warehouse_writes_hr',
+      body: {
+        business_id: businessId, branch_id: 'branch_a', id: 'warehouse_hr_new',
+        code: 'HR-NEW', name: 'HR Created Warehouse', idempotency_key: 'warehouse-hr-create',
+      },
+    });
+    assert.equal(hrWarehouseCreate.status, 201);
+
+    const hrCannotCreateOutsideScope = await requestJson(env, {
+      token: 'authz-warehouse-writes-token', method: 'POST',
+      path: '/api/v2/warehouse/warehouses', staffId: 'authz_warehouse_writes_hr',
+      body: {
+        business_id: businessId, branch_id: 'branch_b', id: 'warehouse_hr_other',
+        code: 'HR-OTHER', name: 'Out of Scope Warehouse', idempotency_key: 'warehouse-hr-outside',
+      },
+    });
+    assert.equal(hrCannotCreateOutsideScope.status, 403);
+
+    const warehouseMove = await requestJson(env, {
+      token: 'authz-warehouse-writes-token', method: 'POST',
+      path: '/api/v2/warehouse/warehouses', staffId: 'authz_warehouse_writes_hr',
       body: {
         business_id: businessId, branch_id: 'branch_a', id: 'warehouse_b',
         code: 'MOVED', name: 'Attempted cross-branch move', idempotency_key: 'warehouse-move',

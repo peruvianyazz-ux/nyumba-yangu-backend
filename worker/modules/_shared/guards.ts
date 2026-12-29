@@ -1448,7 +1448,15 @@ export function assertRoutePolicyConfigured(
     const allPerms = Array.isArray(policy.allPermissions)
       ? policy.allPermissions.map((p) => String(p || '').trim()).filter(Boolean)
       : [];
-    if (!single && anyPerms.length === 0 && allPerms.length === 0) {
+    if (policy.branchScope === 'resource') {
+      if (!single || anyPerms.length > 0 || allPerms.length > 0) {
+        throw new GuardError(
+          403,
+          'AUTHZ_POLICY_INVALID',
+          `Resource-scoped route '${method.toUpperCase()} ${path}' must declare exactly one permission for its handler to enforce against the stored resource branch.`
+        );
+      }
+    } else if (!single && anyPerms.length === 0 && allPerms.length === 0) {
       throw new GuardError(
         403,
         'AUTHZ_PERMISSION_REQUIRED',
@@ -1544,6 +1552,13 @@ export async function authorizeRoute(
     });
     resolvedBranchId = scope;
     permBranchId = scope === '__consolidated__' ? undefined : scope;
+  } else if (policy.branchScope === 'resource') {
+    // The handler loads the tenant-owned resource and enforces policy.permission
+    // against its stored branch before returning data, replaying idempotency, or mutating.
+    if (cleanRawBranch) {
+      resolvedBranchId = resolveTenantBranchId(ctx, cleanRawBranch);
+    }
+    permBranchId = undefined;
   } else if (policy.branchScope === 'branch') {
     if (policy.allowStarBranch && cleanRawBranch === '*') {
       resolveConsolidatedOrBranchScope(ctx, '*', { allowStar: true });
@@ -1566,27 +1581,29 @@ export async function authorizeRoute(
     }
   }
 
-  const allPerms = Array.isArray(policy.allPermissions) ? policy.allPermissions : [];
-  for (const perm of allPerms) {
-    requirePermission(ctx, perm, permBranchId);
-  }
-
-  const anyPerms = Array.isArray(policy.anyPermission) ? policy.anyPermission : [];
-  if (anyPerms.length > 0) {
-    const allowed = anyPerms.some(
-      (perm) => evaluatePermission(ctx, perm, permBranchId).allowed
-    );
-    if (!allowed) {
-      throw new GuardError(
-        403,
-        'FORBIDDEN',
-        `Role '${ctx.role}' lacks required permission (${anyPerms.join(' or ')})`
-      );
+  if (policy.branchScope !== 'resource') {
+    const allPerms = Array.isArray(policy.allPermissions) ? policy.allPermissions : [];
+    for (const perm of allPerms) {
+      requirePermission(ctx, perm, permBranchId);
     }
-  }
 
-  if (policy.permission) {
-    requirePermission(ctx, policy.permission, permBranchId);
+    const anyPerms = Array.isArray(policy.anyPermission) ? policy.anyPermission : [];
+    if (anyPerms.length > 0) {
+      const allowed = anyPerms.some(
+        (perm) => evaluatePermission(ctx, perm, permBranchId).allowed
+      );
+      if (!allowed) {
+        throw new GuardError(
+          403,
+          'FORBIDDEN',
+          `Role '${ctx.role}' lacks required permission (${anyPerms.join(' or ')})`
+        );
+      }
+    }
+
+    if (policy.permission) {
+      requirePermission(ctx, policy.permission, permBranchId);
+    }
   }
 
   return {
