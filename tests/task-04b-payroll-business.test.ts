@@ -1388,7 +1388,7 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
   });
   assert.equal(empACbdRes.status, 201);
 
-  // Cross-tenant PK overwrite is concealed as not found; the protected row remains unchanged.
+  // Cross-tenant PK overwrite is rejected by the employee-administration permission guard; the protected row remains unchanged.
   assert.equal(
     (
       await reqJson(env, {
@@ -1399,7 +1399,7 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
         body: { id: 'emp_b_1', branch_id: 'main', employee_code: 'HACK', full_name: 'Hacked' },
       })
     ).status,
-    404
+    403
   );
   assert.equal(
     (sqlite.prepare('SELECT full_name FROM hr_employees WHERE id = ?').get('emp_b_1') as { full_name: string }).full_name,
