@@ -2572,8 +2572,11 @@ async function assertNotReadOnlyStaffNode(
       throw new ApiError(401, 'Staff credentials changed. Enter your PIN again.', 'STAFF_TOKEN_REVOKED');
     }
 
-    if (options.blockReadOnly !== false && (dbRole === 'accountant' || dbRole === 'auditor')) {
-      throw new ApiError(403, 'Read-only Accountant/Auditor session cannot modify POS or ledger records.');
+    if (options.blockReadOnly !== false && !['admin', 'owner', 'manager', 'cashier'].includes(dbRole)) {
+      if (dbRole === 'accountant' || dbRole === 'auditor') {
+        throw new ApiError(403, 'Read-only Accountant/Auditor session cannot modify POS or ledger records.');
+      }
+      throw new ApiError(403, 'This staff role cannot modify POS or ledger records.', 'FORBIDDEN');
     }
     return dbRole;
   }
