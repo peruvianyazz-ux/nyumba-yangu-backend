@@ -6,3 +6,8 @@
 DELETE FROM role_permissions
 WHERE role_id = 'manager'
   AND permission_key = 'staff.manage';
+
+-- Preserve the manager's explicitly approved operational branch workflows.
+-- Structural branch creation remains owner/authorised-HR-only at the route handler.
+INSERT OR IGNORE INTO role_permissions (role_id, permission_key, created_at)
+SELECT 'manager', 'branches.manage', created_at FROM roles WHERE id = 'manager';

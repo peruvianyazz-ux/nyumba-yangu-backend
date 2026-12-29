@@ -136,7 +136,7 @@ function seedScopedStaff(
     businessId: string;
     staffId: string;
     name: string;
-    role: 'cashier' | 'manager' | 'accountant' | 'auditor';
+    role: 'cashier' | 'manager' | 'accountant' | 'auditor' | 'hr_manager';
     scopeType: 'business' | 'branch';
     scopeId: string;
   }
@@ -242,9 +242,9 @@ function setupTenant() {
   seedBusiness(ctx.sqlite, { uid: 'biz_life_b', username: 'life_b', token: 'tok_life_b', branches: ['main'] });
   seedScopedStaff(ctx.sqlite, {
     businessId: 'biz_life_a',
-    staffId: 'stf_life_mgr',
-    name: 'Life Mgr',
-    role: 'manager',
+    staffId: 'stf_life_hr',
+    name: 'Life HR',
+    role: 'hr_manager',
     scopeType: 'business',
     scopeId: 'biz_life_a',
   });
@@ -252,7 +252,7 @@ function setupTenant() {
     businessId: 'biz_life_b',
     staffId: 'stf_life_b_mgr',
     name: 'Life B Mgr',
-    role: 'manager',
+    role: 'hr_manager',
     scopeType: 'business',
     scopeId: 'biz_life_b',
   });
@@ -264,7 +264,7 @@ function assign(
   env: Parameters<typeof workerApp.fetch>[1],
   body: Record<string, unknown>,
   token = 'tok_life_a',
-  staffId = ''
+  staffId = 'stf_life_hr'
 ) {
   return reqJson(env, { method: 'POST', path: ASSIGN_PATH, token, staffId, body });
 }
@@ -279,7 +279,7 @@ test('existing assignments keep working: legacy rows default to active with no w
   const { sqlite } = setupTenant();
   const row = sqlite
     .prepare('SELECT active, status, starts_at, expires_at FROM role_assignments WHERE id = ?')
-    .get('ra_biz_life_a_stf_life_mgr') as { active: number; status: string; starts_at: string | null; expires_at: string | null };
+    .get('ra_biz_life_a_stf_life_hr') as { active: number; status: string; starts_at: string | null; expires_at: string | null };
   assert.equal(row.active, 1);
   assert.equal(row.status, 'active');
   assert.equal(row.starts_at, null);
@@ -376,21 +376,21 @@ test('an expired staff role stops working on the next request, with no cleanup j
   const { sqlite, env } = setupTenant();
   const ok = await assign(env, { subject_uid: 'usr_chk1', subject_type: 'user', role_id: 'auditor', scope_type: 'branch', scope_id: 'br_west' });
   assert.equal(ok.status, 200);
-  sqlite.prepare("UPDATE role_assignments SET expires_at = '2020-01-01T00:00:00.000Z' WHERE id = 'ra_biz_life_a_stf_life_mgr'").run();
+  sqlite.prepare("UPDATE role_assignments SET expires_at = '2020-01-01T00:00:00.000Z' WHERE id = 'ra_biz_life_a_stf_life_hr'").run();
   const res = await assign(env, { subject_uid: 'usr_chk2', subject_type: 'user', role_id: 'auditor', scope_type: 'branch', scope_id: 'br_west' });
   assert.equal(res.status, 403);
 });
 
 test('a suspended staff role grants nothing on the next request', async () => {
   const { sqlite, env } = setupTenant();
-  sqlite.prepare("UPDATE role_assignments SET status = 'suspended', active = 0 WHERE id = 'ra_biz_life_a_stf_life_mgr'").run();
+  sqlite.prepare("UPDATE role_assignments SET status = 'suspended', active = 0 WHERE id = 'ra_biz_life_a_stf_life_hr'").run();
   const res = await assign(env, { subject_uid: 'usr_chk3', subject_type: 'user', role_id: 'auditor', scope_type: 'branch', scope_id: 'br_west' });
   assert.equal(res.status, 403);
 });
 
 test('a future-dated staff role grants nothing before its start', async () => {
   const { sqlite, env } = setupTenant();
-  sqlite.prepare("UPDATE role_assignments SET starts_at = '2099-01-01T00:00:00.000Z' WHERE id = 'ra_biz_life_a_stf_life_mgr'").run();
+  sqlite.prepare("UPDATE role_assignments SET starts_at = '2099-01-01T00:00:00.000Z' WHERE id = 'ra_biz_life_a_stf_life_hr'").run();
   const res = await assign(env, { subject_uid: 'usr_chk4', subject_type: 'user', role_id: 'auditor', scope_type: 'branch', scope_id: 'br_west' });
   assert.equal(res.status, 403);
 });

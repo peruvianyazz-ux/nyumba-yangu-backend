@@ -679,7 +679,10 @@ test('TASK 04B-1 (Business Admin, Sync, Devices, Org/RBAC, Governance): all 22 r
 
   // 7. GET /api/v2/business/rbac/roles
   {
-    const okRoles = await reqJson(env, { method: 'GET', path: '/api/v2/business/rbac/roles', token: tokA, staffId: 'stf_a_mgr' });
+    const managerRolesDenied = await reqJson(env, { method: 'GET', path: '/api/v2/business/rbac/roles', token: tokA, staffId: 'stf_a_mgr' });
+    assert.equal(managerRolesDenied.status, 403);
+
+    const okRoles = await reqJson(env, { method: 'GET', path: '/api/v2/business/rbac/roles', token: tokA });
     assert.equal(okRoles.status, 200);
     const assignments = okRoles.json.assignments as Array<{ business_id: string; id: string }>;
     assert.ok(assignments.some((a) => a.business_id === bizA));
@@ -1385,7 +1388,6 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
         method: 'POST',
         path: '/api/v2/payroll/employees',
         token: tokA,
-        staffId: 'stf_a_mgr',
         idempotencyKey: 'emp-xtenant-id',
         body: { id: 'emp_b_1', branch_id: 'main', employee_code: 'HACK', full_name: 'Hacked' },
       })

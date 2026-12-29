@@ -486,7 +486,7 @@ export const ROUTE_POLICIES: Record<string, RoutePolicy> = {
   "GET /api/v2/commerce/territories": {"kind":"business","permission":"sales.read","branchScope":"none"},
   "POST /api/v2/commerce/territories": {"kind":"business","permission":"branches.manage","branchScope":"branch"},
   "GET /api/v2/commerce/reps": {"kind":"business","permission":"sales.read","branchScope":"none"},
-  "POST /api/v2/commerce/reps": {"kind":"business","permission":"staff.manage","branchScope":"branch"},
+  "POST /api/v2/commerce/reps": {"kind":"business","permission":"branches.manage","branchScope":"branch"},
   "GET /api/v2/commerce/commission-rules": {"kind":"business","permission":"reports.view","branchScope":"none"},
   "POST /api/v2/commerce/commission-rules": {"kind":"business","permission":"staff.manage","branchScope":"branch"},
   "GET /api/v2/commerce/commissions": {"kind":"business","permission":"reports.view","branchScope":"none"},
