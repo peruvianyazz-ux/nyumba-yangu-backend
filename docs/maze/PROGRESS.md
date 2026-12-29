@@ -1050,3 +1050,10 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Done: biz_products and biz_sales tables, and a store that reads and writes a sale in two round trips whatever its size, with a revision check against concurrent tills. Not connected to any request, so it adds no database usage.
 - Next: connect POS checkout behind the per-business "tables" mode, returning only changed records.
 - Open: shifts, payments (M-Pesa, card), eTIMS and journals still live in the business record.
+
+## Row storage for sales, step 1b: checkout connected (29 Dec 2026, branch feat/rows-checkout)
+- Done: POS checkout works from biz_products and biz_sales for a business whose record has rows_store set. It reads only the sold items, saves stock, sale lines and the business record in one transaction, and returns only what changed (the app merges it). Every other save is refused for such a business, so the catalogue cannot be overwritten.
+- Off: nothing sets rows_store. Do not set it until every path below is converted. Businesses without it behave as before.
+- Files: worker/index.ts, worker/modules/rowStore/salesStore.ts, src/shared/saleDelta.ts, src/lib/api.ts, src/components/BusinessApp.tsx, migrations/0117_row_store_sale_mpesa_code.sql, tests.
+- Next: shifts, M-Pesa and card records, eTIMS queue; then voids and returns, stock and purchases, paged product lists, moving existing data into the rows, branch codes.
+- Open: B2B order completion at checkout is refused in this mode; product reads still come from the business record; browser check NOT RUN; not tested on real D1.

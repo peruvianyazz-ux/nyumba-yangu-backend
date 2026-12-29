@@ -1,4 +1,5 @@
 import { MazeSelect } from './MazeSelect.tsx';
+import { mergeSaleResult, type SaleResult } from '../shared/saleDelta';
 import { nextProductCode } from '../shared/productCodes.ts';
 import { shouldLockToCounter } from './business/roleSignInModel.ts';
 import { PasswordInput } from './ui/PasswordInput.tsx';
@@ -829,6 +830,13 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   });
 
   const [sales, setSales] = useState<VendorSale[]>([]);
+  // A sale reply may hold only what changed, so it is applied to the latest lists, not a stale closure.
+  const catalogRef = useRef({ skus, sales });
+  catalogRef.current = { skus, sales };
+  const applySaleResult = (res: SaleResult) => {
+    catalogRef.current = mergeSaleResult(catalogRef.current, res);
+    return catalogRef.current;
+  };
   const [saleDate, setSaleDate] = useState(todayIsoDate());
   const [saleRows, setSaleRows] = useState<SaleDraftRow[]>(() => [emptySaleRow()]);
   const [scanInput, setScanInput] = useState('');
@@ -4115,10 +4123,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
           ],
           saleDate
         );
-        const updatedSkus = res.skus || [];
+        const { skus: updatedSkus, sales: mergedSales } = applySaleResult(res);
         setSkus(updatedSkus);
         setSkuDrafts(updatedSkus.map(toSkuDraft));
-        setSales(res.sales || []);
+        setSales(mergedSales);
         if (res.pos_audit_events) setPosAuditEvents(res.pos_audit_events);
         await onRefreshVendorMarket();
         api.fetchEvents().then((ev) => setEvents(ev.events || [])).catch(() => {});
@@ -5417,10 +5425,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
               stampedItems as Parameters<typeof businessStore.recordVendorSales>[1],
               batch.date
             );
-            const updatedSkus = res.skus || [];
+            const { skus: updatedSkus, sales: mergedSales } = applySaleResult(res);
             setSkus(updatedSkus);
             setSkuDrafts(updatedSkus.map(toSkuDraft));
-            setSales(res.sales || []);
+            setSales(mergedSales);
             if (res.etims_config) setEtimsConfig(res.etims_config);
             if (res.etims_queue) setEtimsQueue(res.etims_queue);
             markOfflineReceiptSynced(session.uid, batch.id);
@@ -6132,8 +6140,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       }
       if (res.state_version) stateVersionRef.current = res.state_version;
       if (res.pos_audit_events) setPosAuditEvents(res.pos_audit_events);
-      const updatedSkus = res.skus || [];
-      let updatedSales = res.sales || [];
+      const merged = applySaleResult(res);
+      const updatedSkus = merged.skus;
+      let updatedSales = merged.sales;
       let latestConfig = res.etims_config || etimsConfig;
       let latestQueue = res.etims_queue || etimsQueue;
 

@@ -23,7 +23,8 @@ export interface SaleLookup {
   productIds: string[];
   saleUuid?: string;
   receiptId?: string;
-  paymentRef?: string;
+  /** Payment codes to check for reuse; matched against both the reference and the M-Pesa code. */
+  paymentRefs?: string[];
 }
 
 interface ProductRow {
@@ -47,7 +48,10 @@ export async function readSaleContext(db: Db, businessId: string, lookup: SaleLo
   const wanted: Array<[column: string, value: string | undefined]> = [
     ['sale_uuid', lookup.saleUuid],
     ['receipt_id', lookup.receiptId],
-    ['payment_ref', lookup.paymentRef],
+    ...[...new Set(lookup.paymentRefs || [])].slice(0, 4).flatMap((ref): Array<[string, string]> => [
+      ['payment_ref', ref],
+      ['c2b_ref', ref],
+    ]),
   ];
   const given = wanted.filter((entry): entry is [string, string] => Boolean(entry[1]));
   if (given.length > 0) {
@@ -70,10 +74,15 @@ export async function readSaleContext(db: Db, businessId: string, lookup: SaleLo
 export interface SaleCommit {
   /** Products sold, with the revision that was read and the stock left after the sale. */
   stock: Array<{ id: string; rev: number; stock: number }>;
+  /** New sale lines. */
   sales: VendorSale[];
+  /** Lines already stored whose contents changed, such as a tax receipt arriving. */
+  updatedSales?: VendorSale[];
   saleUuid?: string;
   receiptId?: string;
-  paymentRef?: string;
+  /** Saved in the same transaction as the sale, and refused if it moved since the read. */
+  record?: { payload: string; expected: string; next: string };
+  stamp?: string;
 }
 
 const STALE = 'biz_sale_stale';
@@ -84,43 +93,89 @@ function runBatch(db: Db, statements: Parameters<NonNullable<Db['batch']>>[0]) {
   return db.batch(statements);
 }
 
+const upper = (value: unknown) => String(value || '').trim().toUpperCase() || null;
+
 /**
  * Writes the sale in one transaction: only the sold products and the new sale lines.
- * Returns 'stale' and writes nothing if a product changed or the same sale landed first.
+ * Returns 'stale' and writes nothing if a product or the business record changed, or the same sale landed first.
  */
 export async function commitSale(db: Db, businessId: string, commit: SaleCommit): Promise<'saved' | 'stale'> {
   const expected = JSON.stringify(commit.stock.map((line) => [line.id, line.rev, line.stock]));
-  const lines = JSON.stringify(
-    commit.sales.map((sale) => [sale.id, commit.receiptId ?? null, commit.saleUuid ?? null, commit.paymentRef ?? null, sale])
-  );
+  const { record } = commit;
   // json() of a non-JSON word raises an error, which rolls the whole batch back without writing a guard row.
-  const guard = db
-    .prepare(
-      `SELECT CASE WHEN
-         (SELECT COUNT(*) FROM json_each(?1) AS e JOIN biz_products AS p
-            ON p.business_id = ?2 AND p.id = json_extract(e.value, '$[0]') AND p.rev = json_extract(e.value, '$[1]')) = ?3
-         AND NOT EXISTS (SELECT 1 FROM biz_sales WHERE business_id = ?2 AND sale_uuid = ?4)
-         AND NOT EXISTS (SELECT 1 FROM biz_sales WHERE business_id = ?2 AND receipt_id = ?5)
-       THEN 1 ELSE json('${STALE}') END`
-    )
-    .bind(expected, businessId, commit.stock.length, commit.saleUuid ?? null, commit.receiptId ?? null);
-  const updateStock = db
-    .prepare(
-      `UPDATE biz_products SET stock = json_extract(e.value, '$[2]'), rev = biz_products.rev + 1
-       FROM json_each(?) AS e
-       WHERE biz_products.business_id = ? AND biz_products.id = json_extract(e.value, '$[0]')`
-    )
-    .bind(expected, businessId);
-  const insertLines = db
-    .prepare(
-      `INSERT INTO biz_sales (business_id, id, receipt_id, sale_uuid, payment_ref, doc)
-       SELECT ?, json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]'),
-              json_extract(value, '$[3]'), json_extract(value, '$[4]')
-       FROM json_each(?)`
-    )
-    .bind(businessId, lines);
+  const statements = [
+    db
+      .prepare(
+        `SELECT CASE WHEN
+           (SELECT COUNT(*) FROM json_each(?1) AS e JOIN biz_products AS p
+              ON p.business_id = ?2 AND p.id = json_extract(e.value, '$[0]') AND p.rev = json_extract(e.value, '$[1]')) = ?3
+           AND NOT EXISTS (SELECT 1 FROM biz_sales WHERE business_id = ?2 AND sale_uuid = ?4)
+           AND NOT EXISTS (SELECT 1 FROM biz_sales WHERE business_id = ?2 AND receipt_id = ?5)
+           ${record ? 'AND EXISTS (SELECT 1 FROM vendor_states WHERE uid = ?2 AND updated = ?6)' : ''}
+         THEN 1 ELSE json('${STALE}') END`
+      )
+      .bind(
+        expected,
+        businessId,
+        commit.stock.length,
+        commit.saleUuid ?? null,
+        commit.receiptId ?? null,
+        ...(record ? [record.expected] : [])
+      ),
+  ];
+  if (commit.stock.length > 0) {
+    statements.push(
+      db
+        .prepare(
+          `UPDATE biz_products SET stock = json_extract(e.value, '$[2]'), rev = biz_products.rev + 1,
+             doc = json_set(biz_products.doc, '$.updated', coalesce(?, json_extract(biz_products.doc, '$.updated')))
+           FROM json_each(?) AS e
+           WHERE biz_products.business_id = ? AND biz_products.id = json_extract(e.value, '$[0]')`
+        )
+        .bind(commit.stamp ?? null, expected, businessId)
+    );
+  }
+  if (commit.sales.length > 0) {
+    const lines = JSON.stringify(
+      commit.sales.map((sale) => [
+        sale.id,
+        sale.receipt_id ?? null,
+        sale.sale_uuid ?? null,
+        upper(sale.payment_reference),
+        upper(sale.c2b_trans_id),
+        sale,
+      ])
+    );
+    statements.push(
+      db
+        .prepare(
+          `INSERT INTO biz_sales (business_id, id, receipt_id, sale_uuid, payment_ref, c2b_ref, doc)
+           SELECT ?, json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]'),
+                  json_extract(value, '$[3]'), json_extract(value, '$[4]'), json_extract(value, '$[5]')
+           FROM json_each(?)`
+        )
+        .bind(businessId, lines)
+    );
+  }
+  if (commit.updatedSales?.length) {
+    statements.push(
+      db
+        .prepare(
+          `UPDATE biz_sales SET doc = e.value FROM json_each(?) AS e
+           WHERE biz_sales.business_id = ? AND biz_sales.id = json_extract(e.value, '$.id')`
+        )
+        .bind(JSON.stringify(commit.updatedSales), businessId)
+    );
+  }
+  if (record) {
+    statements.push(
+      db
+        .prepare('UPDATE vendor_states SET payload = ?, updated = ? WHERE uid = ? AND updated = ?')
+        .bind(record.payload, record.next, businessId, record.expected)
+    );
+  }
   try {
-    await runBatch(db, [guard, updateStock, insertLines]);
+    await runBatch(db, statements);
     return 'saved';
   } catch (err) {
     if (/malformed JSON/i.test(err instanceof Error ? err.message : String(err))) return 'stale';

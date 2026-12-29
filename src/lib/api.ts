@@ -1492,6 +1492,8 @@ export const api = {
     loyaltyCustomerId?: string
   ) =>
     requestJson<{
+      /** Set when skus and sales hold only what this sale changed. */
+      delta?: boolean;
       skus: VendorSku[];
       sales: VendorSale[];
       receipt_id?: string;

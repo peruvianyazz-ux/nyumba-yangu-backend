@@ -9,7 +9,9 @@ const BIZ = 'biz_rows';
 /** A D1 stand-in that runs each batch as one transaction and counts round trips and statements. */
 function setup(products: number) {
   const sqlite = new DatabaseSync(':memory:');
-  sqlite.exec(readFileSync(new URL('../migrations/0116_row_store_products_sales.sql', import.meta.url), 'utf8'));
+  for (const file of ['0116_row_store_products_sales', '0117_row_store_sale_mpesa_code']) {
+    sqlite.exec(readFileSync(new URL(`../migrations/${file}.sql`, import.meta.url), 'utf8'));
+  }
   const insert = sqlite.prepare('INSERT INTO biz_products (business_id, id, sku_code, stock, doc) VALUES (?, ?, ?, 10, ?)');
   for (let i = 0; i < products; i += 1) insert.run(BIZ, `p${i}`, `SKU-${i}`, JSON.stringify({ id: `p${i}`, name: `Item ${i}` }));
   const count = { trips: 0, statements: 0 };
@@ -36,12 +38,13 @@ function setup(products: number) {
   return { sqlite, db, count };
 }
 
-const sale = (id: string) => ({ id, sku_id: 'p0', qty: 1 }) as unknown as Parameters<typeof commitSale>[2]['sales'][number];
+const sale = (id: string, saleUuid?: string) =>
+  ({ id, sku_id: 'p0', qty: 1, ...(saleUuid ? { sale_uuid: saleUuid, receipt_id: `r_${saleUuid}` } : {}) }) as unknown as Parameters<typeof commitSale>[2]['sales'][number];
 
 async function sell(db: Parameters<typeof commitSale>[0], ids: string[], saleUuid: string) {
   const ctx = await readSaleContext(db, BIZ, { productIds: ids, saleUuid, receiptId: `r_${saleUuid}` });
   const stock = ids.map((id) => ({ id, rev: ctx.products.get(id)!.rev, stock: ctx.products.get(id)!.product.units_remaining - 1 }));
-  return commitSale(db, BIZ, { stock, sales: ids.map((id) => sale(`${saleUuid}_${id}`)), saleUuid, receiptId: `r_${saleUuid}` });
+  return commitSale(db, BIZ, { stock, sales: ids.map((id) => sale(`${saleUuid}_${id}`, saleUuid)), saleUuid, receiptId: `r_${saleUuid}` });
 }
 
 const stockOf = (sqlite: DatabaseSync, id: string) =>
@@ -64,6 +67,7 @@ test('a sale reads and writes by index, never by scanning the catalogue', () => 
     'SELECT doc FROM biz_sales WHERE business_id = ? AND sale_uuid = ?',
     'SELECT doc FROM biz_sales WHERE business_id = ? AND receipt_id = ?',
     'SELECT doc FROM biz_sales WHERE business_id = ? AND payment_ref = ?',
+    'SELECT doc FROM biz_sales WHERE business_id = ? AND c2b_ref = ?',
   ].map((sql) => sqlite.prepare(`EXPLAIN QUERY PLAN ${sql}`).all('b', '[]').map((r) => String(r.detail)).join(' | '));
   for (const plan of plans) assert.doesNotMatch(plan, /SCAN biz_/, plan);
 });
@@ -86,4 +90,13 @@ test('a repeated sale is found and not recorded twice', async () => {
   assert.equal(again.matches.length, 1);
   assert.equal(await sell(db, ['p0'], 'same'), 'stale');
   assert.equal(stockOf(sqlite, 'p0'), 9);
+});
+
+test('a payment code is found whether it was saved as the reference or the M-Pesa code', async () => {
+  const { db } = setup(1);
+  const line = { ...sale('m1'), payment_reference: 'abc123', c2b_trans_id: 'XYZ789' } as ReturnType<typeof sale>;
+  assert.equal(await commitSale(db, BIZ, { stock: [], sales: [line] }), 'saved');
+  for (const ref of ['ABC123', 'XYZ789']) {
+    assert.equal((await readSaleContext(db, BIZ, { productIds: [], paymentRefs: [ref] })).matches.length, 1, ref);
+  }
 });
