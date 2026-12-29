@@ -25,7 +25,8 @@ test('nobody gives their own role or a higher one', () => {
   assert.equal(canManageRole('hr_manager', 'branch_manager'), true);
   assert.equal(canManageRole('hr_manager', 'owner'), false);
   assert.equal(canManageRole('hr_manager', 'hr_manager'), false);
-  assert.equal(canManageRole('manager', 'cashier'), true);
+  assert.equal(canManageRole('manager', 'cashier'), false);
+  assert.equal(manageableRoles('manager').length, 0);
   for (const target of ['owner', 'manager', 'hr_manager', 'operations_manager', 'branch_manager', 'not_a_role']) {
     assert.equal(canManageRole('manager', target), false, target);
   }
@@ -76,6 +77,10 @@ test('the server enforces clearance when saving staff and issuing sign-in detail
   // The hierarchy backfill records the real job title, not 'cashier'.
   assert.equal((sqlite.prepare("SELECT role_id FROM role_assignments WHERE id = 'ra_staff_st_hr'").get() as { role_id: string }).role_id, 'hr_manager');
 
-  // A new role cannot manage staff.
+  // Legacy generic managers cannot create employees, assign roles or issue credentials; only owner and HR can.
+  assert.equal((await post('st_mgr', '/api/business/staff/save', { name: 'New cashier', role: 'cashier' })).status, 403);
+  assert.equal((await post('st_mgr', '/api/business/staff/credentials', { staff_id: 'st_hr' })).status, 403);
+
+  // A new operational role cannot manage staff.
   assert.equal((await post('st_new', '/api/business/staff/save', { name: 'Y', role: 'cashier' })).status, 403);
 });

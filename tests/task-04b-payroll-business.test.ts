@@ -595,11 +595,19 @@ test('TASK 04B-1 (Business Admin, Sync, Devices, Org/RBAC, Governance): all 22 r
 
   // 5. POST /api/v2/business/org/branches
   {
-    const okBr = await reqJson(env, {
+    const managerBranchDenied = await reqJson(env, {
       method: 'POST',
       path: '/api/v2/business/org/branches',
       token: tokA,
       staffId: 'stf_a_mgr',
+      body: { id: 'br_manager_denied', code: 'MGR-DENIED', name: 'Manager Denied Branch' },
+    });
+    assert.equal(managerBranchDenied.status, 403);
+
+    const okBr = await reqJson(env, {
+      method: 'POST',
+      path: '/api/v2/business/org/branches',
+      token: tokA,
       body: { id: 'br_east', code: 'EAST', name: 'East Branch' },
     });
     assert.equal(okBr.status, 200);
@@ -1317,7 +1325,6 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
     method: 'POST',
     path: '/api/v2/payroll/employees',
     token: tokB,
-    staffId: 'stf_b_mgr',
     idempotencyKey: 'emp-b-1',
     body: {
       id: 'emp_b_1',
@@ -1330,11 +1337,20 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
   });
   assert.equal(empBRes.status, 201);
 
+  const managerEmployeeDenied = await reqJson(env, {
+    method: 'POST',
+    path: '/api/v2/payroll/employees',
+    token: tokB,
+    staffId: 'stf_b_mgr',
+    idempotencyKey: 'emp-b-manager-denied',
+    body: { id: 'emp_b_mgr_denied', branch_id: 'main', employee_code: 'EB-MGR', full_name: 'Manager Denied' },
+  });
+  assert.equal(managerEmployeeDenied.status, 403);
+
   const empAWestRes = await reqJson(env, {
     method: 'POST',
     path: '/api/v2/payroll/employees',
     token: tokA,
-    staffId: 'stf_a_west',
     idempotencyKey: 'emp-a-west',
     body: {
       id: 'emp_a_west',
@@ -1351,7 +1367,6 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
     method: 'POST',
     path: '/api/v2/payroll/employees',
     token: tokA,
-    staffId: 'stf_a_mgr',
     idempotencyKey: 'emp-a-cbd',
     body: {
       id: 'emp_a_cbd',

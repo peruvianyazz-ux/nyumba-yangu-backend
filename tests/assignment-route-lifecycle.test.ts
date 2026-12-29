@@ -264,7 +264,7 @@ function assign(
   env: Parameters<typeof workerApp.fetch>[1],
   body: Record<string, unknown>,
   token = 'tok_life_a',
-  staffId = 'stf_life_mgr'
+  staffId = ''
 ) {
   return reqJson(env, { method: 'POST', path: ASSIGN_PATH, token, staffId, body });
 }
