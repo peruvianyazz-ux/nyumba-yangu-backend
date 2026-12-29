@@ -55,7 +55,8 @@ export function isBranchBoundRole(id: string): boolean {
  */
 export function canManageRole(actor: string, target: string): boolean {
   if (actor === 'owner' || actor === 'admin') return true;
-  if (actor === 'hr_manager') return target !== 'owner' && target !== 'hr_manager' && target !== 'admin';
+  // The legacy generic manager is compatibility-only; its reassignment is owner-reviewed.
+  if (actor === 'hr_manager') return target !== 'owner' && target !== 'hr_manager' && target !== 'admin' && target !== 'manager';
   return false;
 }
 
