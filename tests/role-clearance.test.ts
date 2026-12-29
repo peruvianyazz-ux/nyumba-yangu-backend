@@ -25,6 +25,8 @@ test('nobody gives their own role or a higher one', () => {
   assert.equal(canManageRole('hr_manager', 'branch_manager'), true);
   assert.equal(canManageRole('hr_manager', 'owner'), false);
   assert.equal(canManageRole('hr_manager', 'hr_manager'), false);
+  assert.equal(canManageRole('hr_manager', 'manager'), false);
+  assert.equal(manageableRoles('hr_manager').some((r) => r.id === 'manager'), false);
   assert.equal(canManageRole('manager', 'cashier'), false);
   assert.equal(manageableRoles('manager').length, 0);
   for (const target of ['owner', 'manager', 'hr_manager', 'operations_manager', 'branch_manager', 'not_a_role']) {
