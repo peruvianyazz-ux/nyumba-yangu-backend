@@ -5,6 +5,8 @@ export interface SaleResult {
   delta?: boolean;
   skus?: VendorSku[];
   sales?: VendorSale[];
+  /** Lines voided, for a reply that holds only changes. */
+  removed_sale_ids?: string[];
 }
 
 /** The full product list and sales history after a sale, whichever kind of reply came back. */
@@ -12,9 +14,10 @@ export function mergeSaleResult(
   current: { skus: VendorSku[]; sales: VendorSale[] },
   res: SaleResult
 ): { skus: VendorSku[]; sales: VendorSale[] } {
+  // Some replies carry only one of the two lists; the other is kept.
+  if (!res.delta) return { skus: res.skus || current.skus, sales: res.sales || current.sales };
   const skus = res.skus || [];
   const sales = res.sales || [];
-  if (!res.delta) return { skus, sales };
   const changedSkus = new Map(skus.map((sku) => [sku.id, sku]));
   const changedSales = new Map(sales.map((sale) => [sale.id, sale]));
   const merge = <T extends { id: string }>(list: T[], changed: Map<string, T>) => {
@@ -26,7 +29,8 @@ export function mergeSaleResult(
     return { next, added: [...changed.values()] };
   };
   const mergedSkus = merge(current.skus, changedSkus);
-  const mergedSales = merge(current.sales, changedSales);
+  const removed = new Set(res.removed_sale_ids || []);
+  const mergedSales = merge(current.sales.filter((sale) => !removed.has(sale.id)), changedSales);
   return {
     skus: [...mergedSkus.next, ...mergedSkus.added],
     // Sales are listed newest first.

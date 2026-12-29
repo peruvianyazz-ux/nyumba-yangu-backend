@@ -19,3 +19,8 @@ test('a full reply replaces the lists as before', () => {
   const next = mergeSaleResult(current, { skus: [sku('c', 1)], sales: [] });
   assert.deepEqual([next.skus.map((s) => s.id), next.sales], [['c'], []]);
 });
+
+test('a voided line is removed from the list', () => {
+  const next = mergeSaleResult(current, { delta: true, skus: [], sales: [], removed_sale_ids: ['old'] });
+  assert.deepEqual([next.sales.length, next.skus.length], [0, 2]);
+});

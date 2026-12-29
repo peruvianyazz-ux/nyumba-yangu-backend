@@ -2166,9 +2166,28 @@ async function syncProductCodes(db: D1Database, uid: string, changed: VendorSku[
 }
 
 interface SaleRows {
-  lookup: SaleLookup;
+  /** What to read; may depend on the record, such as which shift is open. */
+  lookup: SaleLookup | ((state: VendorStateDoc) => SaleLookup);
   /** Rows already read by the caller, used once so they are not read twice. */
   initial?: SaleContext;
+}
+
+/** For saves that never look at a product or a sale: shifts, payment records, settings. */
+const NO_ROWS: SaleRows = { lookup: { productIds: [] } };
+
+const lookupFor = (rows: SaleRows, state: VendorStateDoc) =>
+  typeof rows.lookup === 'function' ? rows.lookup(state) : rows.lookup;
+
+/** The record, with the rows a request needs already in it when the business uses the row store. */
+async function loadVendorStateForRows(db: D1Database, uid: string, rows: SaleRows): Promise<VendorStateDoc> {
+  const state = await loadVendorState(db, uid);
+  if (state.rows_store) hydrateSaleRows(state, await readSaleContext(db, uid, lookupFor(rows, state)));
+  return state;
+}
+
+/** Sale lines from two saves of one request, the later copy winning. */
+function latestSales(...lists: VendorSale[][]): VendorSale[] {
+  return [...new Map(lists.flat().map((sale) => [sale.id, sale])).values()];
 }
 
 /** Fills the record with just the rows this request needs. Copies, so the stored values stay comparable. */
@@ -2203,7 +2222,7 @@ async function mutateVendorStateEdge<T>(
     }
     let context: SaleContext | null = null;
     if (state.rows_store && rows) {
-      context = useInitialSnapshot && rows.initial ? rows.initial : await readSaleContext(db, uid, rows.lookup);
+      context = useInitialSnapshot && rows.initial ? rows.initial : await readSaleContext(db, uid, lookupFor(rows, state));
       hydrateSaleRows(state, context);
     }
     const storedSales = context ? new Map(context.matches.map((sale) => [sale.id, JSON.stringify(sale)])) : null;
@@ -2243,22 +2262,25 @@ async function mutateVendorStateEdge<T>(
       // Only what was sold or changed is written. Product codes are not renumbered from a partial list.
       await stampRecordCategories(db, uid, trimmed, knownSaleIds, knownRestockIds);
       const next = nextVendorStateStamp(prevUpdated);
-      const sold = trimmed.skus.filter(
+      // Taken from the untrimmed lists: a long shift must not look like voided sales.
+      const sold = state.skus.filter(
         (sku) => sku.units_remaining !== context.products.get(sku.id)?.product.units_remaining
       );
-      const added = trimmed.sales.filter((sale) => !knownSaleIds.has(sale.id));
+      const added = state.sales.filter((sale) => !knownSaleIds.has(sale.id));
+      const keptIds = new Set(state.sales.map((sale) => sale.id));
       const saved = await commitSale(db, uid, {
         stock: sold.map((sku) => ({ id: sku.id, rev: context.products.get(sku.id)!.rev, stock: sku.units_remaining })),
         sales: added,
-        updatedSales: trimmed.sales.filter(
+        updatedSales: state.sales.filter(
           (sale) => knownSaleIds.has(sale.id) && storedSales.get(sale.id) !== JSON.stringify(sale)
         ),
-        saleUuid: added.length > 0 ? rows!.lookup.saleUuid : undefined,
+        removedSaleIds: [...storedSales.keys()].filter((id) => !keptIds.has(id)),
+        saleUuid: added.length > 0 ? lookupFor(rows!, state).saleUuid : undefined,
         receiptId: added.length > 0 ? added[0]!.receipt_id : undefined,
         record: { payload: encodeZ({ ...trimmed, skus: [], sales: [] }), expected: prevUpdated!, next },
         stamp: nowUtcIso(),
       });
-      if (saved === 'saved') return { state: trimmed, result, version: next };
+      if (saved === 'saved') return { state: { ...trimmed, skus: state.skus, sales: state.sales }, result, version: next };
       continue;
     }
     const businessType = await businessTypeFor(db, uid);
@@ -4128,7 +4150,7 @@ async function activateEtimsAddonEdge(
     doc.etims_expires_at = expiresAtIso;
     doc.etims_source = 'addon_paid';
     return { changed: true, result: undefined };
-  });
+  }, undefined, NO_ROWS);
 
   await env.DB
     .prepare(
@@ -4258,7 +4280,7 @@ async function activatePaidSubscriptionEdge(
     doc.subscription_billing = billing;
     doc.subscription_paid_until = tierId === 'free' ? null : paidUntilIso;
     return { changed: true, result: undefined };
-  });
+  }, undefined, NO_ROWS);
 
   if (targetUser) {
     const prof = parseVendorProfile(targetUser.vendor_profile);
@@ -7222,7 +7244,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const needsCodes =
           Boolean(businessType) && assignProductCodes(loaded.state.skus.map((sku) => ({ ...sku })), businessType).length > 0;
         const current = needsCodes
-          ? await mutateVendorStateEdge(env.DB, user.uid, () => ({ changed: true, result: undefined }))
+          ? await mutateVendorStateEdge(env.DB, user.uid, () => ({ changed: true, result: undefined }), undefined, NO_ROWS)
           : loaded;
         const [{ state, version }, ads, staff, policies, subPayRows] = await Promise.all([
           current,
@@ -7295,7 +7317,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               doc.subscription_tier = subTier;
               doc.subscription_billing = subBilling;
               return { changed: true, result: undefined };
-            });
+            }, undefined, NO_ROWS);
           } catch (err) {
             if (isSecuritySecretError(err) || isEnvironmentConfigError(err)) throw err;
             offlineLicense = state.license || null;
@@ -9733,6 +9755,16 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
                 : 'update';
         await requireLegacyPermission(request, env, action === 'delete' ? 'sales.void' : 'sales.create', typeof body.branch_id === 'string' ? body.branch_id : 'main');
         if (!id) return json({ error: 'Missing sale id' }, 400);
+        const manageRows: SaleRows = {
+          lookup: {
+            productIds: [],
+            saleIds: [id],
+            productsOfSales: true,
+            paymentRefs: [body.payment_reference, body.reference]
+              .map((value) => String(value || '').trim().toUpperCase().slice(0, 64))
+              .filter(Boolean),
+          },
+        };
         const stamp = nowUtcIso();
         const voidBranchId =
           typeof body.branch_id === 'string' && body.branch_id.trim()
@@ -9748,7 +9780,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         let voidedSaleTotalMinor = 0;
         let voidedReceiptNo = '';
         if (action === 'delete') {
-          const preVoidState = await loadVendorState(env.DB, user.uid);
+          const preVoidState = await loadVendorStateForRows(env.DB, user.uid, manageRows);
           const targetVoidSale = preVoidState.sales.find((row) => row.id === id);
           if (targetVoidSale) {
             voidedSaleTotalMinor = kesToMinor(Number(targetVoidSale.total || 0));
@@ -10030,7 +10062,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             };
           }
           return { changed: true, result: creditPayMeta };
-        });
+        }, undefined, manageRows);
         await syncTouchedVendorListingsEdge(env.DB, user, state.skus, touchedSkuIds, false);
         if (manageMeta) {
           const prof = parseVendorProfile(user.vendor_profile);
@@ -10067,6 +10099,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           });
         }
         return json({
+          ...(state.rows_store ? { delta: true, removed_sale_ids: action === 'delete' ? [id] : [] } : {}),
           skus: state.skus,
           sales: state.sales,
           pos_audit_events: (state.pos_audit_events || []).slice(0, 150),
@@ -10109,7 +10142,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           };
           s.shifts = [shift, ...s.shifts].slice(0, 60);
           return { changed: true, result: shift };
-        });
+        }, undefined, NO_ROWS);
         await ensureExtendedTables(env.DB);
         await env.DB
           .prepare(
@@ -10187,7 +10220,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           };
           s.shift_movements = [movement, ...(s.shift_movements || [])].slice(0, 300);
           return { changed: true, result: movement };
-        });
+        }, undefined, NO_ROWS);
         await ensureExtendedTables(env.DB);
         await env.DB
           .prepare(
@@ -10316,6 +10349,15 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             changed: true,
             result: { finalizedShift, finalReport, extraAudit },
           };
+        }, undefined, {
+          lookup: (s) => {
+            const open = (s.shifts || []).find(
+              (sh) => sh.status === 'OPEN' && (!(typeof body.shift_id === 'string' && body.shift_id.trim()) || sh.id === body.shift_id)
+            );
+            return open
+              ? { productIds: [], shiftId: open.id, repaidSince: open.opened_at.slice(0, 10), productsOfSales: true }
+              : { productIds: [] };
+          },
         });
 
         await ensureExtendedTables(env.DB);
@@ -10470,7 +10512,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           }
           s.pos_audit_events = [...incoming, ...(s.pos_audit_events || [])].slice(0, 400);
           return { changed: true, result: incoming };
-        });
+        }, undefined, NO_ROWS);
         if (result.length > 0) {
           await ensureExtendedTables(env.DB);
           const stmts = result.map((ev) =>
@@ -10547,7 +10589,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           if (idx >= 0) s.dispatches[idx] = rec;
           else s.dispatches.unshift(rec);
           return { changed: true, result: undefined };
-        });
+        }, undefined, NO_ROWS);
         return json({ dispatches: state.dispatches, state_version: version });
       }
 
@@ -10590,7 +10632,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             };
           }
           return { changed: true, result: undefined };
-        });
+        }, undefined, NO_ROWS);
         return json({ dispatches: state.dispatches, state_version: version });
       }
 
@@ -11777,7 +11819,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           s.daraja_config = cfgOut;
           s.daraja_secrets_enc = enc || null;
           return { changed: true, result: cfgOut };
-        });
+        }, undefined, NO_ROWS);
 
         // F-07: token lifetime is 90 days (refreshed on activity), never 5 years.
         const webhookToken = publicCfg.webhook_token || '';
@@ -12009,7 +12051,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             if (!s.daraja_config || s.daraja_config.webhook_token) return { changed: false, result: undefined };
             s.daraja_config.webhook_token = webhookToken;
             return { changed: true, result: undefined };
-          });
+          }, undefined, NO_ROWS);
         }
         await kvSet(env.DB, `daraja_wh:${webhookToken}`, user.uid, WEBHOOK_TOKEN_TTL_SECONDS);
 
@@ -12092,7 +12134,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         await mutateVendorStateEdge(env.DB, user.uid, (s) => {
           s.pos_stk_attempts = [attempt, ...(s.pos_stk_attempts || [])].slice(0, 100);
           return { changed: true, result: undefined };
-        });
+        }, undefined, NO_ROWS);
 
         return json({
           ok: true,
@@ -12154,7 +12196,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
                   target.result_desc = queried.resultDesc;
                   target.updated = stamp;
                   return { changed: true, result: target };
-                });
+                }, undefined, NO_ROWS);
                 return json({ ok: true, attempt: omitCallbackTokenHash(updatedAttempt) });
               }
             }
@@ -12336,7 +12378,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           }
           s.mpesa_c2b_pool = [tx, ...pool].slice(0, 100);
           return { changed: true, result: undefined };
-        });
+        }, undefined, NO_ROWS);
         return json({ ok: true, transaction: tx });
       }
 
@@ -12481,7 +12523,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               }
               target.updated = stamp;
               return { changed: true, result: undefined };
-            });
+            }, undefined, NO_ROWS);
             return json({ ResultCode: 0, ResultDesc: 'Accepted' });
           }
 
@@ -12552,7 +12594,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             }
             s.mpesa_c2b_pool = [c2bTx, ...pool].slice(0, 100);
             return { changed: true, result: undefined };
-          });
+          }, undefined, { lookup: { productIds: [], paymentRefs: [c2bTx.trans_id] } });
         }
 
         return json({ ResultCode: 0, ResultDesc: 'Accepted' });
@@ -12684,7 +12726,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           s.card_ecr_config = cfgOut;
           s.card_secrets_enc = enc || null;
           return { changed: true, result: cfgOut };
-        });
+        }, undefined, NO_ROWS);
         // F-07: 90-day TTL (refreshed on activity); hmac mode uses handle keys.
         const cardWebhookToken = publicCfg.webhook_token || '';
         const cardWebhookHandle = publicCfg.webhook_handle || '';
@@ -12761,7 +12803,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             if (!s.card_ecr_config) s.card_ecr_config = cfg;
             s.card_ecr_config.webhook_token = webhookToken;
             return { changed: true, result: undefined };
-          });
+          }, undefined, NO_ROWS);
         }
         await kvSet(env.DB, `card_ecr_wh:${webhookToken}`, user.uid, WEBHOOK_TOKEN_TTL_SECONDS);
 
@@ -12820,7 +12862,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         await mutateVendorStateEdge(env.DB, user.uid, (s) => {
           s.pos_card_attempts = [storedAttempt, ...(s.pos_card_attempts || [])].slice(0, 100);
           return { changed: true, result: undefined };
-        });
+        }, undefined, NO_ROWS);
 
         return json({ ok: true, result: omitCallbackTokenHash(storedAttempt) });
       }
@@ -12881,7 +12923,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               if (qRes.statusMessage) target.statusMessage = qRes.statusMessage;
               target.updated = nowUtcIso();
               return { changed: true, result: target };
-            });
+            }, undefined, NO_ROWS);
             return json({ ok: true, result: omitCallbackTokenHash(updatedAttempt) });
           }
         }
@@ -13015,7 +13057,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           if (finalResult.statusMessage) target.statusMessage = finalResult.statusMessage;
           target.updated = nowUtcIso();
           return { changed: true, result: undefined };
-        });
+        }, undefined, NO_ROWS);
         return json({ ok: true });
       }
 
@@ -13398,7 +13440,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           );
           s.etims_config = cfgOut;
           return { changed: true, result: cfgOut };
-        });
+        }, undefined, NO_ROWS);
 
         const existingProf = parseVendorProfile(user.vendor_profile);
         if (existingProf) {
@@ -13488,7 +13530,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           );
           doc.etims_config = nextCfg;
           return { changed: true, result: nextCfg };
-        });
+        }, undefined, NO_ROWS);
 
         return json({
           ok: true,
@@ -13832,7 +13874,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           s.license = license;
           s.subscription_billing = billing;
           return { changed: true, result: undefined };
-        });
+        }, undefined, NO_ROWS);
         return json({ ok: true, license, tier, billing, entitlements, server_now_ms: Date.now() });
       }
 
@@ -14282,7 +14324,16 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         if (!receiptIdInput && !saleIdInput) {
           return json({ error: 'Specify receipt_id or sale_id to fiscalize' }, 400);
         }
-        const state = await loadVendorState(env.DB, user.uid);
+        const fiscalRows: SaleRows = {
+          lookup: {
+            productIds: [],
+            // Older lines have no receipt id, so the receipt asked for may be a line id.
+            saleIds: [saleIdInput || receiptIdInput],
+            receiptIds: saleIdInput ? [] : [receiptIdInput],
+            productsOfSales: true,
+          },
+        };
+        const state = await loadVendorStateForRows(env.DB, user.uid, fiscalRows);
         const cfg = sanitizePublicEtimsConfig(
           state.etims_config,
           Boolean(state.etims_cmc_enc),
@@ -14308,6 +14359,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         );
         if (already) {
           return json({
+            ...(state.rows_store ? { delta: true } : {}),
             sales: state.sales,
             etims_config: cfg,
             etims_queue: state.etims_queue || [],
@@ -14447,10 +14499,11 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               pendingMeta,
             },
           };
-        });
+        }, undefined, fiscalRows);
 
         if (step1Meta.already) {
           return json({
+            ...(step1State.rows_store ? { delta: true } : {}),
             sales: step1State.sales,
             etims_config: step1Meta.curCfg,
             etims_queue: step1State.etims_queue || [],
@@ -14499,10 +14552,11 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               }
             }
             return { changed: true, result: undefined };
-          });
+          }, undefined, fiscalRows);
           finalState = oscuCommitted.state;
         }
         return json({
+          ...(finalState.rows_store ? { delta: true } : {}),
           sales: finalState.sales,
           etims_config: sanitizePublicEtimsConfig(
             finalState.etims_config,
@@ -15016,6 +15070,15 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             .slice(0, 25);
 
           return { changed: dirty, result: { cfg, synced, failed, pendingOscu } };
+        }, undefined, {
+          lookup: (s) => {
+            const queue = s.etims_queue || [];
+            const acked = vscuAcks.map((raw) => (raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}));
+            const ids = queue
+              .filter((q) => acked.some((a) => String(a.queue_id || '') === q.id || String(a.receipt_id || '') === q.receipt_id))
+              .map((q) => q.receipt_id);
+            return { productIds: [], receiptIds: ids, saleIds: ids };
+          },
         });
 
         let synced = vscuSummary.synced;
@@ -15074,6 +15137,12 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               }
             }
             return { changed: oscuResults.length > 0, result: undefined };
+          }, undefined, {
+            lookup: {
+              productIds: [],
+              receiptIds: oscuResults.map((item) => item.receipt_id),
+              saleIds: oscuResults.map((item) => item.receipt_id),
+            },
           });
           finalState = oscuCommitted.state;
         }
@@ -15081,7 +15150,8 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         return json({
           synced,
           failed,
-          sales: finalState.sales,
+          ...(finalState.rows_store ? { delta: true } : {}),
+          sales: finalState.rows_store ? latestSales(afterVscuState.sales, finalState.sales) : finalState.sales,
           etims_config: sanitizePublicEtimsConfig(
             finalState.etims_config,
             Boolean(finalState.etims_cmc_enc),
@@ -16856,7 +16926,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           doc.etims_source = enable ? 'admin_override' : 'disabled';
           doc.etims_override_reason = enable ? reason : null;
           return { changed: true, result: undefined };
-        });
+        }, undefined, NO_ROWS);
 
         await env.DB
           .prepare(
@@ -17014,7 +17084,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           doc.subscription_override = overrideObj;
           doc.license = freshLicense;
           return { changed: true, result: undefined };
-        });
+        }, undefined, NO_ROWS);
 
         await appendAdminAuditLogEdge(env.DB, {
           id: `aud_${Date.now().toString(36)}_${randomHex(3)}`,

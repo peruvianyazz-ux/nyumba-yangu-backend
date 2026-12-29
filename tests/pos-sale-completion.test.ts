@@ -857,15 +857,44 @@ test('a row-store business checks out without loading or returning its catalogue
     // Selling 50 different products must not read or write any more than selling one.
     assert.equal(large, small);
 
+    const ok = async (path: string, body: unknown) => {
+      const response = await call(path, body);
+      assert.equal(response.status, 200, `${path} ${JSON.stringify(response.body)}`);
+      return response.body;
+    };
+    const saleRows = () =>
+      (sqlite.prepare('SELECT COUNT(*) AS n FROM biz_sales WHERE business_id = ?').get(uid) as { n: number }).n;
+
+    // Voiding gives the stock back and removes only that line.
+    const lines = saleRows();
+    const voided = await ok('/api/business/sales/manage', { action: 'delete', id: sold.body.sales[0].id });
+    assert.deepEqual([voided.delta, voided.removed_sale_ids, voided.skus.length], [true, [sold.body.sales[0].id], 1]);
+    assert.equal(saleRows(), lines - 1);
+    assert.equal(stock(first), 38 + 1);
+
+    // A shift: open, sell, close. The close counts that shift's sales and nothing else.
+    await ok('/api/business/shifts/open', { opening_float_kes: 500, register_name: 'Counter 1' });
+    await ok('/api/business/sales', {
+      items: [{ sku_id: first, qty: 2, payment_method: 'cash', sale_uuid: 'in_shift', receipt_id: 'r_in_shift' }],
+    });
+    await ok('/api/business/shifts/close', { declared_cash_kes: 700 });
+    // The counter reply is blind, so the figures are read from the saved report.
+    const shift = sqlite
+      .prepare('SELECT expected_cash_kes, cash_variance_kes, z_report_snapshot_json AS report FROM register_shifts WHERE tenant_id = ?')
+      .get(uid) as { expected_cash_kes: number; cash_variance_kes: number; report: string };
+    assert.deepEqual([shift.expected_cash_kes, shift.cash_variance_kes], [700, 0]);
+    assert.equal(JSON.parse(shift.report).shift_summary.saleCount, 1);
+    assert.deepEqual([state().skus.length, state().sales.length, state().rows_store], [0, 0, true]);
+
+    // Anything not converted is refused rather than run against an empty catalogue.
     const before = (sqlite.prepare('SELECT payload FROM vendor_states WHERE uid = ?').get(uid) as { payload: string })
       .payload;
-    const voided = await call('/api/business/sales/manage', { action: 'delete', id: sold.body.sales[0].id });
-    assert.notEqual(voided.status, 200);
+    const bulk = await call('/api/business/skus/bulk', { items: [{ name: 'New', sell_price: 1, cost_price: 1 }] });
+    assert.notEqual(bulk.status, 200);
     assert.equal(
       (sqlite.prepare('SELECT payload FROM vendor_states WHERE uid = ?').get(uid) as { payload: string }).payload,
       before
     );
-    assert.equal(stock(first), 38);
   } finally {
     sqlite.close();
   }

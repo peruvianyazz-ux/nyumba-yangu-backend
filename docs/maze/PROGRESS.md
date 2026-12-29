@@ -1057,3 +1057,9 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Files: worker/index.ts, worker/modules/rowStore/salesStore.ts, src/shared/saleDelta.ts, src/lib/api.ts, src/components/BusinessApp.tsx, migrations/0117_row_store_sale_mpesa_code.sql, tests.
 - Next: shifts, M-Pesa and card records, eTIMS queue; then voids and returns, stock and purchases, paged product lists, moving existing data into the rows, branch codes.
 - Open: B2B order completion at checkout is refused in this mode; product reads still come from the business record; browser check NOT RUN; not tested on real D1.
+
+## Row storage, step 2: shifts, payments, eTIMS and voids (29 Dec 2026, branch feat/rows-handlers)
+- Done: for a rows_store business these now work: voids and sale edits, credit repayment, shift open/movement/close, M-Pesa (config, STK, C2B), card terminal flows, eTIMS config, fiscalize and queue sync, POS audit, dispatches, subscription and licence saves. Each reads only the lines and products it needs. Shift, payment and eTIMS records stay in the business record (each list is capped, so it does not grow with the catalogue).
+- Files: worker/index.ts, worker/modules/rowStore/salesStore.ts, src/shared/saleDelta.ts, src/components/BusinessApp.tsx, migrations/0118_row_store_shift_and_repayment_lookup.sql, tests.
+- Still off: nothing sets rows_store. Still refused: adding or editing products, stock and purchases, B2B orders, till file sync, batch sales, eTIMS credit notes.
+- Open: reads (business load, reports, Z report view) are not converted; stock figures inside a saved shift report cover only the products sold in it; browser check NOT RUN; real D1 NOT RUN.

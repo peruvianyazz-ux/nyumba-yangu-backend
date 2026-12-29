@@ -25,6 +25,16 @@ export interface SaleLookup {
   receiptId?: string;
   /** Payment codes to check for reuse; matched against both the reference and the M-Pesa code. */
   paymentRefs?: string[];
+  /** Whole receipts. */
+  receiptIds?: string[];
+  /** Single lines, together with the rest of each line's receipt. */
+  saleIds?: string[];
+  /** Every line rung up in this register shift. */
+  shiftId?: string;
+  /** Lines with credit repaid on or after this date. */
+  repaidSince?: string;
+  /** Also read the products on the lines found. */
+  productsOfSales?: boolean;
 }
 
 interface ProductRow {
@@ -36,32 +46,48 @@ interface ProductRow {
 }
 
 export async function readSaleContext(db: Db, businessId: string, lookup: SaleLookup): Promise<SaleContext> {
-  const ids = JSON.stringify([...new Set(lookup.productIds)]);
-  const statements = [
-    db
-      .prepare(
-        'SELECT id, sku_code, stock, rev, doc FROM biz_products WHERE business_id = ? AND id IN (SELECT value FROM json_each(?))'
-      )
-      .bind(businessId, ids),
-  ];
-  // One branch per value that was given, so each uses its own index and absent values read nothing.
-  const wanted: Array<[column: string, value: string | undefined]> = [
-    ['sale_uuid', lookup.saleUuid],
-    ['receipt_id', lookup.receiptId],
-    ...[...new Set(lookup.paymentRefs || [])].slice(0, 4).flatMap((ref): Array<[string, string]> => [
-      ['payment_ref', ref],
-      ['c2b_ref', ref],
-    ]),
-  ];
-  const given = wanted.filter((entry): entry is [string, string] => Boolean(entry[1]));
-  if (given.length > 0) {
-    statements.push(
-      db
-        .prepare(given.map(([column]) => `SELECT id, doc FROM biz_sales WHERE business_id = ? AND ${column} = ?`).join(' UNION '))
-        .bind(...given.flatMap(([, value]) => [businessId, value]))
+  const list = (values: string[] | undefined) => JSON.stringify([...new Set(values || [])]);
+  // One branch per thing asked for, so each uses its own index and absent ones read nothing.
+  const branches: Array<{ where: string; args: string[] }> = [];
+  const by = (where: string, ...args: string[]) => branches.push({ where, args: [businessId, ...args] });
+  if (lookup.saleUuid) by('sale_uuid = ?', lookup.saleUuid);
+  if (lookup.receiptId) by('receipt_id = ?', lookup.receiptId);
+  for (const ref of [...new Set(lookup.paymentRefs || [])].slice(0, 4)) {
+    by('payment_ref = ?', ref);
+    by('c2b_ref = ?', ref);
+  }
+  if (lookup.receiptIds?.length) by('receipt_id IN (SELECT value FROM json_each(?))', list(lookup.receiptIds));
+  if (lookup.saleIds?.length) {
+    by('id IN (SELECT value FROM json_each(?))', list(lookup.saleIds));
+    by(
+      'receipt_id IN (SELECT receipt_id FROM biz_sales WHERE business_id = ? AND id IN (SELECT value FROM json_each(?)))',
+      businessId,
+      list(lookup.saleIds)
     );
   }
-  const [productResult, saleResult] = await runBatch(db, statements);
+  if (lookup.shiftId) by('shift_id = ?', lookup.shiftId);
+  if (lookup.repaidSince) by('repaid_on >= ?', lookup.repaidSince);
+
+  const saleSql = branches.map((branch) => `SELECT id, doc FROM biz_sales WHERE business_id = ? AND ${branch.where}`).join(' UNION ');
+  const saleArgs = branches.flatMap((branch) => branch.args);
+  const fromSales = Boolean(lookup.productsOfSales) && branches.length > 0;
+  const statements = [];
+  const wantsProducts = lookup.productIds.length > 0 || fromSales;
+  if (wantsProducts) {
+    const wanted = fromSales
+      ? `SELECT value FROM json_each(?) UNION SELECT json_extract(doc, '$.sku_id') FROM (${saleSql})`
+      : 'SELECT value FROM json_each(?)';
+    statements.push(
+      db
+        .prepare(`SELECT id, sku_code, stock, rev, doc FROM biz_products WHERE business_id = ? AND id IN (${wanted})`)
+        .bind(businessId, list(lookup.productIds), ...(fromSales ? saleArgs : []))
+    );
+  }
+  if (branches.length > 0) statements.push(db.prepare(saleSql).bind(...saleArgs));
+  // A request that touches no products or sales costs nothing here.
+  const results = statements.length > 0 ? await runBatch(db, statements) : [];
+  const productResult = wantsProducts ? results[0] : undefined;
+  const saleResult = branches.length > 0 ? results[wantsProducts ? 1 : 0] : undefined;
   const products = new Map<string, StoredProduct>();
   for (const row of (productResult?.results || []) as unknown as ProductRow[]) {
     const product = { ...(JSON.parse(row.doc) as VendorSku), id: row.id, sku_code: row.sku_code, units_remaining: row.stock };
@@ -78,6 +104,8 @@ export interface SaleCommit {
   sales: VendorSale[];
   /** Lines already stored whose contents changed, such as a tax receipt arriving. */
   updatedSales?: VendorSale[];
+  /** Lines voided. */
+  removedSaleIds?: string[];
   saleUuid?: string;
   receiptId?: string;
   /** Saved in the same transaction as the sale, and refused if it moved since the read. */
@@ -94,6 +122,21 @@ function runBatch(db: Db, statements: Parameters<NonNullable<Db['batch']>>[0]) {
 }
 
 const upper = (value: unknown) => String(value || '').trim().toUpperCase() || null;
+
+/** The searchable values of a sale line, taken from the line itself, then the line. */
+function saleRow(sale: VendorSale) {
+  const repaid = (sale.credit_payments || []).map((payment) => payment.date).sort();
+  return [
+    sale.id,
+    sale.receipt_id ?? null,
+    sale.sale_uuid ?? null,
+    upper(sale.payment_reference),
+    upper(sale.c2b_trans_id),
+    sale.shift_id ?? null,
+    repaid[repaid.length - 1] ?? null,
+    sale,
+  ];
+}
 
 /**
  * Writes the sale in one transaction: only the sold products and the new sale lines.
@@ -136,35 +179,37 @@ export async function commitSale(db: Db, businessId: string, commit: SaleCommit)
     );
   }
   if (commit.sales.length > 0) {
-    const lines = JSON.stringify(
-      commit.sales.map((sale) => [
-        sale.id,
-        sale.receipt_id ?? null,
-        sale.sale_uuid ?? null,
-        upper(sale.payment_reference),
-        upper(sale.c2b_trans_id),
-        sale,
-      ])
-    );
     statements.push(
       db
         .prepare(
-          `INSERT INTO biz_sales (business_id, id, receipt_id, sale_uuid, payment_ref, c2b_ref, doc)
+          `INSERT INTO biz_sales (business_id, id, receipt_id, sale_uuid, payment_ref, c2b_ref, shift_id, repaid_on, doc)
            SELECT ?, json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]'),
-                  json_extract(value, '$[3]'), json_extract(value, '$[4]'), json_extract(value, '$[5]')
+                  json_extract(value, '$[3]'), json_extract(value, '$[4]'), json_extract(value, '$[5]'),
+                  json_extract(value, '$[6]'), json_extract(value, '$[7]')
            FROM json_each(?)`
         )
-        .bind(businessId, lines)
+        .bind(businessId, JSON.stringify(commit.sales.map(saleRow)))
     );
   }
   if (commit.updatedSales?.length) {
     statements.push(
       db
         .prepare(
-          `UPDATE biz_sales SET doc = e.value FROM json_each(?) AS e
-           WHERE biz_sales.business_id = ? AND biz_sales.id = json_extract(e.value, '$.id')`
+          `UPDATE biz_sales SET receipt_id = json_extract(e.value, '$[1]'), sale_uuid = json_extract(e.value, '$[2]'),
+             payment_ref = json_extract(e.value, '$[3]'), c2b_ref = json_extract(e.value, '$[4]'),
+             shift_id = json_extract(e.value, '$[5]'), repaid_on = json_extract(e.value, '$[6]'),
+             doc = json_extract(e.value, '$[7]')
+           FROM json_each(?) AS e
+           WHERE biz_sales.business_id = ? AND biz_sales.id = json_extract(e.value, '$[0]')`
         )
-        .bind(JSON.stringify(commit.updatedSales), businessId)
+        .bind(JSON.stringify(commit.updatedSales.map(saleRow)), businessId)
+    );
+  }
+  if (commit.removedSaleIds?.length) {
+    statements.push(
+      db
+        .prepare('DELETE FROM biz_sales WHERE business_id = ? AND id IN (SELECT value FROM json_each(?))')
+        .bind(businessId, JSON.stringify(commit.removedSaleIds))
     );
   }
   if (record) {
