@@ -189,7 +189,6 @@ export const CANONICAL_ROLE_PERMISSIONS: Record<CanonicalRoleCode, readonly stri
     'shifts.manage',
     'sync.read',
     'sync.write',
-    'migration.read',
   ],
   cashier: ['sales.create', 'sales.read', 'shifts.manage', 'sync.read', 'sync.write'],
   accountant: [
@@ -198,9 +197,8 @@ export const CANONICAL_ROLE_PERMISSIONS: Record<CanonicalRoleCode, readonly stri
     'ledger.post',
     'reports.view',
     'sync.read',
-    'migration.read',
   ],
-  auditor: ['sales.read', 'reports.view', 'sync.read', 'migration.read'],
+  auditor: ['sales.read', 'reports.view', 'sync.read'],
 };
 
 const PERMISSION_ALIASES: Record<string, string> = {
