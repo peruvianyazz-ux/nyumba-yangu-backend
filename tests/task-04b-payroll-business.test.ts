@@ -1696,6 +1696,16 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
     200
   );
 
+  const managerPayDecisionReplayDenied = await reqJson(env, {
+    method: 'POST',
+    path: `/api/v2/payroll/pay-changes/${pcrAWestId}/decide`,
+    token: tokA,
+    staffId: 'stf_a_mgr',
+    idempotencyKey: 'pcr-dec-ok',
+    body: { decision: 'APPROVE' },
+  });
+  assert.equal(managerPayDecisionReplayDenied.status, 403);
+
   // 5, 6, 7, 8. Leave types, balances, requests, decide
   const managerLeaveTypeDenied = await reqJson(env, {
     method: 'POST',
@@ -1900,6 +1910,16 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
     ).status,
     200
   );
+
+  const managerLeaveDecisionReplayDenied = await reqJson(env, {
+    method: 'POST',
+    path: `/api/v2/payroll/leave/requests/${lrAWestId}/decide`,
+    token: tokA,
+    staffId: 'stf_a_mgr',
+    idempotencyKey: 'lr-dec-ok',
+    body: { decision: 'APPROVE' },
+  });
+  assert.equal(managerLeaveDecisionReplayDenied.status, 403);
 
   // 9 & 10. Attendance & Sync Shifts
   assert.equal(
