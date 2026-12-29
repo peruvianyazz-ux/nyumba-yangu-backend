@@ -136,7 +136,7 @@ function seedScopedStaff(
     businessId: string;
     staffId: string;
     name: string;
-    role: 'cashier' | 'manager' | 'accountant' | 'auditor';
+    role: 'cashier' | 'manager' | 'accountant' | 'auditor' | 'hr_manager';
     scopeType: 'business' | 'branch';
     scopeId: string;
   }
@@ -231,6 +231,14 @@ test('TASK 04B-1 (Business Admin, Sync, Devices, Org/RBAC, Governance): all 22 r
     staffId: 'stf_a_mgr',
     name: 'Alpha Mgr',
     role: 'manager',
+    scopeType: 'business',
+    scopeId: bizA,
+  });
+  seedScopedStaff(sqlite, {
+    businessId: bizA,
+    staffId: 'stf_a_hr',
+    name: 'Alpha HR',
+    role: 'hr_manager',
     scopeType: 'business',
     scopeId: bizA,
   });
@@ -604,6 +612,15 @@ test('TASK 04B-1 (Business Admin, Sync, Devices, Org/RBAC, Governance): all 22 r
     });
     assert.equal(managerBranchDenied.status, 403);
 
+    const hrBranch = await reqJson(env, {
+      method: 'POST',
+      path: '/api/v2/business/org/branches',
+      token: tokA,
+      staffId: 'stf_a_hr',
+      body: { id: 'br_hr_created', code: 'HR-NEW', name: 'HR Created Branch' },
+    });
+    assert.equal(hrBranch.status, 200);
+
     const okBr = await reqJson(env, {
       method: 'POST',
       path: '/api/v2/business/org/branches',
@@ -637,6 +654,24 @@ test('TASK 04B-1 (Business Admin, Sync, Devices, Org/RBAC, Governance): all 22 r
 
   // 6. POST /api/v2/business/org/units
   {
+    const managerUnitDenied = await reqJson(env, {
+      method: 'POST',
+      path: '/api/v2/business/org/units',
+      token: tokA,
+      staffId: 'stf_a_mgr',
+      body: { unit_type: 'department', id: 'dep_manager_denied', branch_id: 'main', name: 'Manager Denied Unit' },
+    });
+    assert.equal(managerUnitDenied.status, 403);
+
+    const hrUnit = await reqJson(env, {
+      method: 'POST',
+      path: '/api/v2/business/org/units',
+      token: tokA,
+      staffId: 'stf_a_hr',
+      body: { unit_type: 'department', id: 'dep_hr_created', branch_id: 'main', name: 'HR Created Unit' },
+    });
+    assert.equal(hrUnit.status, 200);
+
     const okUnit = await reqJson(env, {
       method: 'POST',
       path: '/api/v2/business/org/units',
