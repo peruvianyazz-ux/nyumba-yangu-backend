@@ -15,7 +15,7 @@ test('unknown or empty permissions fail closed', () => {
 test('each role sees only its mapped primary workspaces and controls', () => {
   assert.deepEqual(visible(CANONICAL_ROLE_PERMISSIONS.owner), ALL);
   assert.deepEqual(visible(CANONICAL_ROLE_PERMISSIONS.manager), [
-    'b2bInbox', 'erp', 'inventory', 'market', 'purchases', 'roles', 'sales', 'staff', 'summary',
+    'b2bInbox', 'erp', 'inventory', 'market', 'purchases', 'sales', 'summary',
   ]);
   assert.deepEqual(visible(CANONICAL_ROLE_PERMISSIONS.cashier), ['sales']);
   assert.deepEqual(visible(CANONICAL_ROLE_PERMISSIONS.accountant), ['erp', 'purchases', 'sales', 'summary']);
