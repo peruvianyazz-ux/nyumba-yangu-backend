@@ -974,9 +974,9 @@ export const orgRbacModule: WorkerModule = {
         `ra_${cleanId(subjectUid, 24)}_${cleanId(roleId, 16)}_${cleanId(scopeType, 10)}_${cleanId(scopeId, 16)}`;
 
       const existingAssignment = await env.DB.prepare(
-        'SELECT business_id, subject_uid, role_id, scope_type, scope_id FROM role_assignments WHERE id = ? LIMIT 1'
+        'SELECT business_id, subject_uid, role_id, scope_type, scope_id FROM role_assignments WHERE business_id = ? AND id = ? LIMIT 1'
       )
-        .bind(assignmentId)
+        .bind(businessId, assignmentId)
         .first<{
           business_id: string;
           subject_uid: string;
