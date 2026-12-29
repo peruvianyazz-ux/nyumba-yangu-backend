@@ -1256,9 +1256,6 @@ export const payrollModule: WorkerModule = {
       const idempotencyKey = requireIdempotencyKey(request, body);
       const reqId = String(params.id || '').trim();
 
-      const dup = await checkSyncIdempotency(env.DB, businessId, 'hr_pay_change_decisions', idempotencyKey);
-      if (dup) return jsonResponse({ ok: true, deduplicated: true, ...dup });
-
       const decision = String(body.decision || '').trim().toUpperCase();
       if (decision !== 'APPROVE' && decision !== 'REJECT') {
         throw new GuardError(400, 'INVALID_DECISION', 'decision must be APPROVE or REJECT.');
@@ -1276,6 +1273,9 @@ export const payrollModule: WorkerModule = {
       }
       const reqBranch = assertBranchBelongsToBusiness(ctx, reqRow.branch_id);
       requirePermission(ctx, 'staff.manage', reqBranch);
+
+      const dup = await checkSyncIdempotency(env.DB, businessId, 'hr_pay_change_decisions', idempotencyKey);
+      if (dup) return jsonResponse({ ok: true, deduplicated: true, ...dup });
 
       const employee = await env.DB
         .prepare('SELECT id, user_uid, staff_id FROM hr_employees WHERE business_id = ? AND id = ? LIMIT 1')
@@ -1651,14 +1651,8 @@ export const payrollModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const requestedBranch = resolveRequestedBranch(ctx, body.branch_id, 'staff.manage');
-      if (!requestedBranch) {
-        requirePermission(ctx, 'staff.manage');
-      }
       const idempotencyKey = requireIdempotencyKey(request, body);
       const reqId = String(params.id || '').trim();
-
-      const dup = await checkSyncIdempotency(env.DB, businessId, 'hr_leave_decisions', idempotencyKey);
-      if (dup) return jsonResponse({ ok: true, deduplicated: true, ...dup });
 
       const decision = String(body.decision || '').trim().toUpperCase();
       if (decision !== 'APPROVE' && decision !== 'REJECT') {
@@ -1675,6 +1669,9 @@ export const payrollModule: WorkerModule = {
       }
       const lrBranch = assertBranchBelongsToBusiness(ctx, lr.branch_id);
       requirePermission(ctx, 'staff.manage', lrBranch);
+
+      const dup = await checkSyncIdempotency(env.DB, businessId, 'hr_leave_decisions', idempotencyKey);
+      if (dup) return jsonResponse({ ok: true, deduplicated: true, ...dup });
 
       const employee = await env.DB
         .prepare('SELECT id, user_uid, staff_id FROM hr_employees WHERE business_id = ? AND id = ? LIMIT 1')
