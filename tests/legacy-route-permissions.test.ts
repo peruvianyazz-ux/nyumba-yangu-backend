@@ -228,7 +228,7 @@ test('effective permissions: owner holds the enforced keys, cashier does not', a
   const owner = await reqJson(env, { method: 'GET', path: '/api/v2/business/me/permissions', token: LP_TOKEN });
   assert.equal(owner.status, 200, JSON.stringify(owner.json));
   const ownerKeys = owner.json.permissions as string[];
-  for (const k of ['settings.api_credentials', 'till.variance_view', 'group.consolidation_manage', 'staff.manage']) {
+  for (const k of ['settings.api_credentials', 'settings.subscription', 'till.variance_view', 'group.consolidation_manage', 'staff.manage']) {
     assert.ok(ownerKeys.includes(k), `owner should hold ${k}`);
   }
   const cashier = await reqJson(env, { method: 'GET', path: '/api/v2/business/me/permissions', token: LP_TOKEN, staffId: 'stf_lp_cashier' });
