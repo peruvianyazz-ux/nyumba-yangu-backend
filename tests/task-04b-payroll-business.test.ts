@@ -1595,7 +1595,7 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
     method: 'POST',
     path: '/api/v2/payroll/pay-changes',
     token: tokA,
-    staffId: 'stf_a_hr_west',
+    staffId: 'stf_a_hr',
     idempotencyKey: 'pcr-a-west',
     body: { employee_id: 'emp_a_west', contract_id: ctrAWestId, branch_id: 'br_west', effective_date: '2026-06-01', reason: 'Annual raise', new_basic_minor: 4_200_000 },
   });
@@ -1675,7 +1675,7 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
         method: 'POST',
         path: `/api/v2/payroll/pay-changes/${pcrACbdId}/decide`,
         token: tokA,
-        staffId: 'stf_a_west',
+        staffId: 'stf_a_hr_west',
         idempotencyKey: 'pcr-dec-xbranch',
         body: { branch_id: 'br_west', decision: 'APPROVE' },
       })
@@ -1688,6 +1688,7 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
         method: 'POST',
         path: `/api/v2/payroll/pay-changes/${pcrAWestId}/decide`,
         token: tokA,
+        staffId: 'stf_a_hr_west',
         idempotencyKey: 'pcr-dec-ok',
         body: { decision: 'APPROVE' },
       })
