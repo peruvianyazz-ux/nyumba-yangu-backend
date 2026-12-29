@@ -1075,3 +1075,9 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Files: worker/index.ts, worker/modules/rowStore/salesStore.ts, worker/modules/warehouse/{blobStock,routes}.ts, src/components/BusinessApp.tsx, migrations/0120_row_store_barcode_and_credit_note_lookup.sql, tests.
 - Still off: nothing sets rows_store.
 - Open: screens and reports are not converted; existing data is not moved (that step must fill product_count, code_seq, name_key, barcode_key, prev_code_key, and the sale lookup columns); marketplace checkout has no rows-mode test; browser check NOT RUN; real D1 NOT RUN.
+
+## Row storage, step 5: moving existing data (30 Dec 2026, branch feat/rows-move)
+- Done: admin-only POST /api/admin/row-store {uid, action: check | move | undo}. Move and undo each run in one transaction and are refused if the business saved something meanwhile. Large inserts are split to stay under D1's value limit.
+- Off: move is refused unless ROW_STORE_MOVES=on. Leave it unset until the screens read the row store.
+- Files: worker/modules/rowStore/{move,salesStore}.ts, worker/index.ts, tests.
+- Open: screens and reports not converted; undo is refused above about 1.9 MB; real D1 limits and timing NOT RUN.

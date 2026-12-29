@@ -141,6 +141,8 @@ export async function readSaleContext(db: Db, businessId: string, lookup: SaleLo
 export const productNameKey = (name: unknown) => String(name || '').trim().toLowerCase();
 
 export interface SaleCommit {
+  /** Clears this business's rows first; only for moving a whole business in or out. */
+  replace?: boolean;
   /** Products sold, with the revision that was read and the stock left after the sale. */
   stock: Array<{ id: string; rev: number; stock: number }>;
   newProducts?: VendorSku[];
@@ -161,6 +163,25 @@ export interface SaleCommit {
 }
 
 const STALE = 'biz_sale_stale';
+
+/** Splits rows into JSON values that each stay well under D1's per-value size limit. */
+function jsonChunks(rows: unknown[], limit = 500_000): string[] {
+  const chunks: string[] = [];
+  let parts: string[] = [];
+  let size = 0;
+  for (const row of rows) {
+    const text = JSON.stringify(row);
+    if (parts.length > 0 && size + text.length > limit) {
+      chunks.push(`[${parts.join(',')}]`);
+      parts = [];
+      size = 0;
+    }
+    parts.push(text);
+    size += text.length + 1;
+  }
+  if (parts.length > 0) chunks.push(`[${parts.join(',')}]`);
+  return chunks;
+}
 
 /** Both halves need D1's batch: it is one round trip and one transaction. */
 function runBatch(db: Db, statements: Parameters<NonNullable<Db['batch']>>[0]) {
@@ -243,6 +264,12 @@ export async function commitSale(db: Db, businessId: string, commit: SaleCommit)
         .bind(commit.stamp ?? null, expected, businessId)
     );
   }
+  if (commit.replace) {
+    statements.push(
+      db.prepare('DELETE FROM biz_products WHERE business_id = ?').bind(businessId),
+      db.prepare('DELETE FROM biz_sales WHERE business_id = ?').bind(businessId)
+    );
+  }
   // Removals first, so a freed code can be given to another product in the same save.
   if (removed.length > 0) {
     statements.push(
@@ -264,7 +291,7 @@ export async function commitSale(db: Db, businessId: string, commit: SaleCommit)
         .bind(JSON.stringify(updated.map((line) => productRow(line.product))), businessId)
     );
   }
-  if (commit.newProducts?.length) {
+  for (const chunk of jsonChunks((commit.newProducts || []).map(productRow))) {
     statements.push(
       db
         .prepare(
@@ -274,10 +301,10 @@ export async function commitSale(db: Db, businessId: string, commit: SaleCommit)
                   json_extract(value, '$[6]')
            FROM json_each(?)`
         )
-        .bind(businessId, JSON.stringify(commit.newProducts.map(productRow)))
+        .bind(businessId, chunk)
     );
   }
-  if (commit.sales.length > 0) {
+  for (const chunk of jsonChunks(commit.sales.map(saleRow))) {
     statements.push(
       db
         .prepare(
@@ -287,7 +314,7 @@ export async function commitSale(db: Db, businessId: string, commit: SaleCommit)
                   json_extract(value, '$[6]'), json_extract(value, '$[7]'), json_extract(value, '$[8]')
            FROM json_each(?)`
         )
-        .bind(businessId, JSON.stringify(commit.sales.map(saleRow)))
+        .bind(businessId, chunk)
     );
   }
   if (commit.updatedSales?.length) {

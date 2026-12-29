@@ -2,6 +2,7 @@ import { canManageRole, isAssignableRole } from '../src/shared/orgRbac/assignabl
 import { assignProductCodes, numberFromCounter } from '../src/shared/productCodes.ts';
 import { isLogoDataUrl, parseColors, parseDetails } from '../src/shared/orgRegistry/branding.ts';
 import { firstWithSessionScope, staffTokenState } from './modules/_shared/sessionScope.ts';
+import { moveToRecord, moveToRows } from './modules/rowStore/move.ts';
 import { commitSale, productNameKey, readSaleContext, type SaleContext, type SaleLookup } from './modules/rowStore/salesStore.ts';
 import { validateShopperIdentity } from '../src/shared/shopperIdentity.ts';
 import { attachListingRatings } from './modules/marketplaceReviews/routes.ts';
@@ -391,6 +392,8 @@ export interface Env {
   ALLOWED_ORIGINS?: string;
   DEV_ACCOUNTS_PASSWORD?: string;
   DB: D1Database;
+  /** 'on' allows moving a business to the row store. Screens do not read it yet, so leave it unset. */
+  ROW_STORE_MOVES?: string;
   VAULT_R2?: R2BucketLike;
   ASSETS?: AssetsBinding;
   BREVO_API_KEY?: string;
@@ -17127,6 +17130,63 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         });
 
         return json({ ok: true, entitlements });
+      }
+
+      if (pathname === '/api/admin/row-store' && request.method === 'POST') {
+        const { user } = await requireSession(request, env, body);
+        if (!user.admin) return json({ error: 'Not allowed' }, 403);
+        const uid = String(body.uid || '').trim();
+        const action = String(body.action || 'check');
+        if (!uid || !['check', 'move', 'undo'].includes(action)) {
+          return json({ error: 'Give a business uid and an action: check, move or undo.' }, 400);
+        }
+        const row = await env.DB
+          .prepare(
+            `SELECT v.payload, v.updated, v.state_mode, u.vendor_profile
+               FROM vendor_states v JOIN users u ON u.uid = v.uid WHERE v.uid = ?`
+          )
+          .bind(uid)
+          .first<{ payload: string; updated: string; state_mode: string | null; vendor_profile: string | null }>();
+        if (!row) return json({ error: 'Business record not found' }, 404);
+        const state = parseVendorStateDoc(row.payload);
+        const moved = Boolean(state.rows_store);
+        if (action === 'check') {
+          return json({
+            moved,
+            products: moved ? state.product_count || 0 : state.skus.length,
+            record_chars: row.payload.length,
+          });
+        }
+        if (row.state_mode === 'tables') return json({ error: 'This business already uses the newer tables.' }, 409);
+        if (moved !== (action === 'undo')) {
+          return json({ error: moved ? 'Already moved.' : 'This business has not been moved.' }, 409);
+        }
+        if (action === 'move' && env.ROW_STORE_MOVES !== 'on') {
+          return json({ error: 'Moving is switched off until the screens read the row store.' }, 409);
+        }
+        const move = {
+          db: env.DB,
+          businessId: uid,
+          state,
+          version: row.updated,
+          nextVersion: nextVendorStateStamp(row.updated),
+          encode: (next: VendorStateDoc) => encodeZ(next),
+        };
+        const outcome =
+          action === 'move'
+            ? await moveToRows(move, parseVendorProfile(row.vendor_profile)?.business_type)
+            : await moveToRecord(move);
+        if (outcome === 'stale') return json({ error: 'The business saved something just now. Try again.' }, 409);
+        if (outcome === 'too_big') return json({ error: 'Too large to put back into a single record.' }, 409);
+        await appendAuditEventD1(env.DB, {
+          businessId: uid,
+          actorUid: user.uid,
+          eventType: `row_store.${action}`,
+          entityType: 'vendor_state',
+          entityId: uid,
+          payload: {},
+        }).catch(() => undefined);
+        return json({ ok: true, moved: action === 'move' });
       }
 
       if (pathname === '/api/admin/vendor-override' && request.method === 'POST') {
