@@ -1505,11 +1505,24 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
   assert.equal(ctrAWestRes.status, 201);
   const ctrAWestId = ctrAWestRes.json.contract_id as string;
 
+  // Legacy manager cannot administer employment contracts; owner performs the valid setup.
+  assert.equal(
+    (
+      await reqJson(env, {
+        method: 'POST',
+        path: '/api/v2/payroll/contracts',
+        token: tokA,
+        staffId: 'stf_a_mgr',
+        idempotencyKey: 'ctr-a-cbd-manager-denied',
+        body: { employee_id: 'emp_a_cbd', branch_id: 'br_cbd', start_date: '2026-06-01', basic_salary_minor: 6_000_000, activate: true },
+      })
+    ).status,
+    403
+  );
   const ctrACbdRes = await reqJson(env, {
     method: 'POST',
     path: '/api/v2/payroll/contracts',
     token: tokA,
-    staffId: 'stf_a_mgr',
     idempotencyKey: 'ctr-a-cbd',
     body: { employee_id: 'emp_a_cbd', branch_id: 'br_cbd', start_date: '2026-06-01', basic_salary_minor: 6_000_000, activate: true },
   });
@@ -1566,11 +1579,24 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
   assert.equal(pcrAWestRes.status, 201);
   const pcrAWestId = pcrAWestRes.json.pay_change_request_id as string;
 
+  // Legacy manager cannot submit employee pay changes; owner performs the valid setup.
+  assert.equal(
+    (
+      await reqJson(env, {
+        method: 'POST',
+        path: '/api/v2/payroll/pay-changes',
+        token: tokA,
+        staffId: 'stf_a_mgr',
+        idempotencyKey: 'pcr-a-cbd-manager-denied',
+        body: { employee_id: 'emp_a_cbd', contract_id: ctrACbdId, branch_id: 'br_cbd', effective_date: '2026-06-01', reason: 'CBD raise', new_basic_minor: 6_200_000 },
+      })
+    ).status,
+    403
+  );
   const pcrACbdRes = await reqJson(env, {
     method: 'POST',
     path: '/api/v2/payroll/pay-changes',
     token: tokA,
-    staffId: 'stf_a_mgr',
     idempotencyKey: 'pcr-a-cbd',
     body: { employee_id: 'emp_a_cbd', contract_id: ctrACbdId, branch_id: 'br_cbd', effective_date: '2026-06-01', reason: 'CBD raise', new_basic_minor: 6_200_000 },
   });
