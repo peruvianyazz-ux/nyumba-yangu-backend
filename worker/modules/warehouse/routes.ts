@@ -2119,7 +2119,7 @@ export const warehouseModule: WorkerModule = {
           ? (body.sku_ids as unknown[]).map((s) => String(s || '').trim()).filter(Boolean)
           : [];
 
-        const blobSkus = await loadBlobSkus(env.DB, businessId, branchId, warehouseId);
+        const blobSkus = await loadBlobSkus(env.DB, businessId, branchId, warehouseId, requestedSkuIds);
         const [skusRes, stockRes] = blobSkus
           ? [
               {
@@ -2756,7 +2756,13 @@ export const warehouseModule: WorkerModule = {
         const countedLines = lines.filter(
           (line) => line.counted_qty !== null && line.counted_qty !== undefined
         );
-        const blobSkus = await loadBlobSkus(env.DB, businessId, branchId, session.warehouse_id);
+        const blobSkus = await loadBlobSkus(
+          env.DB,
+          businessId,
+          branchId,
+          session.warehouse_id,
+          countedLines.map((line) => line.sku_id)
+        );
         const loadedBySku = blobSkus
           ? await loadBlobValuationStates(env.DB, {
               businessId,

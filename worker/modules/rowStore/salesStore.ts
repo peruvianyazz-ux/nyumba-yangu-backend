@@ -37,6 +37,11 @@ export interface SaleLookup {
   productNames?: string[];
   /** Products already holding one of these codes, ignoring case. */
   productCodes?: string[];
+  /** Barcodes, and codes products had before renumbering, ignoring case. */
+  barcodes?: string[];
+  previousCodes?: string[];
+  /** Earlier credit notes against these receipts, or against the receipts of these lines. */
+  creditNotesOf?: string[];
   /** Also read the products on the lines found. */
   productsOfSales?: boolean;
 }
@@ -69,6 +74,14 @@ export async function readSaleContext(db: Db, businessId: string, lookup: SaleLo
       list(lookup.saleIds)
     );
   }
+  if (lookup.creditNotesOf?.length) {
+    by(
+      'credit_of IN (SELECT value FROM json_each(?) UNION SELECT receipt_id FROM biz_sales WHERE business_id = ? AND id IN (SELECT value FROM json_each(?)))',
+      list(lookup.creditNotesOf),
+      businessId,
+      list(lookup.creditNotesOf)
+    );
+  }
   if (lookup.shiftId) by('shift_id = ?', lookup.shiftId);
   if (lookup.repaidSince) by('repaid_on >= ?', lookup.repaidSince);
 
@@ -88,6 +101,16 @@ export async function readSaleContext(db: Db, businessId: string, lookup: SaleLo
     sources.push({
       sql: 'SELECT id FROM biz_products WHERE business_id = ? AND sku_code COLLATE NOCASE IN (SELECT value FROM json_each(?))',
       args: [businessId, list(lookup.productCodes)],
+    });
+  }
+  for (const [column, values] of [
+    ['barcode_key', lookup.barcodes],
+    ['prev_code_key', lookup.previousCodes],
+  ] as const) {
+    if (!values?.length) continue;
+    sources.push({
+      sql: `SELECT id FROM biz_products WHERE business_id = ? AND ${column} IN (SELECT value FROM json_each(?))`,
+      args: [businessId, list(values.map(productNameKey))],
     });
   }
   if (fromSales) sources.push({ sql: `SELECT json_extract(doc, '$.sku_id') FROM (${saleSql})`, args: saleArgs });
@@ -159,6 +182,7 @@ function saleRow(sale: VendorSale) {
     sale.shift_id ?? null,
     repaid[repaid.length - 1] ?? null,
     sale,
+    sale.credit_note_of_receipt_id ?? null,
   ];
 }
 
@@ -177,7 +201,15 @@ export async function commitSale(db: Db, businessId: string, commit: SaleCommit)
     ...updated.map((line) => [line.product.id, line.rev]),
     ...removed.map((line) => [line.id, line.rev]),
   ];
-  const productRow = (sku: VendorSku) => [sku.id, sku.sku_code, productNameKey(sku.name), sku.units_remaining, sku];
+  const productRow = (sku: VendorSku) => [
+    sku.id,
+    sku.sku_code,
+    productNameKey(sku.name),
+    sku.units_remaining,
+    sku,
+    productNameKey(sku.barcode) || null,
+    productNameKey(sku.previous_code) || null,
+  ];
   // json() of a non-JSON word raises an error, which rolls the whole batch back without writing a guard row.
   const statements = [
     db
@@ -224,7 +256,8 @@ export async function commitSale(db: Db, businessId: string, commit: SaleCommit)
       db
         .prepare(
           `UPDATE biz_products SET sku_code = json_extract(e.value, '$[1]'), name_key = json_extract(e.value, '$[2]'),
-             stock = json_extract(e.value, '$[3]'), doc = json_extract(e.value, '$[4]'), rev = biz_products.rev + 1
+             stock = json_extract(e.value, '$[3]'), doc = json_extract(e.value, '$[4]'), rev = biz_products.rev + 1,
+             barcode_key = json_extract(e.value, '$[5]'), prev_code_key = json_extract(e.value, '$[6]')
            FROM json_each(?) AS e
            WHERE biz_products.business_id = ? AND biz_products.id = json_extract(e.value, '$[0]')`
         )
@@ -235,9 +268,10 @@ export async function commitSale(db: Db, businessId: string, commit: SaleCommit)
     statements.push(
       db
         .prepare(
-          `INSERT INTO biz_products (business_id, id, sku_code, name_key, stock, doc)
+          `INSERT INTO biz_products (business_id, id, sku_code, name_key, stock, doc, barcode_key, prev_code_key)
            SELECT ?, json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]'),
-                  json_extract(value, '$[3]'), json_extract(value, '$[4]')
+                  json_extract(value, '$[3]'), json_extract(value, '$[4]'), json_extract(value, '$[5]'),
+                  json_extract(value, '$[6]')
            FROM json_each(?)`
         )
         .bind(businessId, JSON.stringify(commit.newProducts.map(productRow)))
@@ -247,10 +281,10 @@ export async function commitSale(db: Db, businessId: string, commit: SaleCommit)
     statements.push(
       db
         .prepare(
-          `INSERT INTO biz_sales (business_id, id, receipt_id, sale_uuid, payment_ref, c2b_ref, shift_id, repaid_on, doc)
+          `INSERT INTO biz_sales (business_id, id, receipt_id, sale_uuid, payment_ref, c2b_ref, shift_id, repaid_on, doc, credit_of)
            SELECT ?, json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]'),
                   json_extract(value, '$[3]'), json_extract(value, '$[4]'), json_extract(value, '$[5]'),
-                  json_extract(value, '$[6]'), json_extract(value, '$[7]')
+                  json_extract(value, '$[6]'), json_extract(value, '$[7]'), json_extract(value, '$[8]')
            FROM json_each(?)`
         )
         .bind(businessId, JSON.stringify(commit.sales.map(saleRow)))
@@ -263,7 +297,7 @@ export async function commitSale(db: Db, businessId: string, commit: SaleCommit)
           `UPDATE biz_sales SET receipt_id = json_extract(e.value, '$[1]'), sale_uuid = json_extract(e.value, '$[2]'),
              payment_ref = json_extract(e.value, '$[3]'), c2b_ref = json_extract(e.value, '$[4]'),
              shift_id = json_extract(e.value, '$[5]'), repaid_on = json_extract(e.value, '$[6]'),
-             doc = json_extract(e.value, '$[7]')
+             doc = json_extract(e.value, '$[7]'), credit_of = json_extract(e.value, '$[8]')
            FROM json_each(?) AS e
            WHERE biz_sales.business_id = ? AND biz_sales.id = json_extract(e.value, '$[0]')`
         )

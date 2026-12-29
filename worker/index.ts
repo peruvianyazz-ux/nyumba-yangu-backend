@@ -3397,11 +3397,12 @@ async function purgeLegacyPitchDataEdge(db: D1Database, forceUserScan = false): 
             vState.sales = nextSales;
             vState.dispatches = nextDispatches;
             return { changed: true, result: dCount };
-          });
+          }, undefined, NO_ROWS);
           if (diff > 0) {
             removed += diff;
             const owner = await db.prepare('SELECT * FROM users WHERE uid = ?').bind(row.uid).first<DbUserRow>();
-            if (owner) await rebuildVendorListings(db, owner, cleanedState.skus);
+            // A row-store record holds no products; rebuilding from it would drop every listing.
+            if (owner && !cleanedState.rows_store) await rebuildVendorListings(db, owner, cleanedState.skus);
           }
         }
         if (vRows.results.length < 200) break;
@@ -8024,7 +8025,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             else list.unshift(order);
             doc.b2b_restock_orders = list;
             return { changed: true, result: null };
-          }).catch(() => undefined);
+          }, undefined, NO_ROWS).catch(() => undefined);
         }
         if (order.supplier_business_id && order.supplier_business_id !== order.buyer_business_id) {
           await mutateVendorStateEdge(env.DB, order.supplier_business_id, (doc) => {
@@ -8034,7 +8035,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             else list.unshift(order);
             doc.incoming_b2b_orders = list;
             return { changed: true, result: null };
-          }).catch(() => undefined);
+          }, undefined, NO_ROWS).catch(() => undefined);
         }
       }
 
@@ -8135,7 +8136,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               incoming_unread_count: incoming.filter((o) => o.status === 'PENDING_SUPPLIER').length,
             },
           };
-        });
+        }, undefined, NO_ROWS);
         await syncOrderToBuyerAndSupplierEdge(result.order);
         return { ok: true, ...result };
       }
@@ -8339,12 +8340,12 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const { state } = await mutateVendorStateEdge(env.DB, user.uid, (s) => {
           s.b2b_restock_orders = [order, ...(s.b2b_restock_orders || [])].slice(0, 300);
           return { changed: true, result: order };
-        });
+        }, undefined, NO_ROWS);
         if (supplierBizId) {
           await mutateVendorStateEdge(env.DB, supplierBizId, (s) => {
             s.incoming_b2b_orders = [order, ...(s.incoming_b2b_orders || [])].slice(0, 300);
             return { changed: true, result: null };
-          }).catch(() => undefined);
+          }, undefined, NO_ROWS).catch(() => undefined);
         }
         await appendAuditEventD1(env.DB, {
           businessId: user.uid,
@@ -8361,7 +8362,13 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           },
           createdAt: stamp,
         });
-        return json({ ok: true, order, b2b_restock_orders: state.b2b_restock_orders || [], skus: state.skus });
+        return json({
+          ...(state.rows_store ? { delta: true } : {}),
+          ok: true,
+          order,
+          b2b_restock_orders: state.b2b_restock_orders || [],
+          skus: state.skus,
+        });
       }
 
       if (pathname === '/api/business/b2b-restock-orders/supplier-action' && request.method === 'POST') {
@@ -8418,11 +8425,17 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           orders[idx] = updated;
           s.b2b_restock_orders = orders;
           return { changed: true, result: updated };
-        });
+        }, undefined, NO_ROWS);
         if (updatedOrder.supplier_business_id) {
           await syncOrderToBuyerAndSupplierEdge(updatedOrder);
         }
-        return json({ ok: true, order: updatedOrder, b2b_restock_orders: state.b2b_restock_orders || [], skus: state.skus });
+        return json({
+          ...(state.rows_store ? { delta: true } : {}),
+          ok: true,
+          order: updatedOrder,
+          b2b_restock_orders: state.b2b_restock_orders || [],
+          skus: state.skus,
+        });
       }
 
       if (pathname === '/api/business/b2b-restock-orders/receive' && request.method === 'POST') {
@@ -8456,6 +8469,19 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const touchedSkuIds = new Set<string>();
         const newSkuIds = new Set<string>();
 
+        const receiveRows: SaleRows = {
+          lookup: (s) => {
+            const order = (s.b2b_restock_orders || []).find(
+              (o) => o.id === orderId || o.po_number === orderId || o.order_code === orderId
+            );
+            const items = order?.items || [];
+            const sent = linesRawInput.map((line) => String((line as Record<string, unknown> | null)?.sku_id || ''));
+            return {
+              productIds: [...sent, ...items.map((item) => item.sku_id || '')].filter(Boolean),
+              productNames: items.map((item) => item.item_name),
+            };
+          },
+        };
         const { state, result: receiveResult } = await mutateVendorStateEdge(env.DB, user.uid, (s) => {
           touchedSkuIds.clear();
           newSkuIds.clear();
@@ -8475,7 +8501,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             etimsOverrideReason: s.etims_override_reason || null,
             pricing,
             override: overrideRec || s.subscription_override || null,
-            skuCount: s.skus.length,
+            skuCount: s.rows_store ? s.product_count || 0 : s.skus.length,
             staff: staffRows,
           });
           if (paymentStatus === 'credit' && entitlements.feature_gates.credit_ledger_mode === 'read_only') {
@@ -8592,6 +8618,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
                 try {
                   assertWithinSkuQuota({
                     entitlements,
+                    existingCount: s.rows_store ? (s.product_count || 0) + newSkuIds.size : undefined,
                     existingSkuIdsAfterDelete: new Set(s.skus.map((k) => k.id)),
                     incomingUpsertIds: [newId],
                   });
@@ -8738,11 +8765,13 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             s.restocks = [...addedRestocks, ...s.restocks];
           }
           return { changed: true, result: { updatedOrder, addedRestocks, journalId } };
-        });
+        }, undefined, receiveRows);
 
         if (touchedSkuIds.size > 0) {
           if (newSkuIds.size > 0) {
-            await upsertVendorQuotaSnapshotEdge(env.DB, user.uid, { skuCount: state.skus.length });
+            await upsertVendorQuotaSnapshotEdge(env.DB, user.uid, {
+              skuCount: state.rows_store ? state.product_count || 0 : state.skus.length,
+            });
           }
           await syncTouchedVendorListingsEdge(
             env.DB,
@@ -8770,6 +8799,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           await postBalancedJournalEdge(env.DB, postedJournal, coa);
         }
         return json({
+          ...(state.rows_store ? { delta: true } : {}),
           ok: true,
           order: receiveResult.updatedOrder,
           b2b_restock_orders: state.b2b_restock_orders || [],
@@ -8805,7 +8835,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             if (r.b2b_order_id === orders[idx].id) r.short_delivery_resolved = true;
           }
           return { changed: true, result: orders[idx] };
-        });
+        }, undefined, NO_ROWS);
         if (updatedOrder.supplier_business_id) {
           await syncOrderToBuyerAndSupplierEdge(updatedOrder);
         }
@@ -13202,7 +13232,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           s.pos_key_hash = keyHash;
           s.pos_key_prefix = prefix;
           return { changed: true, result: undefined };
-        });
+        }, undefined, NO_ROWS);
 
         return json({
           api_key: rawKey,
@@ -13254,6 +13284,11 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const existingDbSet = new Set(existingDbEvents.results.map((e) => e.event_id));
         const touchedSkuIds = new Set<string>();
 
+        // A till line names its product by code, barcode or name.
+        const tillRefs = eventsRaw
+          .map((raw) => (raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}))
+          .map((line) => String(line.sku_code || line.barcode || line.sku_name || '').trim().slice(0, 80))
+          .filter(Boolean);
         const { state, result: syncRes } = await mutateVendorStateEdge(env.DB, vendor.uid, (s) => {
           touchedSkuIds.clear();
           const seenIds = new Set([...s.pos_events.map((e) => e.event_id), ...existingDbSet]);
@@ -13411,6 +13446,14 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           s.pos_last_sync = stamp;
           s.pos_events = [...newEvents, ...s.pos_events].slice(0, MAX_POS_EVENTS);
           return { changed: true, result: { applied, duplicate, unmatched, newEvents } };
+        }, undefined, {
+          lookup: {
+            productIds: [],
+            productCodes: tillRefs,
+            productNames: tillRefs,
+            barcodes: tillRefs,
+            previousCodes: tillRefs,
+          },
         });
 
         const logStmts: D1PreparedStatement[] = [];
@@ -13869,6 +13912,8 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               added_sales: added,
             },
           };
+        }, undefined, {
+          lookup: { productIds: lines.map((line) => String((line as { s?: unknown } | null)?.s || '')).filter(Boolean) },
         });
 
         if (!batchMeta.idempotent_replay) {
@@ -13944,6 +13989,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         }
 
         return json({
+          ...(batchState.rows_store ? { delta: true } : {}),
           ok: true,
           batch_id: batchId,
           idempotent_replay: batchMeta.idempotent_replay,
@@ -14693,7 +14739,16 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const requestedItemsRaw = Array.isArray(body.items) ? body.items : null;
         const stamp = nowUtcIso();
         const today = todayIso(env);
-        const state = await loadVendorState(env.DB, user.uid);
+        const creditRows: SaleRows = {
+          lookup: {
+            productIds: [],
+            saleIds: [saleIdInput || receiptIdInput],
+            receiptIds: saleIdInput ? [] : [receiptIdInput],
+            creditNotesOf: [saleIdInput || receiptIdInput],
+            productsOfSales: true,
+          },
+        };
+        const state = await loadVendorStateForRows(env.DB, user.uid, creditRows);
         const cfg = sanitizePublicEtimsConfig(
           state.etims_config,
           Boolean(state.etims_cmc_enc),
@@ -14995,7 +15050,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
           s.sales = [...cnSales, ...s.sales];
           return { changed: true, result: { curCfg, qItem, orgInvcNo, cnSales } };
-        });
+        }, undefined, creditRows);
 
         let finalCnState = cnState;
         if (cnCommit.qItem && cnCommit.curCfg.mode === 'oscu') {
@@ -15037,8 +15092,11 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             }
             if (txResult.fiscalized && s.etims_config) s.etims_config.last_synced_at = nowStamp;
             return { changed: true, result: undefined };
-          });
-          finalCnState = updated.state;
+          }, undefined, { lookup: { productIds: [], receiptIds: [cnReceiptId] } });
+          // In row mode the second save holds only the credit note lines.
+          finalCnState = cnState.rows_store
+            ? { ...updated.state, skus: cnState.skus, sales: latestSales(cnState.sales, updated.state.sales) }
+            : updated.state;
         }
 
         await syncTouchedVendorListingsEdge(env.DB, user, finalCnState.skus, touchedSkuIds, false);
@@ -15076,6 +15134,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           createdAt: stamp,
         });
         return json({
+          ...(finalCnState.rows_store ? { delta: true } : {}),
           skus: finalCnState.skus,
           sales: finalCnState.sales,
           etims_config: sanitizePublicEtimsConfig(
@@ -16078,7 +16137,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               sku.published = false;
               sku.updated = nowUtcIso();
               return { changed: true, result: undefined };
-            }).catch(() => undefined);
+            }, undefined, { lookup: { productIds: [skuId] } }).catch(() => undefined);
           }
           if (existing.vendor_uid && existing.vendor_uid !== user.uid) {
             await addSystemMessageEdge(
@@ -18241,6 +18300,16 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           }
         }
 
+        // Row-store vendors: one read each, for just the products in the cart.
+        for (const [bizUid, vState] of checkoutStates) {
+          if (!vState.rows_store) continue;
+          const productIds = groups
+            .filter((grp) => String(grp.business_id || '').trim() === bizUid && Array.isArray(grp.items))
+            .flatMap((grp) => grp.items.map((item) => String(item?.sku_id || '').trim()))
+            .filter(Boolean);
+          hydrateSaleRows(vState, await readSaleContext(env.DB, bizUid, { productIds }));
+        }
+
         for (const grp of groups) {
           const bizUid = String(grp.business_id || '').trim();
           if (!bizUid || !Array.isArray(grp.items) || !grp.items.length) continue;
@@ -18295,7 +18364,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
                   }
                   s.daraja_config.webhook_token = webhookToken;
                   return { changed: true, result: undefined };
-                });
+                }, undefined, NO_ROWS);
               }
               await kvSet(env.DB, `daraja_wh:${webhookToken}`, vUser.uid, WEBHOOK_TOKEN_TTL_SECONDS);
 
@@ -18568,7 +18637,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               });
               bDoc.b2b_restock_orders = orders.slice(0, 200);
               return { changed: true, result: null };
-            });
+            }, undefined, NO_ROWS);
           }
         }
         return json({ ok: true, order_code: orderCode, status });

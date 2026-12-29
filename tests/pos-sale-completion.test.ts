@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { applySqliteMigrations } from './helpers/sqliteMigrations.ts';
 import { createSqliteD1Adapter } from './helpers/testDb.ts';
+import { applyStocktakeToBlob, loadBlobSkus } from '../worker/modules/warehouse/blobStock.ts';
 import test from 'node:test';
 import {
   ConflictError,
@@ -799,7 +800,7 @@ function moveToRowStore(sqlite: DatabaseSync, uid: string, extraProducts = 0) {
   }
   for (let i = 0; i < extraProducts; i += 1) {
     const id = `bulk_${i}`;
-    insert.run(uid, id, `BULK-${i}`, 5, JSON.stringify({ id, name: id, sell_price: 10, cost_price: 5 }));
+    insert.run(uid, id, `BULK-${i}`, 5, JSON.stringify({ id, name: id, category: 'Inventory', unit: 'pc', sell_price: 10, cost_price: 5, reorder_level: 1, published: false }));
   }
 }
 
@@ -939,15 +940,65 @@ test('a row-store business checks out without loading or returning its catalogue
     await ok('/api/business/restocks/manage', { action: 'delete', id: line.id });
     assert.equal(product(freshId)!.stock, 4);
 
-    // Anything not converted is refused rather than run against an empty catalogue.
-    const payload = () =>
-      (sqlite.prepare('SELECT payload FROM vendor_states WHERE uid = ?').get(uid) as { payload: string }).payload;
-    const before = payload();
-    const refused = await call('/api/business/sales/batch', {
-      items: [{ sku_id: first, qty: 1, payment_method: 'cash' }],
+    // A till's offline batch, and its retry.
+    const batch = { batch_id: 'bat_1', lines: [{ s: 'bulk_100', q: 2, p: 10, m: 'c' }] };
+    const batched = await ok('/api/business/sales/batch', batch);
+    assert.deepEqual([batched.delta, batched.applied_lines, stock('bulk_100')], [true, 1, 3]);
+    await ok('/api/business/sales/batch', batch);
+    assert.equal(stock('bulk_100'), 3);
+
+    // A till file names products by code.
+    const key = (await ok('/api/business/pos/key', {})).api_key as string;
+    const synced = await workerApp.fetch(
+      new Request('https://maze.test/api/business/pos/sync', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-store-key': key },
+        body: JSON.stringify({ events: [{ event_id: 'e1', type: 'sale', sku_code: 'bulk-101', qty: 1 }] }),
+      }),
+      env
+    );
+    assert.equal(((await synced.json()) as { applied: number }).applied, 1);
+    assert.equal(stock('bulk_101'), 4);
+
+    // A refund gives the stock back once, and a second one for the same receipt is refused.
+    const toRefund = batched.sales[0] as { id: string };
+    const credit = await ok('/api/business/etims/credit-note', { sale_id: toRefund.id, rfd_rsn_cd: '01' });
+    assert.deepEqual([credit.delta, stock('bulk_100')], [true, 5]);
+    const twice = await call('/api/business/etims/credit-note', { sale_id: toRefund.id, rfd_rsn_cd: '01' });
+    assert.equal(twice.status, 409, JSON.stringify(twice.body));
+    assert.equal(stock('bulk_100'), 5);
+
+    // Receiving a supplier order adds to the product it names.
+    const order = await ok('/api/business/b2b-restock-orders', {
+      supplier_name: 'Wholesaler',
+      items: [{ sku_id: 'bulk_102', item_name: 'bulk_102', ordered_qty: 3, unit_cost: 5 }],
     });
-    assert.notEqual(refused.status, 200);
-    assert.equal(payload(), before);
+    assert.equal(order.delta, true);
+    const goodsIn = await ok('/api/business/b2b-restock-orders/receive', {
+      order_id: order.order.id,
+      confirm_all: true,
+    });
+    assert.deepEqual([goodsIn.delta, stock('bulk_102')], [true, 8]);
+    assert.deepEqual([state().skus.length, state().sales.length, state().rows_store], [0, 0, true]);
+  } finally {
+    sqlite.close();
+  }
+});
+
+test('a stock count on a row-store business corrects the product rows once', async () => {
+  const { sqlite, db } = createMigratedWorkerEnv();
+  try {
+    const uid = 'rows_count';
+    seedWorkerVendor(sqlite, { uid, username: 'rowscount', token: 'rows_count_token' });
+    moveToRowStore(sqlite, uid, 3);
+    const d1 = db as unknown as Parameters<typeof loadBlobSkus>[0];
+    const listed = await loadBlobSkus(d1, uid, 'main', 'default', ['bulk_1']);
+    assert.deepEqual(listed?.map((sku) => [sku.id, sku.units_remaining]), [['bulk_1', 5]]);
+    for (let i = 0; i < 2; i += 1) {
+      await applyStocktakeToBlob(d1, uid, 'session_1', [{ sku_id: 'bulk_1', qty_delta: -2 }], '2026-12-29T10:00:00Z');
+    }
+    const row = sqlite.prepare('SELECT stock FROM biz_products WHERE business_id = ? AND id = ?').get(uid, 'bulk_1');
+    assert.equal((row as { stock: number }).stock, 3);
   } finally {
     sqlite.close();
   }

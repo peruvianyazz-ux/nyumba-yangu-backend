@@ -5367,19 +5367,20 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         staffActorHeaders
       );
       setActiveApprovalId(null);
-      const updatedSkus = res.skus || [];
+      const merged = applySaleResult(res);
+      const updatedSkus = merged.skus;
       setSkus(updatedSkus);
       setSkuDrafts(updatedSkus.map(toSkuDraft));
-      setSales(res.sales || []);
+      setSales(merged.sales);
       setEtimsConfig(res.etims_config);
       setEtimsQueue(res.etims_queue || []);
       await onRefreshVendorMarket();
       api.fetchEvents().then((ev) => setEvents(ev.events || [])).catch(() => {});
-      const cnSales = (res.sales || []).filter(
+      const cnSales = merged.sales.filter(
         (s) => s.receipt_id === res.credit_note_receipt_id
       );
       if (cnSales.length > 0) {
-        openReceiptForSale(cnSales[0], res.sales || [], updatedSkus);
+        openReceiptForSale(cnSales[0], merged.sales, updatedSkus);
       }
       onNotify(
         res.refund_restocked === false

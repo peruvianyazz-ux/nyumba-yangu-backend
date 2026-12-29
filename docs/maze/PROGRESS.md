@@ -1069,3 +1069,9 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Files: worker/index.ts, worker/modules/rowStore/salesStore.ts, worker/modules/taxonomy/productRoutes.ts, src/shared/productCodes.ts, src/shared/subscriptionEntitlements.ts, src/shared/saleDelta.ts, src/components/BusinessApp.tsx, migrations/0119_row_store_product_name_lookup.sql, tests.
 - Still off: nothing sets rows_store. Still refused: B2B orders, till file sync, batch sales, eTIMS credit notes.
 - Open: screens and reports are not converted; existing data is not moved (that step must set product_count, code_seq and name_key); the product screen still sends every product it holds on "save all"; browser check NOT RUN; real D1 NOT RUN.
+
+## Row storage, step 4: the remaining saves (29 Dec 2026, branch feat/rows-remaining-writes)
+- Done: for a rows_store business these now work: B2B orders and goods received, till file sync, offline batch sales, eTIMS credit notes, stock counts, marketplace checkout pricing, order status, admin listing takedown and demo-data purge. Every save through the shared save function now says which rows it needs.
+- Files: worker/index.ts, worker/modules/rowStore/salesStore.ts, worker/modules/warehouse/{blobStock,routes}.ts, src/components/BusinessApp.tsx, migrations/0120_row_store_barcode_and_credit_note_lookup.sql, tests.
+- Still off: nothing sets rows_store.
+- Open: screens and reports are not converted; existing data is not moved (that step must fill product_count, code_seq, name_key, barcode_key, prev_code_key, and the sale lookup columns); marketplace checkout has no rows-mode test; browser check NOT RUN; real D1 NOT RUN.
