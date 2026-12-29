@@ -263,6 +263,25 @@ test('the business owner cannot read or execute platform migration operations', 
   assert.equal(backfill.status, 403, `migration backfill must be platform-only: ${JSON.stringify(backfill.json)}`);
 });
 
+test('tenant staff roles do not receive platform migration permissions', async () => {
+  const { env, sqlite } = setup();
+  seedScopedStaff(sqlite, { businessId: LP_UID, staffId: 'stf_lp_manager', name: 'Manager', role: 'manager', scopeType: 'business', scopeId: LP_UID });
+  seedScopedStaff(sqlite, { businessId: LP_UID, staffId: 'stf_lp_accountant', name: 'Accountant', role: 'accountant', scopeType: 'business', scopeId: LP_UID });
+  seedScopedStaff(sqlite, { businessId: LP_UID, staffId: 'stf_lp_auditor', name: 'Auditor', role: 'auditor', scopeType: 'business', scopeId: LP_UID });
+  for (const staffId of ['stf_lp_manager', 'stf_lp_accountant', 'stf_lp_auditor']) {
+    const result = await reqJson(env, { method: 'GET', path: '/api/v2/business/me/permissions', token: LP_TOKEN, staffId });
+    assert.equal(result.status, 200, JSON.stringify(result.json));
+    const keys = result.json.permissions as string[];
+    for (const key of ['migration.read', 'migration.write', 'settings.subscription', 'admin.catalog']) {
+      assert.equal(keys.includes(key), false, `${staffId} must not hold ${key}`);
+    }
+  }
+  const leaked = sqlite.prepare(
+    "SELECT role_id, permission_key FROM role_permissions WHERE role_id <> 'admin' AND permission_key IN ('migration.read', 'migration.write')"
+  ).all();
+  assert.deepEqual(leaked, []);
+});
+
 test('a cashier is refused the sensitive legacy routes', async () => {
   const { env } = setup();
   for (const [method, path, body] of SENSITIVE) {
