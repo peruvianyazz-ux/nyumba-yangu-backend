@@ -167,12 +167,11 @@ export const OWNER_EXCLUDED_KEYS: readonly string[] = [
   // Platform maintenance and Maze billing are not business-owner permissions.
   'migration.read',
   'migration.write',
-  'settings.subscription',
 ];
 
 export const CANONICAL_ROLE_PERMISSIONS: Record<CanonicalRoleCode, readonly string[]> = {
   admin: [...CANONICAL_PERMISSION_KEYS, 'admin.*', 'platform.*'],
-  // The owner holds business permissions only; platform maintenance and Maze billing stay outside the tenant-owner role.
+  // Platform migration access is reserved for platform administrators; the owner retains the business subscription checkout permission.
   owner: CANONICAL_PERMISSION_KEYS.filter((k) => !OWNER_EXCLUDED_KEYS.includes(k)),
   manager: [
     'sales.create',
