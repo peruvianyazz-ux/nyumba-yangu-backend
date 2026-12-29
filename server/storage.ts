@@ -99,6 +99,7 @@ import {
   type VendorUsageSummaryInput,
 } from '../src/shared/adminBilling.ts';
 import { signOfflineLicense } from '../src/shared/offlineLicense.ts';
+import { isAssignableRole } from '../src/shared/orgRbac/assignableRoles.ts';
 import { gzipDecompressJsonBase64 } from '../src/lib/compress.ts';
 import {
   appendCallbackTokenToUrl,
@@ -7581,10 +7582,11 @@ export class HouseholdStore {
       const id = String(payload.id || '').trim() || `st_${crypto.randomBytes(5).toString('hex')}`;
       const name = String(payload.name || '').trim().slice(0, 60);
       if (!name) throw new ApiError(400, 'Staff member name is required');
-      const role: VendorStaffRole =
-        payload.role === 'manager' || payload.role === 'owner' || payload.role === 'accountant' || payload.role === 'auditor'
-          ? payload.role
-          : 'cashier';
+      const requestedRole = String(payload.role || 'cashier').trim().toLowerCase();
+      if (!isAssignableRole(requestedRole)) {
+        throw new ApiError(400, 'Unknown staff role', 'INVALID_ROLE');
+      }
+      const role = requestedRole as VendorStaffRole;
       const active = payload.active === undefined ? true : Boolean(payload.active);
 
       const entitlements = resolveEffectiveBusinessEntitlements({
