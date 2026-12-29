@@ -43,10 +43,28 @@ export type LiveReason = 'inactive' | 'suspended' | 'revoked' | 'not_started' | 
 
 const WIDE_SCOPES = new Set<ScopeRef['scopeType']>(['organisation', 'business']);
 
-/** Two scopes overlap when they are the same, or when either is a wide scope that covers the other. */
-export function scopesOverlap(a: ScopeRef, b: ScopeRef): boolean {
+/**
+ * Two scopes overlap when they are the same, or when a wider scope covers the other.
+ * Entity/branch overlap is resolved using the tenant's branch -> legal-entity map.
+ * If that mapping is unavailable, treat the pair as overlapping (fail closed) so a
+ * missing mapping can never permit conflicting duties.
+ */
+export function scopesOverlap(
+  a: ScopeRef,
+  b: ScopeRef,
+  branchLegalEntityMap?: Readonly<Record<string, string>>
+): boolean {
   if (a.scopeType === b.scopeType && a.scopeId === b.scopeId) return true;
-  return WIDE_SCOPES.has(a.scopeType) || WIDE_SCOPES.has(b.scopeType);
+  if (WIDE_SCOPES.has(a.scopeType) || WIDE_SCOPES.has(b.scopeType)) return true;
+  if (a.scopeType === 'entity' && b.scopeType === 'branch') {
+    const entityId = branchLegalEntityMap?.[b.scopeId];
+    return entityId === undefined || entityId === a.scopeId;
+  }
+  if (a.scopeType === 'branch' && b.scopeType === 'entity') {
+    const entityId = branchLegalEntityMap?.[a.scopeId];
+    return entityId === undefined || entityId === b.scopeId;
+  }
+  return false;
 }
 
 /** Parses a stored timestamp. Empty is 'none'; unreadable is null and must be treated as failing. */
@@ -124,6 +142,7 @@ export function checkCandidateAssignment(input: {
   candidate: ScopedRoleGrant;
   licences: readonly LicenceRecord[];
   now: Date;
+  branchLegalEntityMap?: Readonly<Record<string, string>>;
 }): AssignmentCheck {
   const cand = input.candidate;
   if (!isPotentiallyLive(cand, input.now)) return { ok: true };
@@ -132,7 +151,7 @@ export function checkCandidateAssignment(input: {
     (g) =>
       g.assignmentId !== cand.assignmentId &&
       sameBusiness(g, cand) &&
-      scopesOverlap(g.scope, cand.scope) &&
+      scopesOverlap(g.scope, cand.scope, input.branchLegalEntityMap) &&
       isPotentiallyLive(g, input.now)
   );
   const after = resolveEffectivePermissions({
