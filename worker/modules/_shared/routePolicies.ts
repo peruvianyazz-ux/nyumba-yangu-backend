@@ -1,7 +1,7 @@
 import type { CanonicalPermissionKey } from '../../../src/shared/orgRbac/permissions.ts';
 
 export type RoutePolicyKind = 'public' | 'session' | 'business' | 'platform_admin';
-export type RouteBranchScope = 'none' | 'branch' | 'consolidated';
+export type RouteBranchScope = 'none' | 'branch' | 'consolidated' | 'resource';
 export type RouteAltAuthKind = 'analytics_api_key' | 'partner_postback';
 export type RouteWildcardBusinessMode = 'star' | 'any_for_admin';
 
@@ -255,11 +255,11 @@ export const ROUTE_POLICIES: Record<string, RoutePolicy> = {
   "POST /api/v2/payroll/employees": {"kind":"business","permission":"staff.manage","branchScope":"none"},
   "POST /api/v2/payroll/contracts": {"kind":"business","permission":"staff.manage","branchScope":"none"},
   "POST /api/v2/payroll/pay-changes": {"kind":"business","permission":"staff.manage","branchScope":"none"},
-  "POST /api/v2/payroll/pay-changes/:id/decide": {"kind":"business","branchScope":"none"},
+  "POST /api/v2/payroll/pay-changes/:id/decide": {"kind":"business","permission":"staff.manage","branchScope":"resource"},
   "POST /api/v2/payroll/leave/types": {"kind":"business","permission":"staff.manage","branchScope":"none"},
   "POST /api/v2/payroll/leave/balances": {"kind":"business","permission":"staff.manage","branchScope":"none"},
   "POST /api/v2/payroll/leave/requests": {"kind":"business","permission":"shifts.manage","branchScope":"none"},
-  "POST /api/v2/payroll/leave/requests/:id/decide": {"kind":"business","branchScope":"none"},
+  "POST /api/v2/payroll/leave/requests/:id/decide": {"kind":"business","permission":"staff.manage","branchScope":"resource"},
   "POST /api/v2/payroll/attendance": {"kind":"business","permission":"shifts.manage","branchScope":"none"},
   "POST /api/v2/payroll/attendance/sync-shifts": {"kind":"business","permission":"shifts.manage","branchScope":"none"},
   "POST /api/v2/payroll/statutory/rules": {"kind":"business","permission":"ledger.post","branchScope":"none"},
