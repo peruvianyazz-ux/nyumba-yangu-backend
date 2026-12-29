@@ -33,6 +33,10 @@ export interface SaleLookup {
   shiftId?: string;
   /** Lines with credit repaid on or after this date. */
   repaidSince?: string;
+  /** Products with one of these names, ignoring case. */
+  productNames?: string[];
+  /** Products already holding one of these codes, ignoring case. */
+  productCodes?: string[];
   /** Also read the products on the lines found. */
   productsOfSales?: boolean;
 }
@@ -72,15 +76,29 @@ export async function readSaleContext(db: Db, businessId: string, lookup: SaleLo
   const saleArgs = branches.flatMap((branch) => branch.args);
   const fromSales = Boolean(lookup.productsOfSales) && branches.length > 0;
   const statements = [];
-  const wantsProducts = lookup.productIds.length > 0 || fromSales;
+  const sources: Array<{ sql: string; args: string[] }> = [];
+  if (lookup.productIds.length) sources.push({ sql: 'SELECT value FROM json_each(?)', args: [list(lookup.productIds)] });
+  if (lookup.productNames?.length) {
+    sources.push({
+      sql: 'SELECT id FROM biz_products WHERE business_id = ? AND name_key IN (SELECT value FROM json_each(?))',
+      args: [businessId, list(lookup.productNames.map(productNameKey))],
+    });
+  }
+  if (lookup.productCodes?.length) {
+    sources.push({
+      sql: 'SELECT id FROM biz_products WHERE business_id = ? AND sku_code COLLATE NOCASE IN (SELECT value FROM json_each(?))',
+      args: [businessId, list(lookup.productCodes)],
+    });
+  }
+  if (fromSales) sources.push({ sql: `SELECT json_extract(doc, '$.sku_id') FROM (${saleSql})`, args: saleArgs });
+  const wantsProducts = sources.length > 0;
   if (wantsProducts) {
-    const wanted = fromSales
-      ? `SELECT value FROM json_each(?) UNION SELECT json_extract(doc, '$.sku_id') FROM (${saleSql})`
-      : 'SELECT value FROM json_each(?)';
     statements.push(
       db
-        .prepare(`SELECT id, sku_code, stock, rev, doc FROM biz_products WHERE business_id = ? AND id IN (${wanted})`)
-        .bind(businessId, list(lookup.productIds), ...(fromSales ? saleArgs : []))
+        .prepare(
+          `SELECT id, sku_code, stock, rev, doc FROM biz_products WHERE business_id = ? AND id IN (${sources.map((source) => source.sql).join(' UNION ')})`
+        )
+        .bind(businessId, ...sources.flatMap((source) => source.args))
     );
   }
   if (branches.length > 0) statements.push(db.prepare(saleSql).bind(...saleArgs));
@@ -97,9 +115,15 @@ export async function readSaleContext(db: Db, businessId: string, lookup: SaleLo
   return { products, matches };
 }
 
+export const productNameKey = (name: unknown) => String(name || '').trim().toLowerCase();
+
 export interface SaleCommit {
   /** Products sold, with the revision that was read and the stock left after the sale. */
   stock: Array<{ id: string; rev: number; stock: number }>;
+  newProducts?: VendorSku[];
+  /** Products whose details changed, not just their stock. */
+  updatedProducts?: Array<{ rev: number; product: VendorSku }>;
+  removedProducts?: Array<{ id: string; rev: number }>;
   /** New sale lines. */
   sales: VendorSale[];
   /** Lines already stored whose contents changed, such as a tax receipt arriving. */
@@ -145,6 +169,15 @@ function saleRow(sale: VendorSale) {
 export async function commitSale(db: Db, businessId: string, commit: SaleCommit): Promise<'saved' | 'stale'> {
   const expected = JSON.stringify(commit.stock.map((line) => [line.id, line.rev, line.stock]));
   const { record } = commit;
+  const updated = commit.updatedProducts || [];
+  const removed = commit.removedProducts || [];
+  // Every product about to be written must be as it was read.
+  const revisions = [
+    ...commit.stock.map((line) => [line.id, line.rev]),
+    ...updated.map((line) => [line.product.id, line.rev]),
+    ...removed.map((line) => [line.id, line.rev]),
+  ];
+  const productRow = (sku: VendorSku) => [sku.id, sku.sku_code, productNameKey(sku.name), sku.units_remaining, sku];
   // json() of a non-JSON word raises an error, which rolls the whole batch back without writing a guard row.
   const statements = [
     db
@@ -158,9 +191,9 @@ export async function commitSale(db: Db, businessId: string, commit: SaleCommit)
          THEN 1 ELSE json('${STALE}') END`
       )
       .bind(
-        expected,
+        JSON.stringify(revisions),
         businessId,
-        commit.stock.length,
+        revisions.length,
         commit.saleUuid ?? null,
         commit.receiptId ?? null,
         ...(record ? [record.expected] : [])
@@ -176,6 +209,38 @@ export async function commitSale(db: Db, businessId: string, commit: SaleCommit)
            WHERE biz_products.business_id = ? AND biz_products.id = json_extract(e.value, '$[0]')`
         )
         .bind(commit.stamp ?? null, expected, businessId)
+    );
+  }
+  // Removals first, so a freed code can be given to another product in the same save.
+  if (removed.length > 0) {
+    statements.push(
+      db
+        .prepare('DELETE FROM biz_products WHERE business_id = ? AND id IN (SELECT value FROM json_each(?))')
+        .bind(businessId, JSON.stringify(removed.map((line) => line.id)))
+    );
+  }
+  if (updated.length > 0) {
+    statements.push(
+      db
+        .prepare(
+          `UPDATE biz_products SET sku_code = json_extract(e.value, '$[1]'), name_key = json_extract(e.value, '$[2]'),
+             stock = json_extract(e.value, '$[3]'), doc = json_extract(e.value, '$[4]'), rev = biz_products.rev + 1
+           FROM json_each(?) AS e
+           WHERE biz_products.business_id = ? AND biz_products.id = json_extract(e.value, '$[0]')`
+        )
+        .bind(JSON.stringify(updated.map((line) => productRow(line.product))), businessId)
+    );
+  }
+  if (commit.newProducts?.length) {
+    statements.push(
+      db
+        .prepare(
+          `INSERT INTO biz_products (business_id, id, sku_code, name_key, stock, doc)
+           SELECT ?, json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]'),
+                  json_extract(value, '$[3]'), json_extract(value, '$[4]')
+           FROM json_each(?)`
+        )
+        .bind(businessId, JSON.stringify(commit.newProducts.map(productRow)))
     );
   }
   if (commit.sales.length > 0) {

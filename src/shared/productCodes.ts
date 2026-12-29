@@ -74,3 +74,28 @@ export function assignProductCodes<T extends CodedProduct>(products: T[], busine
   }
   return pending;
 }
+
+/**
+ * The same rule where only some products are loaded: numbers the given new or re-coded products
+ * from a running counter, and returns the counter. `taken` holds codes other products already have.
+ */
+export function numberFromCounter<T extends CodedProduct>(
+  changed: T[],
+  taken: Set<string>,
+  counter: number,
+  businessType: unknown
+): number {
+  const prefix = productCodePrefix(businessType);
+  const pattern = new RegExp(`^${prefix}-(\\d+)$`, 'i');
+  let highest = counter;
+  for (const item of changed) highest = Math.max(highest, Number(pattern.exec(String(item.sku_code || '').trim())?.[1] || 0));
+  for (const item of changed) {
+    const code = key(item.sku_code);
+    if (isAppMadeCode(item, prefix) || taken.has(code)) {
+      highest += 1;
+      item.sku_code = `${prefix}-${String(highest).padStart(3, '0')}`;
+    }
+    taken.add(key(item.sku_code));
+  }
+  return highest;
+}

@@ -1063,3 +1063,9 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Files: worker/index.ts, worker/modules/rowStore/salesStore.ts, src/shared/saleDelta.ts, src/components/BusinessApp.tsx, migrations/0118_row_store_shift_and_repayment_lookup.sql, tests.
 - Still off: nothing sets rows_store. Still refused: adding or editing products, stock and purchases, B2B orders, till file sync, batch sales, eTIMS credit notes.
 - Open: reads (business load, reports, Z report view) are not converted; stock figures inside a saved shift report cover only the products sold in it; browser check NOT RUN; real D1 NOT RUN.
+
+## Row storage, step 3: products, stock and purchases (29 Dec 2026, branch feat/rows-products)
+- Done: for a rows_store business, adding, editing and deleting products and recording, changing or deleting purchases now work. Only the products named are read, and only those that really changed are written. Product count and next code number are kept in the record, so nothing is counted or scanned. Category lookups on sales and purchases now read only the items involved (all businesses).
+- Files: worker/index.ts, worker/modules/rowStore/salesStore.ts, worker/modules/taxonomy/productRoutes.ts, src/shared/productCodes.ts, src/shared/subscriptionEntitlements.ts, src/shared/saleDelta.ts, src/components/BusinessApp.tsx, migrations/0119_row_store_product_name_lookup.sql, tests.
+- Still off: nothing sets rows_store. Still refused: B2B orders, till file sync, batch sales, eTIMS credit notes.
+- Open: screens and reports are not converted; existing data is not moved (that step must set product_count, code_seq and name_key); the product screen still sends every product it holds on "save all"; browser check NOT RUN; real D1 NOT RUN.

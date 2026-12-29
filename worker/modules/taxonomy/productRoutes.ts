@@ -32,7 +32,7 @@ export interface ShelfCategory {
 }
 
 /** Category of each classified product belonging to the given businesses. */
-export async function shelfCategories(env: Env, businessIds: string[]) {
+export async function shelfCategories(env: Env, businessIds: string[], skuIds?: string[]) {
   const res = await env.DB.prepare(
     `SELECT s.business_id, s.sku_id, b.global_category_id AS category_id,
             COALESCE(b.display_name_override, t.display_name) AS name,
@@ -49,9 +49,11 @@ export async function shelfCategories(env: Env, businessIds: string[]) {
          ON t.taxonomy_version_id = (${PUBLISHED}) AND t.category_id = b.global_category_id AND t.locale = 'en'
        JOIN category_translations d
          ON d.taxonomy_version_id = t.taxonomy_version_id AND d.category_id = b.department_id AND d.locale = 'en'
-      WHERE s.is_primary = 1 AND s.business_id IN (SELECT value FROM json_each(?))`
+      WHERE s.is_primary = 1 AND s.business_id IN (SELECT value FROM json_each(?))${
+        skuIds ? ' AND s.sku_id IN (SELECT value FROM json_each(?))' : ''
+      }`
   )
-    .bind(JSON.stringify(businessIds))
+    .bind(JSON.stringify(businessIds), ...(skuIds ? [JSON.stringify(skuIds)] : []))
     .all<ShelfCategory & { business_id: string; sku_id: string }>();
   return res.results || [];
 }

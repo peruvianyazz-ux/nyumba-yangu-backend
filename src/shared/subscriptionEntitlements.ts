@@ -519,6 +519,8 @@ export function assertWithinSkuQuota(opts: {
   entitlements: BusinessEntitlementSummary;
   existingSkuIdsAfterDelete: Set<string>;
   incomingUpsertIds: string[];
+  /** The catalogue size, when only some of the ids above are loaded. */
+  existingCount?: number;
 }): void {
   const { entitlements, existingSkuIdsAfterDelete, incomingUpsertIds } = opts;
   if (entitlements.exempt || entitlements.max_skus === null) return;
@@ -533,7 +535,7 @@ export function assertWithinSkuQuota(opts: {
   if (newAdded === 0) {
     return; // Updating or deleting existing SKUs is always permitted (non-destructive downgrade)
   }
-  const projectedTotal = existingSkuIdsAfterDelete.size + newAdded;
+  const projectedTotal = (opts.existingCount ?? existingSkuIdsAfterDelete.size) + newAdded;
   if (projectedTotal > entitlements.max_skus) {
     const planLabel =
       entitlements.effective_tier.charAt(0).toUpperCase() + entitlements.effective_tier.slice(1);

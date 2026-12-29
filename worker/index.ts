@@ -1,8 +1,8 @@
 import { canManageRole, isAssignableRole } from '../src/shared/orgRbac/assignableRoles.ts';
-import { assignProductCodes } from '../src/shared/productCodes.ts';
+import { assignProductCodes, numberFromCounter } from '../src/shared/productCodes.ts';
 import { isLogoDataUrl, parseColors, parseDetails } from '../src/shared/orgRegistry/branding.ts';
 import { firstWithSessionScope, staffTokenState } from './modules/_shared/sessionScope.ts';
-import { commitSale, readSaleContext, type SaleContext, type SaleLookup } from './modules/rowStore/salesStore.ts';
+import { commitSale, productNameKey, readSaleContext, type SaleContext, type SaleLookup } from './modules/rowStore/salesStore.ts';
 import { validateShopperIdentity } from '../src/shared/shopperIdentity.ts';
 import { attachListingRatings } from './modules/marketplaceReviews/routes.ts';
 import { attachShelfCategories, mallFacets, shelfCategories, shelfListingRows } from './modules/taxonomy/productRoutes.ts';
@@ -513,6 +513,9 @@ interface DbUserRow {
 interface VendorStateDoc {
   /** Products and sales live in the row store, not in this record. Off unless set. */
   rows_store?: boolean;
+  /** With rows_store: how many products there are, and the highest code number given out. */
+  product_count?: number;
+  code_seq?: number;
   skus: VendorSku[];
   restocks: VendorRestockPurchase[];
   b2b_restock_orders?: B2bRestockOrder[];
@@ -2004,7 +2007,9 @@ function parseVendorStateDoc(payload?: string | null): VendorStateDoc {
   try {
     const doc = decodeZ<Partial<VendorStateDoc>>(payload) || {};
     return {
-      ...(doc.rows_store === true ? { rows_store: true } : {}),
+      ...(doc.rows_store === true
+        ? { rows_store: true, product_count: Number(doc.product_count) || 0, code_seq: Number(doc.code_seq) || 0 }
+        : {}),
       skus: Array.isArray(doc.skus) ? doc.skus : [],
       restocks: Array.isArray(doc.restocks) ? doc.restocks : [],
       b2b_restock_orders: Array.isArray(doc.b2b_restock_orders) ? doc.b2b_restock_orders : [],
@@ -2117,7 +2122,9 @@ async function stampRecordCategories(
   const addedRestocks = state.restocks.filter((restock) => !knownRestockIds.has(restock.id));
   if (addedSales.length === 0 && addedRestocks.length === 0) return;
   try {
-    const rows = await shelfCategories({ DB: db } as Env, [uid]);
+    // Only the categories of what was just sold or received are read.
+    const skuIds = [...addedSales.map((sale) => sale.sku_id), ...addedRestocks.map((restock) => restock.sku_id)];
+    const rows = await shelfCategories({ DB: db } as Env, [uid], [...new Set(skuIds.filter(Boolean) as string[])]);
     const bySku = new Map(rows.map((row) => [row.sku_id, row]));
     const byId = new Map(state.sales.map((sale) => [sale.id, sale]));
     const stamp = (record: { category_id?: string; category_name?: string }, categoryId?: string, name?: string) => {
@@ -2196,13 +2203,64 @@ function hydrateSaleRows(state: VendorStateDoc, context: SaleContext): void {
   state.sales = context.matches.map((sale) => ({ ...sale }));
 }
 
+/** What a row-store save must write for products: only the ones that differ from what was read. */
+async function diffProducts(db: D1Database, uid: string, state: VendorStateDoc, context: SaleContext) {
+  const comparable = (sku: VendorSku) => JSON.stringify({ ...sku, updated: undefined, units_remaining: undefined });
+  const stock: Array<{ id: string; rev: number; stock: number }> = [];
+  const updatedProducts: Array<{ rev: number; product: VendorSku }> = [];
+  const newProducts: VendorSku[] = [];
+  const recoded: VendorSku[] = [];
+  const kept = new Set<string>();
+  for (const sku of state.skus) {
+    kept.add(sku.id);
+    const stored = context.products.get(sku.id);
+    if (!stored) {
+      newProducts.push(sku);
+      recoded.push(sku);
+      continue;
+    }
+    if (comparable(sku) !== comparable(stored.product)) {
+      updatedProducts.push({ rev: stored.rev, product: sku });
+      if (sku.sku_code !== stored.product.sku_code) recoded.push(sku);
+    } else if (sku.units_remaining !== stored.product.units_remaining) {
+      stock.push({ id: sku.id, rev: stored.rev, stock: sku.units_remaining });
+    }
+  }
+  const removedProducts = [...context.products]
+    .filter(([id]) => !kept.has(id))
+    .map(([id, stored]) => ({ id, rev: stored.rev }));
+  let codeSeq = state.code_seq || 0;
+  if (recoded.length > 0) {
+    const businessType = await businessTypeFor(db, uid);
+    const taken = new Set<string>();
+    for (const [id, stored] of context.products) {
+      // A removed product frees its code; every other stored code stays spoken for, except by its owner.
+      if (kept.has(id) && !recoded.some((sku) => sku.id === id)) taken.add(stored.product.sku_code.trim().toLowerCase());
+    }
+    if (businessType) codeSeq = numberFromCounter([...recoded].reverse(), taken, codeSeq, businessType);
+  }
+  return {
+    commit: { stock, updatedProducts, newProducts, removedProducts },
+    counters: {
+      product_count: Math.max(0, (state.product_count || 0) + newProducts.length - removedProducts.length),
+      code_seq: codeSeq,
+    },
+    changedIds: [
+      ...stock.map((line) => line.id),
+      ...updatedProducts.map((line) => line.product.id),
+      ...newProducts.map((sku) => sku.id),
+      ...removedProducts.map((line) => line.id),
+    ],
+  };
+}
+
 async function mutateVendorStateEdge<T>(
   db: D1Database,
   uid: string,
   fn: (state: VendorStateDoc) => { changed: boolean; result: T },
   initialSnapshot?: { state: VendorStateDoc; version: string | null },
   rows?: SaleRows
-): Promise<{ state: VendorStateDoc; result: T; version: string | null }> {
+): Promise<{ state: VendorStateDoc; result: T; version: string | null; changedProductIds?: string[] }> {
   for (let attempt = 0; attempt < 5; attempt += 1) {
     // A caller may hand off a previously loaded snapshot to avoid a duplicate read.
     // The existing updated-stamp CAS still protects correctness; on conflict, retries
@@ -2263,13 +2321,11 @@ async function mutateVendorStateEdge<T>(
       await stampRecordCategories(db, uid, trimmed, knownSaleIds, knownRestockIds);
       const next = nextVendorStateStamp(prevUpdated);
       // Taken from the untrimmed lists: a long shift must not look like voided sales.
-      const sold = state.skus.filter(
-        (sku) => sku.units_remaining !== context.products.get(sku.id)?.product.units_remaining
-      );
+      const products = await diffProducts(db, uid, state, context);
       const added = state.sales.filter((sale) => !knownSaleIds.has(sale.id));
       const keptIds = new Set(state.sales.map((sale) => sale.id));
       const saved = await commitSale(db, uid, {
-        stock: sold.map((sku) => ({ id: sku.id, rev: context.products.get(sku.id)!.rev, stock: sku.units_remaining })),
+        ...products.commit,
         sales: added,
         updatedSales: state.sales.filter(
           (sale) => knownSaleIds.has(sale.id) && storedSales.get(sale.id) !== JSON.stringify(sale)
@@ -2277,10 +2333,17 @@ async function mutateVendorStateEdge<T>(
         removedSaleIds: [...storedSales.keys()].filter((id) => !keptIds.has(id)),
         saleUuid: added.length > 0 ? lookupFor(rows!, state).saleUuid : undefined,
         receiptId: added.length > 0 ? added[0]!.receipt_id : undefined,
-        record: { payload: encodeZ({ ...trimmed, skus: [], sales: [] }), expected: prevUpdated!, next },
+        record: {
+          payload: encodeZ({ ...trimmed, ...products.counters, skus: [], sales: [] }),
+          expected: prevUpdated!,
+          next,
+        },
         stamp: nowUtcIso(),
       });
-      if (saved === 'saved') return { state: { ...trimmed, skus: state.skus, sales: state.sales }, result, version: next };
+      if (saved === 'saved') {
+        const written = { ...trimmed, skus: state.skus, sales: state.sales, ...products.counters };
+        return { state: written, result, version: next, changedProductIds: products.changedIds };
+      }
       continue;
     }
     const businessType = await businessTypeFor(db, uid);
@@ -7397,9 +7460,18 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const pricing = normalizePlatformPricing(policies.pricing, policies.updated);
         const profile = parseVendorProfile(user.vendor_profile);
 
-        const { state, version, result: restockResult } = await mutateVendorStateEdge(env.DB, user.uid, (s) => {
+        const productRows: SaleRows = {
+          lookup: {
+            productIds: [...deleteIds, ...preparedRows.map((row) => row.id)],
+            productCodes: preparedRows.map((row) => String(row.raw.sku_code || '').trim().slice(0, 40)).filter(Boolean),
+          },
+        };
+        const { state, version, changedProductIds } = await mutateVendorStateEdge(env.DB, user.uid, (s) => {
           touchedIds.clear();
           for (const dId of deleteIds) touchedIds.add(dId);
+          const catalogueAfterDelete = s.rows_store
+            ? (s.product_count || 0) - s.skus.filter((item) => deleteIds.has(item.id)).length
+            : undefined;
 
           const remainingAfterDeleteIds = new Set(
             s.skus.filter((item) => !deleteIds.has(item.id)).map((item) => item.id)
@@ -7418,11 +7490,12 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             etimsSource: s.etims_source || null,
             etimsOverrideReason: s.etims_override_reason || null,
             override: overrideRec || s.subscription_override || null,
-            skuCount: s.skus.length,
+            skuCount: s.rows_store ? s.product_count || 0 : s.skus.length,
             staff: staffRows,
           });
           try {
             assertWithinSkuQuota({
+              existingCount: catalogueAfterDelete,
               entitlements,
               existingSkuIdsAfterDelete: remainingAfterDeleteIds,
               incomingUpsertIds: preparedRows.map((p) => p.id),
@@ -7569,7 +7642,12 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             else s.skus.unshift(sku);
           }
           return { changed: true, result: undefined };
-        });
+        }, undefined, productRows);
+        if (state.rows_store) {
+          // Listings and copies are only rewritten for products that really changed.
+          touchedIds.clear();
+          for (const id of changedProductIds || []) touchedIds.add(id);
+        }
         // Best-effort batched sync to normalized vendor_skus if business has normalized rows
         const skuById = new Map(state.skus.map((x) => [x.id, x]));
         const normSyncStmts: D1PreparedStatement[] = [];
@@ -7614,9 +7692,16 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             }
           }
         }
-        await upsertVendorQuotaSnapshotEdge(env.DB, user.uid, { skuCount: state.skus.length });
+        await upsertVendorQuotaSnapshotEdge(env.DB, user.uid, {
+          skuCount: state.rows_store ? state.product_count || 0 : state.skus.length,
+        });
         const vendor_rev = await syncTouchedVendorListingsEdge(env.DB, user, state.skus, touchedIds, true, true);
-        return json({ skus: state.skus, vendor_rev, state_version: version });
+        return json({
+          ...(state.rows_store ? { delta: true, removed_sku_ids: [...deleteIds] } : {}),
+          skus: state.rows_store ? state.skus.filter((sku) => touchedIds.has(sku.id)) : state.skus,
+          vendor_rev,
+          state_version: version,
+        });
       }
 
       if (pathname === '/api/business/restocks' && request.method === 'POST') {
@@ -7657,6 +7742,17 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         await assertAccountingPeriodOpenEdge(env.DB, user.uid, periodYmFromDate(cleanDate));
         const touchedSkuIds = new Set<string>();
         const newSkuIds = new Set<string>();
+        const stockLines = itemsRaw
+          .filter((raw): raw is Record<string, unknown> => Boolean(raw) && typeof raw === 'object')
+          .filter((line) => line.add_to_skus !== false);
+        const restockRows: SaleRows = {
+          lookup: {
+            productIds: stockLines.map((line) => String(line.sku_id || '').trim()).filter(Boolean),
+            productNames: stockLines
+              .filter((line) => !String(line.sku_id || '').trim())
+              .map((line) => productNameKey(String(line.item_name ?? line.name ?? '').trim().slice(0, 100))),
+          },
+        };
         const { state, version, result: restockResult } = await mutateVendorStateEdge(env.DB, user.uid, (s) => {
           touchedSkuIds.clear();
           newSkuIds.clear();
@@ -7676,7 +7772,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             etimsOverrideReason: s.etims_override_reason || null,
             pricing: restockPricing,
             override: restockOverride || s.subscription_override || null,
-            skuCount: s.skus.length,
+            skuCount: s.rows_store ? s.product_count || 0 : s.skus.length,
             staff: restockStaff,
           });
           const added: VendorRestockPurchase[] = [];
@@ -7733,6 +7829,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
                 try {
                   assertWithinSkuQuota({
                     entitlements,
+                    existingCount: s.rows_store ? (s.product_count || 0) + newSkuIds.size : undefined,
                     existingSkuIdsAfterDelete: new Set(s.skus.map((k) => k.id)),
                     incomingUpsertIds: [newId],
                   });
@@ -7811,10 +7908,12 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           }
           s.restocks = [...added, ...s.restocks];
           return { changed: added.length > 0, result: added };
-        });
+        }, undefined, restockRows);
         if (touchedSkuIds.size > 0) {
           if (newSkuIds.size > 0) {
-            await upsertVendorQuotaSnapshotEdge(env.DB, user.uid, { skuCount: state.skus.length });
+            await upsertVendorQuotaSnapshotEdge(env.DB, user.uid, {
+              skuCount: state.rows_store ? state.product_count || 0 : state.skus.length,
+            });
           }
           await syncTouchedVendorListingsEdge(
             env.DB,
@@ -7837,7 +7936,12 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           });
           await postBalancedJournalEdge(env.DB, rstJournal, coa);
         }
-        return json({ skus: state.skus, restocks: state.restocks, state_version: version });
+        return json({
+          ...(state.rows_store ? { delta: true } : {}),
+          skus: state.skus,
+          restocks: state.restocks,
+          state_version: version,
+        });
       }
 
       if (pathname === '/api/business/restocks/manage' && request.method === 'POST') {
@@ -7899,9 +8003,16 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             };
           }
           return { changed: true, result: undefined };
+        }, undefined, {
+          lookup: (s) => ({ productIds: s.restocks.filter((r) => r.id === id && r.sku_id).map((r) => r.sku_id!) }),
         });
         await syncTouchedVendorListingsEdge(env.DB, user, state.skus, touchedSkuIds, false);
-        return json({ skus: state.skus, restocks: state.restocks, state_version: version });
+        return json({
+          ...(state.rows_store ? { delta: true } : {}),
+          skus: state.skus,
+          restocks: state.restocks,
+          state_version: version,
+        });
       }
 
       async function syncOrderToBuyerAndSupplierEdge(order: B2bRestockOrder): Promise<void> {

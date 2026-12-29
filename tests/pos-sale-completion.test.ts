@@ -785,11 +785,18 @@ function moveToRowStore(sqlite: DatabaseSync, uid: string, extraProducts = 0) {
     skus = state.skus as Array<Record<string, unknown>>;
     state.skus = [];
     state.rows_store = true;
+    state.product_count = skus.length + extraProducts;
+    state.code_seq = 0;
   });
   const insert = sqlite.prepare(
     'INSERT INTO biz_products (business_id, id, sku_code, stock, doc) VALUES (?, ?, ?, ?, ?)'
   );
   skus.forEach((sku, i) => insert.run(uid, String(sku.id), `SKU-${i}`, Number(sku.units_remaining), JSON.stringify(sku)));
+  for (const sku of skus) {
+    sqlite
+      .prepare('UPDATE biz_products SET name_key = ? WHERE business_id = ? AND id = ?')
+      .run(String(sku.name).toLowerCase(), uid, String(sku.id));
+  }
   for (let i = 0; i < extraProducts; i += 1) {
     const id = `bulk_${i}`;
     insert.run(uid, id, `BULK-${i}`, 5, JSON.stringify({ id, name: id, sell_price: 10, cost_price: 5 }));
@@ -886,15 +893,61 @@ test('a row-store business checks out without loading or returning its catalogue
     assert.equal(JSON.parse(shift.report).shift_summary.saleCount, 1);
     assert.deepEqual([state().skus.length, state().sales.length, state().rows_store], [0, 0, true]);
 
+    // Adding, renaming and removing products touches only those products.
+    const product = (id: string) =>
+      sqlite.prepare('SELECT sku_code, stock, rev, doc FROM biz_products WHERE business_id = ? AND id = ?').get(uid, id) as
+        | { sku_code: string; stock: number; rev: number; doc: string }
+        | undefined;
+    const total = () => state().product_count as number;
+    const added = await ok('/api/business/skus/bulk', {
+      upserts: [{ name: 'Fresh Item', sell_price: 20, cost_price: 10, units_remaining: 4 }],
+    });
+    assert.deepEqual([added.delta, added.skus.length, total()], [true, 1, 503]);
+    const freshId = added.skus[0].id as string;
+    assert.match(product(freshId)!.sku_code, /-\d+$/);
+    const freshCode = product(freshId)!.sku_code;
+
+    // A second product asking for a code in use is given its own.
+    const clash = await ok('/api/business/skus/bulk', {
+      upserts: [{ name: 'Copycat', sku_code: freshCode, sell_price: 1, cost_price: 1, units_remaining: 1 }],
+    });
+    assert.notEqual(clash.skus[0].sku_code, freshCode);
+    assert.equal(product(freshId)!.sku_code, freshCode);
+
+    // Saving an unchanged product writes nothing to it.
+    const revBefore = product(freshId)!.rev;
+    const same = await ok('/api/business/skus/bulk', { upserts: [added.skus[0]] });
+    assert.deepEqual([same.skus.length, product(freshId)!.rev], [0, revBefore]);
+
+    const edited = await ok('/api/business/skus/bulk', {
+      upserts: [{ ...added.skus[0], sell_price: 25 }],
+      delete_ids: [clash.skus[0].id],
+    });
+    assert.deepEqual([edited.skus[0].sell_price, edited.removed_sku_ids, total()], [25, [clash.skus[0].id], 503]);
+    assert.equal(product(clash.skus[0].id), undefined);
+
+    // Receiving stock finds the product by name; an unknown name creates one.
+    const received = await ok('/api/business/restocks', {
+      items: [
+        { item_name: 'fresh item', qty: 6, unit_cost: 12 },
+        { item_name: 'Brand New', qty: 2, unit_cost: 5 },
+      ],
+    });
+    assert.deepEqual([received.delta, received.skus.length, total()], [true, 2, 504]);
+    assert.equal(product(freshId)!.stock, 10);
+    const line = received.restocks.find((r: { item_name: string }) => r.item_name === 'fresh item');
+    await ok('/api/business/restocks/manage', { action: 'delete', id: line.id });
+    assert.equal(product(freshId)!.stock, 4);
+
     // Anything not converted is refused rather than run against an empty catalogue.
-    const before = (sqlite.prepare('SELECT payload FROM vendor_states WHERE uid = ?').get(uid) as { payload: string })
-      .payload;
-    const bulk = await call('/api/business/skus/bulk', { items: [{ name: 'New', sell_price: 1, cost_price: 1 }] });
-    assert.notEqual(bulk.status, 200);
-    assert.equal(
-      (sqlite.prepare('SELECT payload FROM vendor_states WHERE uid = ?').get(uid) as { payload: string }).payload,
-      before
-    );
+    const payload = () =>
+      (sqlite.prepare('SELECT payload FROM vendor_states WHERE uid = ?').get(uid) as { payload: string }).payload;
+    const before = payload();
+    const refused = await call('/api/business/sales/batch', {
+      items: [{ sku_id: first, qty: 1, payment_method: 'cash' }],
+    });
+    assert.notEqual(refused.status, 200);
+    assert.equal(payload(), before);
   } finally {
     sqlite.close();
   }
