@@ -1608,7 +1608,15 @@ app.post(
     const existing = targetId
       ? (await store.listStaff(user)).find((member) => member.id === targetId)
       : undefined;
+    const sessionToken = extractToken(req).token;
+    const staffToken = String(req.header('x-staff-token') || '').trim();
+    const actorClaims = sessionToken && staffToken
+      ? await verifyStaffToken(tokenDigest(sessionToken), staffToken, user.uid)
+      : null;
     if (action === 'delete') {
+      if (actorClaims?.sid === targetId) {
+        throw new ApiError(403, 'You cannot remove your own staff account.', 'OWN_STAFF_ACCOUNT');
+      }
       if (existing && !canManageRole(actor, existing.role)) {
         throw new ApiError(403, 'You cannot remove someone at or above your own role.', 'ROLE_ABOVE_CLEARANCE');
       }
@@ -2501,13 +2509,7 @@ app.get(
 );
 
 const ALLOWED_STAFF_ROLES_NODE = new Set(['manager', 'cashier', 'accountant', 'auditor']);
-const ALLOWED_TENANT_STAFF_ROLES_NODE = new Set([
-  'owner',
-  'manager',
-  'cashier',
-  'accountant',
-  'auditor',
-]);
+
 
 async function assertNotReadOnlyStaffNode(
   req: express.Request,
@@ -2557,7 +2559,7 @@ async function assertNotReadOnlyStaffNode(
     }
 
     const dbRole = String(member.role || '').trim().toLowerCase();
-    if (!ALLOWED_TENANT_STAFF_ROLES_NODE.has(dbRole)) {
+    if (!isAssignableRole(dbRole)) {
       throw new ApiError(403, 'Staff role configuration is invalid.', 'FORBIDDEN');
     }
     if (roleHdr && roleHdr !== dbRole) {
