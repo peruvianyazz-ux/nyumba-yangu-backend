@@ -1253,9 +1253,6 @@ export const payrollModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const requestedBranch = resolveRequestedBranch(ctx, body.branch_id, 'staff.manage');
-      if (!requestedBranch) {
-        requirePermission(ctx, 'staff.manage');
-      }
       const idempotencyKey = requireIdempotencyKey(request, body);
       const reqId = String(params.id || '').trim();
 
