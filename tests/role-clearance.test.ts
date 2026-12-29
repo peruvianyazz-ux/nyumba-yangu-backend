@@ -84,6 +84,7 @@ test('the server enforces clearance when saving staff and issuing sign-in detail
   assert.equal(sup.status, 200, JSON.stringify(sup.json));
   assert.equal((await post('st_hr', '/api/business/staff/save', { id: 'st_owner', name: 'Me', role: 'cashier' })).status, 403);
   assert.equal((await post('st_hr', '/api/business/staff/credentials', { staff_id: 'st_owner' })).status, 403);
+  assert.equal((await post('st_hr', '/api/business/staff/save', { name: 'IT Admin', role: 'it_admin' })).status, 403);
   assert.equal((await post('st_mgr', '/api/business/staff/credentials', { staff_id: 'st_hr' })).status, 403);
   assert.equal((await post('st_mgr', '/api/business/staff/save', { id: 'st_hr', name: 'Demoted', role: 'cashier' })).status, 403);
 
