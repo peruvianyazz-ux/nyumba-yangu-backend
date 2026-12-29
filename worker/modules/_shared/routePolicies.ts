@@ -197,7 +197,7 @@ export const ROUTE_POLICIES: Record<string, RoutePolicy> = {
   "POST /api/v2/inventory/consignment": {"kind":"business","permission":"inventory.adjust","branchScope":"branch"},
   "POST /api/v2/inventory/adjustments": {"kind":"business","permission":"inventory.adjust","branchScope":"branch"},
   "GET /api/v2/warehouse/stock": {"kind":"business","permission":"reports.view","branchScope":"consolidated"},
-  "POST /api/v2/warehouse/warehouses": {"kind":"business","permission":"branches.manage","branchScope":"branch"},
+  "POST /api/v2/warehouse/warehouses": {"kind":"business","permission":"staff.manage","branchScope":"branch"},
   "GET /api/v2/warehouse/reorder-rules": {"kind":"business","permission":"reports.view","branchScope":"consolidated"},
   "POST /api/v2/warehouse/reorder-rules": {"kind":"business","permission":"inventory.adjust","branchScope":"branch","allowStarBranch":true},
   "POST /api/v2/warehouse/reservations": {"kind":"business","permission":"inventory.adjust","branchScope":"branch"},
