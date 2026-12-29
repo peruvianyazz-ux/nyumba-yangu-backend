@@ -31,3 +31,11 @@ test('typed codes are kept, repeats are not, and a second run changes nothing', 
   assert.deepEqual(list.map((p) => p.sku_code), ['SKU-002', 'SKU-001', 'MY-RICE-5']);
   assert.equal(assignProductCodes(list, 'Shopping').length, 0);
 });
+
+test('a catalogue of 100,000 products is numbered quickly and without repeats', () => {
+  const list = Array.from({ length: 100_000 }, (_, i) => item(`p${i}`, `Product ${i}`, ''));
+  const started = Date.now();
+  assignProductCodes(list, 'Shopping');
+  assert.ok(Date.now() - started < 5000);
+  assert.equal(new Set(list.map((p) => p.sku_code)).size, 100_000);
+});

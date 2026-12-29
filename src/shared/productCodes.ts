@@ -63,9 +63,12 @@ export function assignProductCodes<T extends CodedProduct>(products: T[], busine
     if (isAppMadeCode(item, prefix) || taken.has(code)) pending.push(item);
     else taken.add(code);
   }
+  // Count upwards from the highest number once, so very large catalogues are numbered in one pass.
+  let next = Number(nextProductCode(businessType, taken).slice(prefix.length + 1));
   for (const item of pending) {
     const old = String(item.sku_code || '').trim();
-    item.sku_code = nextProductCode(businessType, taken);
+    item.sku_code = `${prefix}-${String(next).padStart(3, '0')}`;
+    next += 1;
     if (old && old !== item.id) item.previous_code = old;
     taken.add(key(item.sku_code));
   }

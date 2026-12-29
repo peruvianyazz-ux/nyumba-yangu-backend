@@ -2144,13 +2144,21 @@ async function businessTypeFor(db: D1Database, uid: string): Promise<string | un
 
 /** Keep the normalised catalogue, where a business has one, showing the same codes. */
 async function syncProductCodes(db: D1Database, uid: string, changed: VendorSku[]): Promise<void> {
-  for (let i = 0; i < changed.length; i += 50) {
-    const statements = changed
-      .slice(i, i + 50)
-      .map((sku) => db.prepare('UPDATE vendor_skus SET sku_code = ? WHERE business_id = ? AND id = ?').bind(sku.sku_code, uid, sku.id));
-    if (typeof db.batch === 'function') await db.batch(statements).catch(() => undefined);
-    else for (const statement of statements) await statement.run().catch(() => undefined);
+  // One statement per 2,000 products: D1 caps the number of queries in a request.
+  const statements = [];
+  for (let i = 0; i < changed.length; i += 2000) {
+    const codes = JSON.stringify(Object.fromEntries(changed.slice(i, i + 2000).map((sku) => [sku.id, sku.sku_code])));
+    statements.push(
+      db
+        .prepare(
+          'UPDATE vendor_skus SET sku_code = codes.value FROM json_each(?) AS codes WHERE vendor_skus.business_id = ? AND vendor_skus.id = codes.key'
+        )
+        .bind(codes, uid)
+    );
   }
+  if (statements.length === 0) return;
+  if (typeof db.batch === 'function') await db.batch(statements).catch(() => undefined);
+  else for (const statement of statements) await statement.run().catch(() => undefined);
 }
 
 async function mutateVendorStateEdge<T>(

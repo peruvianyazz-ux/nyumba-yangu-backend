@@ -400,3 +400,18 @@ test('already listed products are renumbered on load and old till codes still ma
   assert.equal(new Set(after).size, 3);
   assert.ok(after.every((c) => /^SRV-\d{3}$/.test(c)), after.join(','));
 });
+
+test('renumbering also updates the normalised product table', async () => {
+  const { env, sqlite } = setup();
+  const profile = { shop_name: 'Synthetic Salon', county: 'Nairobi', town: 'Westlands', exact_location: 'Test street', business_type: 'Services' };
+  sqlite.prepare('UPDATE users SET vendor_profile = ? WHERE uid = ?').run(JSON.stringify(profile), LP_UID);
+  sqlite
+    .prepare("INSERT INTO vendor_skus (business_id, id, sku_code, name, category, unit, updated_at) VALUES (?, 'p1', 'SKU-001', 'Wash', 'Services', 'session', ?)")
+    .run(LP_UID, new Date().toISOString());
+  sqlite
+    .prepare('INSERT OR REPLACE INTO vendor_states (uid, payload, updated) VALUES (?, ?, ?)')
+    .run(LP_UID, JSON.stringify({ skus: [{ id: 'p1', name: 'Wash', sku_code: 'SKU-001', category: 'Services', unit: 'session' }] }), 'v1');
+  assert.equal((await reqJson(env, { method: 'GET', path: '/api/business/state', token: LP_TOKEN })).status, 200);
+  const row = sqlite.prepare("SELECT sku_code FROM vendor_skus WHERE business_id = ? AND id = 'p1'").get(LP_UID) as { sku_code: string };
+  assert.equal(row.sku_code, 'SRV-001');
+});
