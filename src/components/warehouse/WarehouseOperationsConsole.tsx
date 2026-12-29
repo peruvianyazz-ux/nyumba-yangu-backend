@@ -396,7 +396,7 @@ export const WarehouseOperationsConsole: React.FC<WarehouseOperationsConsoleProp
             </div>
             {!isReadOnlyRole && (
               <div className="flex items-center gap-2">
-                <Allow need="branches.manage"><button
+                <Allow need="staff.manage"><button
                   type="button"
                   onClick={() => setShowNewWh((v) => !v)}
                   className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 font-semibold text-slate-700 hover:bg-slate-50"
@@ -415,7 +415,7 @@ export const WarehouseOperationsConsole: React.FC<WarehouseOperationsConsoleProp
           </div>
 
           {showNewWh && (
-            <Allow need="branches.manage"><form
+            <Allow need="staff.manage"><form
               onSubmit={handleSaveWarehouse}
               className="p-3 rounded-lg border border-slate-200 bg-slate-50 grid grid-cols-1 md:grid-cols-4 gap-2 text-xs"
             >
