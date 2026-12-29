@@ -409,7 +409,6 @@ test('04A-3: server.ts and Worker return identical answers for valid, forged, ex
       { id: 'stf_cash_a', name: 'Cashier A', role: 'cashier', pin: CASHIER_PIN, active: true },
       { id: 'stf_mgr_a', name: 'Manager A', role: 'manager', pin: '2222', active: true },
       { id: 'stf_hr_a', name: 'HR Manager A', role: 'hr_manager', pin: '3333', active: true },
-      { id: 'stf_hr_a', name: 'HR Manager A', role: 'hr_manager', pin: '3333', active: true },
       { id: 'stf_acct_a', name: 'Accountant A', role: 'accountant', pin: ACCOUNTANT_PIN, active: true },
       { id: 'stf_dead_a', name: 'Inactive A', role: 'cashier', pin: '7777', active: false },
     ]);
@@ -587,6 +586,16 @@ test('04A-3: server.ts and Worker return identical answers for valid, forged, ex
     assert.equal(hrCanCreateSupervisor.worker.status, 200, JSON.stringify(hrCanCreateSupervisor.worker.json));
     assert.equal(hrCanCreateSupervisor.node.status, 200, JSON.stringify(hrCanCreateSupervisor.node.json));
     assert.equal((sqlite.prepare("SELECT role FROM shop_staff WHERE id = 'stf_new_supervisor'").get() as { role: string }).role, 'supervisor');
+
+    const hrCannotAssignLegacyManager = await both({
+      method: 'POST',
+      path: '/api/business/staff/save',
+      token: 'tok_a',
+      headers: { 'x-staff-token': hrToken },
+      body: { id: 'stf_new_legacy_manager', name: 'Legacy Manager', role: 'manager', active: true },
+    });
+    assert.equal(hrCannotAssignLegacyManager.worker.status, 403);
+    assert.equal(hrCannotAssignLegacyManager.node.status, 403);
 
     const hrCannotDemoteAnotherHr = await both({
       method: 'POST',
