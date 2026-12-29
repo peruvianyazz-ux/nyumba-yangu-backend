@@ -5291,7 +5291,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         session.token,
         vscuAcks.length > 0 ? { vscu_acks: vscuAcks } : {}
       );
-      setSales(res.sales || []);
+      setSales(applySaleResult(res).sales);
       setEtimsConfig(res.etims_config);
       setEtimsQueue(res.etims_queue || []);
       onNotify(
@@ -5308,7 +5308,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     setSaving(true);
     try {
       const res = await api.fiscalizeReceipt(session.token, { receipt_id: receiptId });
-      let latestSales = res.sales || [];
+      let latestSales = applySaleResult(res).sales;
       let latestConfig = res.etims_config;
       let latestQueue = res.etims_queue || [];
       if (latestConfig.mode === 'vscu') {
@@ -5318,7 +5318,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         );
         if (acks.length > 0) {
           const syncRes = await api.syncEtimsQueue(session.token, { vscu_acks: acks });
-          latestSales = syncRes.sales || latestSales;
+          latestSales = applySaleResult(syncRes).sales;
           latestConfig = syncRes.etims_config;
           latestQueue = syncRes.etims_queue || latestQueue;
         }
@@ -6155,7 +6155,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
           if (acks.length > 0) {
             const syncRes = await api.syncEtimsQueue(session.token, { vscu_acks: acks });
             if (syncRes.state_version) stateVersionRef.current = syncRes.state_version;
-            updatedSales = syncRes.sales || updatedSales;
+            updatedSales = applySaleResult(syncRes).sales;
             latestConfig = syncRes.etims_config || latestConfig;
             latestQueue = syncRes.etims_queue || latestQueue;
           }
@@ -6498,9 +6498,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     try {
       const res = await businessStore.manageVendorSale(session.token, payload);
       if (res.state_version) stateVersionRef.current = res.state_version;
-      setSkus(res.skus || []);
-      setSkuDrafts((res.skus || []).map(toSkuDraft));
-      setSales(res.sales || []);
+      const next = applySaleResult(res);
+      setSkus(next.skus);
+      setSkuDrafts(next.skus.map(toSkuDraft));
+      setSales(next.sales);
       setEditingSale(null);
       await onRefreshVendorMarket();
       api.fetchEvents().then((ev) => setEvents(ev.events || [])).catch(() => {});
@@ -6524,9 +6525,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         id: sale.id,
       });
       if (res.state_version) stateVersionRef.current = res.state_version;
-      setSkus(res.skus || []);
-      setSkuDrafts((res.skus || []).map(toSkuDraft));
-      setSales(res.sales || []);
+      const next = applySaleResult(res);
+      setSkus(next.skus);
+      setSkuDrafts(next.skus.map(toSkuDraft));
+      setSales(next.sales);
       onNotify(
         `Verified bank settlement for ${sale.receipt_no || sale.sku_name}${sale.payment_reference ? ` (${sale.payment_reference})` : ''}`
       );
@@ -6585,9 +6587,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         note: repayNote.trim() || undefined,
       });
       if (res.state_version) stateVersionRef.current = res.state_version;
-      setSkus(res.skus || []);
-      setSkuDrafts((res.skus || []).map(toSkuDraft));
-      setSales(res.sales || []);
+      const next = applySaleResult(res);
+      setSkus(next.skus);
+      setSkuDrafts(next.skus.map(toSkuDraft));
+      setSales(next.sales);
       onNotify(
         `Recorded ${formatMoney(amt)} credit repayment for ${repaySaleTarget.customer_name || repaySaleTarget.receipt_no || 'customer'}`
       );
@@ -6622,9 +6625,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       );
       setActiveApprovalId(null);
       if (res.state_version) stateVersionRef.current = res.state_version;
-      setSkus(res.skus || []);
-      setSkuDrafts((res.skus || []).map(toSkuDraft));
-      setSales(res.sales || []);
+      const next = applySaleResult(res);
+      setSkus(next.skus);
+      setSkuDrafts(next.skus.map(toSkuDraft));
+      setSales(next.sales);
       if (res.pos_audit_events) setPosAuditEvents(res.pos_audit_events);
       await onRefreshVendorMarket();
       api.fetchEvents().then((ev) => setEvents(ev.events || [])).catch(() => {});
