@@ -311,8 +311,8 @@ test('payroll decision gateway policies defer permission to resource-branch hand
   for (const key of RESOURCE_SCOPED_DECISION_ROUTES) {
     const policy = ROUTE_POLICIES[key];
     assert.equal(policy?.kind, 'business', `${key} remains a business route`);
-    assert.equal(policy?.branchScope, 'none', `${key} resolves branch from its stored resource`);
-    assert.equal(policy?.permission, undefined, `${key} must not demand business-wide permission before resource lookup`);
+    assert.equal(policy?.branchScope, 'resource', `${key} resolves branch from its stored resource`);
+    assert.equal(policy?.permission, 'staff.manage', `${key} declares the handler-enforced permission`);
   }
 });
 
