@@ -233,6 +233,10 @@ test('effective permissions: owner holds the enforced keys, cashier does not', a
   }
   const cashier = await reqJson(env, { method: 'GET', path: '/api/v2/business/me/permissions', token: LP_TOKEN, staffId: 'stf_lp_cashier' });
   assert.equal(cashier.status, 200, JSON.stringify(cashier.json));
+  for (const k of ['migration.read', 'migration.write', 'admin.catalog']) {
+    assert.equal(ownerKeys.includes(k), false, `business owner must not hold platform permission ${k}`);
+  }
+  assert.equal(ownerKeys.includes('settings.subscription'), true, 'business owner retains web subscription checkout');
   const cashierKeys = cashier.json.permissions as string[];
   assert.ok(cashierKeys.includes('sales.create'));
   for (const k of ['settings.api_credentials', 'settings.subscription', 'staff.manage', 'till.variance_view']) {
@@ -251,6 +255,33 @@ const SENSITIVE: Array<['GET' | 'POST', string, Record<string, unknown> | undefi
   ['POST', '/api/business/etims/test-connection', {}],
   ['POST', '/api/business/billing/etims-addon', {}],
 ];
+
+test('the business owner cannot read or execute platform migration operations', async () => {
+  const { env } = setup();
+  const status = await reqJson(env, { method: 'GET', path: '/api/v2/migration/status', token: LP_TOKEN });
+  assert.equal(status.status, 403, `migration status must be platform-only: ${JSON.stringify(status.json)}`);
+  const backfill = await reqJson(env, { method: 'POST', path: '/api/v2/migration/backfill', token: LP_TOKEN, body: {} });
+  assert.equal(backfill.status, 403, `migration backfill must be platform-only: ${JSON.stringify(backfill.json)}`);
+});
+
+test('tenant staff roles do not receive platform migration permissions', async () => {
+  const { env, sqlite } = setup();
+  seedScopedStaff(sqlite, { businessId: LP_UID, staffId: 'stf_lp_manager', name: 'Manager', role: 'manager', scopeType: 'business', scopeId: LP_UID });
+  seedScopedStaff(sqlite, { businessId: LP_UID, staffId: 'stf_lp_accountant', name: 'Accountant', role: 'accountant', scopeType: 'business', scopeId: LP_UID });
+  seedScopedStaff(sqlite, { businessId: LP_UID, staffId: 'stf_lp_auditor', name: 'Auditor', role: 'auditor', scopeType: 'business', scopeId: LP_UID });
+  for (const staffId of ['stf_lp_manager', 'stf_lp_accountant', 'stf_lp_auditor']) {
+    const result = await reqJson(env, { method: 'GET', path: '/api/v2/business/me/permissions', token: LP_TOKEN, staffId });
+    assert.equal(result.status, 200, JSON.stringify(result.json));
+    const keys = result.json.permissions as string[];
+    for (const key of ['migration.read', 'migration.write', 'settings.subscription', 'admin.catalog']) {
+      assert.equal(keys.includes(key), false, `${staffId} must not hold ${key}`);
+    }
+  }
+  const leaked = sqlite.prepare(
+    "SELECT role_id, permission_key FROM role_permissions WHERE role_id <> 'admin' AND permission_key IN ('migration.read', 'migration.write')"
+  ).all();
+  assert.deepEqual(leaked, []);
+});
 
 test('a cashier is refused the sensitive legacy routes', async () => {
   const { env } = setup();

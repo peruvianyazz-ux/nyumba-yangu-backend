@@ -11,7 +11,8 @@ import { createSqliteD1Adapter } from './helpers/testDb.ts';
 
 // WP04 / 04B gateway matrix: every route in ROUTE_POLICIES is exercised through authorizeRoute
 // (the single entry point used by ModuleRouter.handle) for:
-//   - same-tenant allow (owner session, own branch)
+//   - same-tenant allow (owner session, own branch), except platform-migration routes
+//     which are deliberately denied to tenant owners
 //   - cross-tenant deny (business_id in query and JSON body, and the '*' wildcard)
 //   - cross-branch deny (branch-restricted staff, signed token, other branch / consolidated)
 //   - anonymous deny (401) and non-admin deny on platform_admin routes
@@ -259,13 +260,20 @@ async function setup() {
   return { sqlite, env, owner, west };
 }
 
-test('04B matrix: every business route allows same-tenant owner and denies cross-tenant requests', async () => {
+test('04B matrix: tenant routes allow the same-tenant owner, platform migration routes deny them, and cross-tenant requests are denied', async () => {
   const { env, owner } = await setup();
   const routes = entries('business');
   assert.ok(routes.length > 800, `expected the full business route set, got ${routes.length}`);
   const failures: string[] = [];
   for (const { key, method, pattern, policy } of routes) {
     try {
+      // Platform migration operations are not tenant-owner capabilities, even for the
+      // owning business. They remain business-context routes for platform maintenance.
+      if (policy.permission === 'migration.read' || policy.permission === 'migration.write') {
+        const denied = mk(method, pattern, '?branch_id=br_west', owner);
+        await expectDenied(() => authorizeRoute(denied.req, env, denied.route), 403, `${key} tenant owner`);
+        continue;
+      }
       // same-tenant allow
       const ok = mk(method, pattern, '?branch_id=br_west', owner);
       const res = await authorizeRoute(ok.req, env, ok.route);
