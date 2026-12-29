@@ -1045,3 +1045,8 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Files: src/shared/productCodes.ts, worker/index.ts, src/components/BusinessApp.tsx, src/shared/types.ts, migrations/0115_refresh_state_for_product_codes.sql, tests.
 - Results: lint PASS; full npm test run once, its two failures fixed and re-run PASS; browser check NOT RUN.
 - Open: server.ts (local dev) and the opt-in V2 offline sync path (VITE_BUSINESS_SYNC_V2, off by default) do not apply the rule; past receipts keep the code they were recorded with.
+
+## Row storage for sales, step 1a (29 Dec 2026, branch feat/rows-storage)
+- Done: biz_products and biz_sales tables, and a store that reads and writes a sale in two round trips whatever its size, with a revision check against concurrent tills. Not connected to any request, so it adds no database usage.
+- Next: connect POS checkout behind the per-business "tables" mode, returning only changed records.
+- Open: shifts, payments (M-Pesa, card), eTIMS and journals still live in the business record.
