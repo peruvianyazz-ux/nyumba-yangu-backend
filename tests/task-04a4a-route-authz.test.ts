@@ -384,7 +384,24 @@ test('04A-4a: Missing policy (AUTHZ_POLICY_MISSING) and business route without p
       (err as { code?: string }).code === 'AUTHZ_PERMISSION_REQUIRED'
   );
 
-  // 4. Smoke check mounting full router still preserves policies
+  // 4. Resource-scoped routes still declare exactly one handler-enforced permission.
+  await assert.rejects(
+    () =>
+      authorizeRoute(
+        new Request('https://authz-test.local/api/v2/resource-no-perm', {
+          headers: { Authorization: 'Bearer tok_policy' },
+        }),
+        env,
+        { method: 'POST', path: '/api/v2/resource-no-perm' },
+        { 'POST /api/v2/resource-no-perm': { kind: 'business', branchScope: 'resource' } }
+      ),
+    (err: unknown) =>
+      err instanceof Error &&
+      (err as { status?: number; code?: string }).status === 403 &&
+      (err as { code?: string }).code === 'AUTHZ_POLICY_INVALID'
+  );
+
+  // 5. Smoke check mounting full router still preserves policies
   const fullTestRouter = createModuleRouter(ROUTE_POLICIES);
   mountModules(fullTestRouter, env);
   assert.ok(fullTestRouter.listRoutes().length >= 900);
