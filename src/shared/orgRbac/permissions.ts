@@ -164,11 +164,14 @@ export const OWNER_EXCLUDED_KEYS: readonly string[] = [
   'till.blind_close',
   'people.credential_reset',
   'stock.count_blind',
+  // Platform maintenance and Maze billing are not business-owner permissions.
+  'migration.read',
+  'migration.write',
 ];
 
 export const CANONICAL_ROLE_PERMISSIONS: Record<CanonicalRoleCode, readonly string[]> = {
   admin: [...CANONICAL_PERMISSION_KEYS, 'admin.*', 'platform.*'],
-  // The owner holds every canonical key except the eight held by other roles since 21 Dec 2026 (see docs/maze/ROLE_DECISIONS.md).
+  // Platform migration access is reserved for platform administrators; the owner retains the business subscription checkout permission.
   owner: CANONICAL_PERMISSION_KEYS.filter((k) => !OWNER_EXCLUDED_KEYS.includes(k)),
   manager: [
     'sales.create',
@@ -185,7 +188,6 @@ export const CANONICAL_ROLE_PERMISSIONS: Record<CanonicalRoleCode, readonly stri
     'shifts.manage',
     'sync.read',
     'sync.write',
-    'migration.read',
   ],
   cashier: ['sales.create', 'sales.read', 'shifts.manage', 'sync.read', 'sync.write'],
   accountant: [
@@ -194,9 +196,8 @@ export const CANONICAL_ROLE_PERMISSIONS: Record<CanonicalRoleCode, readonly stri
     'ledger.post',
     'reports.view',
     'sync.read',
-    'migration.read',
   ],
-  auditor: ['sales.read', 'reports.view', 'sync.read', 'migration.read'],
+  auditor: ['sales.read', 'reports.view', 'sync.read'],
 };
 
 const PERMISSION_ALIASES: Record<string, string> = {
