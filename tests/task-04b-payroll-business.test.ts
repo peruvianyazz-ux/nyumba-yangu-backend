@@ -1696,6 +1696,16 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
   );
 
   // 5, 6, 7, 8. Leave types, balances, requests, decide
+  const managerLeaveTypeDenied = await reqJson(env, {
+    method: 'POST',
+    path: '/api/v2/payroll/leave/types',
+    token: tokB,
+    staffId: 'stf_b_mgr',
+    idempotencyKey: 'lt-b-manager-denied',
+    body: { code: 'MGR', name: 'Manager Must Not Create Leave Types' },
+  });
+  assert.equal(managerLeaveTypeDenied.status, 403);
+
   const ltBRes = await reqJson(env, {
     method: 'POST',
     path: '/api/v2/payroll/leave/types',
@@ -1730,7 +1740,17 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
     404
   );
 
-  // Leave balances
+  // Leave balances: HR may administer balances only within its assigned scope.
+  const managerLeaveBalanceDenied = await reqJson(env, {
+    method: 'POST',
+    path: '/api/v2/payroll/leave/balances',
+    token: tokA,
+    staffId: 'stf_a_west',
+    idempotencyKey: 'lb-manager-denied',
+    body: { employee_id: 'emp_a_west', branch_id: 'br_west', leave_type_id: 'lt_custom_a', leave_year: 2026, entitled_days: 21 },
+  });
+  assert.equal(managerLeaveBalanceDenied.status, 403);
+  assert.equal(sqlite.prepare("SELECT 1 FROM hr_leave_balances WHERE business_id = ? AND employee_id = ?").get(bizA, 'emp_a_west'), undefined);
   assert.equal(
     (
       await reqJson(env, {
@@ -1831,6 +1851,16 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
     ).status,
     403
   );
+  const managerLeaveDecisionDenied = await reqJson(env, {
+    method: 'POST',
+    path: `/api/v2/payroll/leave/requests/${lrAWestId}/decide`,
+    token: tokA,
+    staffId: 'stf_a_west',
+    idempotencyKey: 'lr-dec-manager-denied',
+    body: { decision: 'APPROVE' },
+  });
+  assert.equal(managerLeaveDecisionDenied.status, 403);
+
   assert.equal(
     (
       await reqJson(env, {
@@ -2064,6 +2094,16 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
   assert.equal(dtARes.status, 201);
   const dtAId = dtARes.json.deduction_type_id as string;
 
+  const managerEmployeeDeductionDenied = await reqJson(env, {
+    method: 'POST',
+    path: '/api/v2/payroll/employee-deductions',
+    token: tokA,
+    staffId: 'stf_a_west',
+    idempotencyKey: 'ed-manager-denied',
+    body: { employee_id: 'emp_a_west', branch_id: 'br_west', deduction_type_id: dtAId, amount_minor: 50_000 },
+  });
+  assert.equal(managerEmployeeDeductionDenied.status, 403);
+
   assert.equal(
     (
       await reqJson(env, {
@@ -2268,6 +2308,17 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
     ).status,
     403
   );
+
+  // Legacy managers cannot create payroll runs; HR owns the employee/payroll administration workflow.
+  const managerPayrollRunDenied = await reqJson(env, {
+    method: 'POST',
+    path: '/api/v2/payroll/runs',
+    token: tokA,
+    staffId: 'stf_a_west',
+    idempotencyKey: 'pr-manager-denied',
+    body: { branch_id: 'br_west', period_ym: periodYm, pay_date: '2026-06-28' },
+  });
+  assert.equal(managerPayrollRunDenied.status, 403);
 
   // Create run for Tenant B (isolated)
   const runBRes = await reqJson(env, {
