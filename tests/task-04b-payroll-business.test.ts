@@ -1416,7 +1416,7 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
         body: { branch_id: 'main', staff_id: 'stf_b_mgr', employee_code: 'XSTF', full_name: 'X' },
       })
     ).status,
-    404
+    403
   );
   assert.equal(
     (
