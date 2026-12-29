@@ -12,6 +12,15 @@ test('every core job role and HR Manager is assignable and seeded with exactly i
   const db = new DatabaseSync(':memory:');
   applySqliteMigrations(db);
   assert.equal(ASSIGNABLE_ROLES.length, 14);
+  assert.equal(
+    db.prepare("SELECT 1 FROM role_permissions WHERE role_id = 'manager' AND permission_key = 'staff.manage'").get(),
+    undefined,
+    'migration revokes employee administration from legacy managers'
+  );
+  assert.ok(
+    db.prepare("SELECT 1 FROM role_permissions WHERE role_id = 'manager' AND permission_key = 'branches.manage'").get(),
+    'legacy manager retains operational branch workflows'
+  );
   for (const role of ASSIGNABLE_ROLES) {
     assert.ok(db.prepare('SELECT 1 FROM roles WHERE id = ?').get(role.id), role.id);
     if (!role.permissions) continue;
