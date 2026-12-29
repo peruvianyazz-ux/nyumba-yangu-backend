@@ -1003,3 +1003,66 @@ test('a stock count on a row-store business corrects the product rows once', asy
     sqlite.close();
   }
 });
+
+test('a business moves to the row store and back with nothing lost', async () => {
+  const { sqlite, env } = createMigratedWorkerEnv();
+  try {
+    const uid = 'mover';
+    seedWorkerVendor(sqlite, { uid, username: 'mover', token: 'mover_token' });
+    seedWorkerVendor(sqlite, { uid: 'root', username: 'root', token: 'root_token' });
+    sqlite.prepare('UPDATE users SET admin = 1 WHERE uid = ?').run('root');
+    // Enough products to need several insert chunks.
+    updateSeedVendorState(sqlite, uid, (state) => {
+      const skus = state.skus as Array<Record<string, unknown>>;
+      for (let i = 0; i < 6000; i += 1) {
+        skus.push({ ...skus[0], id: `many_${i}`, sku_code: '', name: `Item ${i}`, published: false });
+      }
+    });
+    const record = () =>
+      decodeZ<Record<string, any>>(
+        (sqlite.prepare('SELECT payload FROM vendor_states WHERE uid = ?').get(uid) as { payload: string }).payload
+      );
+    const count = (table: string) =>
+      (sqlite.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE business_id = ?`).get(uid) as { n: number }).n;
+    const call = async (token: string, path: string, body: unknown, extra: Record<string, unknown> = {}) => {
+      const response = await workerApp.fetch(
+        new Request(`https://maze.test${path}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+          body: JSON.stringify(body),
+        }),
+        { ...env, ...extra }
+      );
+      return { status: response.status, body: (await response.json()) as Record<string, any> };
+    };
+    const admin = (action: string, extra?: Record<string, unknown>) =>
+      call('root_token', '/api/admin/row-store', { uid, action }, extra);
+    const total = record().skus.length as number;
+
+    assert.equal((await call('mover_token', '/api/admin/row-store', { uid, action: 'move' })).status, 403);
+    // Moving is off unless the deployment says otherwise.
+    assert.equal((await admin('move')).status, 409);
+    const moved = await admin('move', { ROW_STORE_MOVES: 'on' });
+    assert.equal(moved.status, 200, JSON.stringify(moved.body));
+    assert.deepEqual([count('biz_products'), record().skus.length, record().product_count], [total, 0, total]);
+    assert.equal((await admin('move', { ROW_STORE_MOVES: 'on' })).status, 409);
+
+    // A sale works on the moved data.
+    const sold = await call('mover_token', '/api/business/sales', {
+      items: [{ sku_id: 'many_5999', qty: 1, payment_method: 'cash', sale_uuid: 'after', receipt_id: 'r_after' }],
+    });
+    assert.equal(sold.status, 200, JSON.stringify(sold.body));
+
+    const back = await admin('undo');
+    assert.equal(back.status, 200, JSON.stringify(back.body));
+    const restored = record();
+    assert.deepEqual(
+      [restored.skus.length, restored.sales.length, restored.rows_store, count('biz_products'), count('biz_sales')],
+      [total, 1, undefined, 0, 0]
+    );
+    const codes = new Set(restored.skus.map((sku: { sku_code: string }) => sku.sku_code.toLowerCase()));
+    assert.equal(codes.size, total);
+  } finally {
+    sqlite.close();
+  }
+});
