@@ -180,8 +180,6 @@ export const CANONICAL_ROLE_PERMISSIONS: Record<CanonicalRoleCode, readonly stri
     'inventory.adjust',
     'ledger.post',
     'reports.view',
-    'staff.manage',
-    'branches.manage',
     'shifts.manage',
     'sync.read',
     'sync.write',
