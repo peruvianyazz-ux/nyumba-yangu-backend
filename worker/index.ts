@@ -3,7 +3,7 @@ import { assignProductCodes, numberFromCounter } from '../src/shared/productCode
 import { isLogoDataUrl, parseColors, parseDetails } from '../src/shared/orgRegistry/branding.ts';
 import { firstWithSessionScope, staffTokenState } from './modules/_shared/sessionScope.ts';
 import { moveToRecord, moveToRows } from './modules/rowStore/move.ts';
-import { commitSale, productNameKey, readSaleContext, type SaleContext, type SaleLookup } from './modules/rowStore/salesStore.ts';
+import { commitSale, productNameKey, readRowChanges, readSaleContext, type RowCursors, type SaleContext, type SaleLookup } from './modules/rowStore/salesStore.ts';
 import { validateShopperIdentity } from '../src/shared/shopperIdentity.ts';
 import { attachListingRatings } from './modules/marketplaceReviews/routes.ts';
 import { attachShelfCategories, mallFacets, shelfCategories, shelfListingRows } from './modules/taxonomy/productRoutes.ts';
@@ -519,6 +519,9 @@ interface VendorStateDoc {
   /** With rows_store: how many products there are, and the highest code number given out. */
   product_count?: number;
   code_seq?: number;
+  /** With rows_store: counts saves that changed a row, and names the move that filled the tables. */
+  row_seq?: number;
+  row_epoch?: string;
   skus: VendorSku[];
   restocks: VendorRestockPurchase[];
   b2b_restock_orders?: B2bRestockOrder[];
@@ -2011,7 +2014,13 @@ function parseVendorStateDoc(payload?: string | null): VendorStateDoc {
     const doc = decodeZ<Partial<VendorStateDoc>>(payload) || {};
     return {
       ...(doc.rows_store === true
-        ? { rows_store: true, product_count: Number(doc.product_count) || 0, code_seq: Number(doc.code_seq) || 0 }
+        ? {
+            rows_store: true,
+            product_count: Number(doc.product_count) || 0,
+            code_seq: Number(doc.code_seq) || 0,
+            row_seq: Number(doc.row_seq) || 0,
+            row_epoch: String(doc.row_epoch || ''),
+          }
         : {}),
       skus: Array.isArray(doc.skus) ? doc.skus : [],
       restocks: Array.isArray(doc.restocks) ? doc.restocks : [],
@@ -2195,6 +2204,37 @@ async function loadVendorStateForRows(db: D1Database, uid: string, rows: SaleRow
   return state;
 }
 
+/** Every product of a business, for the few jobs that need all of them. */
+async function loadCatalogue(db: D1Database, uid: string): Promise<VendorSku[]> {
+  const state = await loadVendorState(db, uid);
+  if (!state.rows_store) return state.skus;
+  const res = await db
+    .prepare('SELECT id, sku_code, stock, doc FROM biz_products WHERE business_id = ?')
+    .bind(uid)
+    .all<{ id: string; sku_code: string; stock: number; doc: string }>();
+  return (res.results || []).map((row) => ({
+    ...(JSON.parse(row.doc) as VendorSku),
+    id: row.id,
+    sku_code: row.sku_code,
+    units_remaining: row.stock,
+  }));
+}
+
+/** The record with products and sales filled in, for reports. Reads every row of a row-store business. */
+async function loadVendorStateForReport(db: D1Database, uid: string): Promise<VendorStateDoc> {
+  const state = await loadVendorState(db, uid);
+  if (!state.rows_store) return state;
+  const sales = await db
+    .prepare('SELECT doc FROM biz_sales WHERE business_id = ? ORDER BY changed DESC, id DESC LIMIT ?')
+    .bind(uid, MAX_VENDOR_LOGS)
+    .all<{ doc: string }>();
+  state.sales = (sales.results || [])
+    .map((row) => JSON.parse(row.doc) as VendorSale)
+    .sort((a, b) => (b.created_at || b.date || '').localeCompare(a.created_at || a.date || ''));
+  state.skus = await loadCatalogue(db, uid);
+  return state;
+}
+
 /** Sale lines from two saves of one request, the later copy winning. */
 function latestSales(...lists: VendorSale[][]): VendorSale[] {
   return [...new Map(lists.flat().map((sale) => [sale.id, sale])).values()];
@@ -2327,24 +2367,30 @@ async function mutateVendorStateEdge<T>(
       const products = await diffProducts(db, uid, state, context);
       const added = state.sales.filter((sale) => !knownSaleIds.has(sale.id));
       const keptIds = new Set(state.sales.map((sale) => sale.id));
+      const updatedSales = state.sales.filter(
+        (sale) => knownSaleIds.has(sale.id) && storedSales.get(sale.id) !== JSON.stringify(sale)
+      );
+      const removedSaleIds = [...storedSales.keys()].filter((id) => !keptIds.has(id));
+      // The change number only moves when a row does, so devices skip the read otherwise.
+      const rowsChanged = products.changedIds.length + added.length + updatedSales.length + removedSaleIds.length > 0;
+      const row_seq = (state.row_seq || 0) + (rowsChanged ? 1 : 0);
       const saved = await commitSale(db, uid, {
         ...products.commit,
         sales: added,
-        updatedSales: state.sales.filter(
-          (sale) => knownSaleIds.has(sale.id) && storedSales.get(sale.id) !== JSON.stringify(sale)
-        ),
-        removedSaleIds: [...storedSales.keys()].filter((id) => !keptIds.has(id)),
+        updatedSales,
+        removedSaleIds,
+        seq: row_seq,
         saleUuid: added.length > 0 ? lookupFor(rows!, state).saleUuid : undefined,
         receiptId: added.length > 0 ? added[0]!.receipt_id : undefined,
         record: {
-          payload: encodeZ({ ...trimmed, ...products.counters, skus: [], sales: [] }),
+          payload: encodeZ({ ...trimmed, ...products.counters, row_seq, skus: [], sales: [] }),
           expected: prevUpdated!,
           next,
         },
         stamp: nowUtcIso(),
       });
       if (saved === 'saved') {
-        const written = { ...trimmed, skus: state.skus, sales: state.sales, ...products.counters };
+        const written = { ...trimmed, skus: state.skus, sales: state.sales, ...products.counters, row_seq };
         return { state: written, result, version: next, changedProductIds: products.changedIds };
       }
       continue;
@@ -4161,7 +4207,7 @@ async function computeVendorEntitlementsEdge(
     etimsOverrideReason,
     pricing: pr,
     override: ov || st.subscription_override || null,
-    skuCount: st.skus.length,
+    skuCount: st.rows_store ? st.product_count || 0 : st.skus.length,
     staff,
   });
 }
@@ -4244,7 +4290,7 @@ async function activateEtimsAddonEdge(
         etimsExpiresAt: expiresAtIso,
         etimsSource: 'addon_paid',
         pricing,
-        skuCount: updatedState.skus.length,
+        skuCount: updatedState.rows_store ? updatedState.product_count || 0 : updatedState.skus.length,
       });
   return { entitlements };
 }
@@ -4402,7 +4448,7 @@ async function activatePaidSubscriptionEdge(
         billing,
         paidUntil: tierId === 'free' ? null : paidUntilIso,
         pricing,
-        skuCount: updatedState.skus.length,
+        skuCount: updatedState.rows_store ? updatedState.product_count || 0 : updatedState.skus.length,
         staff: initialStaff,
       });
 
@@ -4412,7 +4458,7 @@ async function activatePaidSubscriptionEdge(
   }
 
   await upsertVendorQuotaSnapshotEdge(env.DB, uid, {
-    skuCount: updatedState.skus.length,
+    skuCount: updatedState.rows_store ? updatedState.product_count || 0 : updatedState.skus.length,
     staffCount: staff.filter((s) => s.active !== false).length,
     managerCount: staff.filter((s) => s.active !== false && s.role === 'manager').length,
     paidUntil: tierId === 'free' ? null : paidUntilIso,
@@ -5749,8 +5795,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           .bind(user.uid)
           .first<DbUserRow>();
         if (refreshed && refreshed.vendor_profile) {
-          const vState = await loadVendorState(env.DB, refreshed.uid);
-          await rebuildVendorListings(env.DB, refreshed, vState.skus);
+          await rebuildVendorListings(env.DB, refreshed, await loadCatalogue(env.DB, refreshed.uid));
           await touchVendorStateVersionEdge(env.DB, refreshed.uid);
         }
 
@@ -7394,6 +7439,10 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         return json({
           unchanged: false,
           state_version: version || 'init',
+          // Products and sales of a row-store business are read from /api/business/rows.
+          ...(state.rows_store
+            ? { rows: { business: user.uid, epoch: state.row_epoch || '', seq: state.row_seq || 0 } }
+            : {}),
           profile,
           msg_visible: Boolean(user.msg_visible),
           skus: state.skus,
@@ -7426,6 +7475,33 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           entitlements,
           server_now_ms: Date.now(),
         });
+      }
+
+      if (pathname === '/api/business/rows' && request.method === 'GET') {
+        const { user } = await requireSession(request, env);
+        const cursor = (name: string, size: number) => {
+          const raw = url.searchParams.get(name);
+          if (!raw) return null;
+          try {
+            const value = JSON.parse(raw) as unknown;
+            const valid =
+              Array.isArray(value) &&
+              value.length === size &&
+              Number.isFinite(value[0]) &&
+              value.slice(1).every((part) => typeof part === 'string' && part.length <= 200);
+            if (valid) return value;
+          } catch {
+            /* reported below */
+          }
+          throw new EdgeApiError(400, 'Invalid sync position.');
+        };
+        return json(
+          await readRowChanges(env.DB, user.uid, {
+            p: (cursor('p', 2) || [-1, '']) as RowCursors['p'],
+            s: cursor('s', 2) as RowCursors['s'],
+            d: (cursor('d', 3) || [0, '', '']) as RowCursors['d'],
+          })
+        );
       }
 
       if (pathname === '/api/business/skus/bulk' && request.method === 'POST') {
@@ -12533,7 +12609,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         }
         const startIso = String(url.searchParams.get('start') || '').trim().slice(0, 10) || undefined;
         const endIso = String(url.searchParams.get('end') || '').trim().slice(0, 10) || undefined;
-        const state = await loadVendorState(env.DB, user.uid);
+        const state = await loadVendorStateForReport(env.DB, user.uid);
         const cfg = sanitizePublicEtimsConfig(
           state.etims_config,
           Boolean(state.etims_cmc_enc),
@@ -17296,7 +17372,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           etimsOverrideReason: curState.etims_override_reason || null,
           pricing,
           override: overrideObj,
-          skuCount: curState.skus.length,
+          skuCount: curState.rows_store ? curState.product_count || 0 : curState.skus.length,
           staff: initialStaff,
         });
         const reconciledStaff = await reconcileStaffForEntitlementsEdge(env.DB, uid, updatedEnt, initialStaff);
@@ -17513,7 +17589,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             const paidUntil = state.subscription_paid_until || null;
             hydratedStatesByUid.set(uid, { state, pausedStaffCount: staffCounts.pausedStaffCount });
             snapByUid.set(uid, {
-              sku_count: state.skus.length,
+              sku_count: state.rows_store ? state.product_count || 0 : state.skus.length,
               staff_count: staffCounts.staffCount,
               manager_count: staffCounts.managerCount,
               paid_until: paidUntil,
@@ -17523,7 +17599,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
                 'INSERT OR REPLACE INTO vendor_quota_snapshot (uid, sku_count, staff_count, manager_count, paid_until, updated_at) VALUES (?, ?, ?, ?, ?, ?)'
               ).bind(
                 uid,
-                state.skus.length,
+                state.rows_store ? state.product_count || 0 : state.skus.length,
                 staffCounts.staffCount,
                 staffCounts.managerCount,
                 paidUntil,
@@ -17764,7 +17840,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           : todayIso(env).slice(0, 7);
 
         const [state, entitlements] = await Promise.all([
-          loadVendorState(env.DB, user.uid),
+          loadVendorStateForReport(env.DB, user.uid),
           computeVendorEntitlementsEdge(env.DB, user),
         ]);
         const prof = parseVendorProfile(user.vendor_profile);

@@ -209,6 +209,9 @@ async function resolveWorkerLicenseSecret(env: Env): Promise<string> {
 
 export interface LegacyVendorStateSnapshot {
   skus?: unknown[];
+  /** Set when products live in their own table; the list above is then empty. */
+  rows_store?: boolean;
+  product_count?: number;
   license?: SignedOfflineLicense | null;
   subscription_tier?: SubscriptionTierId;
   subscription_billing?: 'monthly' | 'annual';
@@ -218,6 +221,11 @@ export interface LegacyVendorStateSnapshot {
   etims_expires_at?: string | null;
   etims_source?: EtimsBillingSource;
   etims_override_reason?: string | null;
+}
+
+function legacyProductCount(state: Partial<LegacyVendorStateSnapshot> | null | undefined): number {
+  if (state?.rows_store) return Number(state.product_count) || 0;
+  return Array.isArray(state?.skus) ? state!.skus!.length : 0;
 }
 
 function parseLegacyStateDoc(payload: string | null | undefined): Partial<LegacyVendorStateSnapshot> | null {
@@ -356,7 +364,7 @@ export async function refreshBusinessUsageMeters(
     ]);
 
   const legacyState = parseLegacyStateDoc(stateRow?.payload);
-  const legacySkuLen = Array.isArray(legacyState?.skus) ? legacyState!.skus!.length : 0;
+  const legacySkuLen = legacyProductCount(legacyState);
   const skusUsed = Math.max(Number(skuCountRow?.cnt || 0), legacySkuLen);
   const branchesUsed = Math.max(1, Number(branchCountRow?.cnt || 0));
   const terminalsUsed = Math.max(1, Number(termCountRow?.cnt || 0));
@@ -530,7 +538,7 @@ export async function evaluateBusinessEntitlementsFromWorker(
     branch_id: 'main',
     skus_used: Math.max(
       Number(quotaRow?.sku_count || 0),
-      Array.isArray(legacyState?.skus) ? legacyState!.skus!.length : 0
+      legacyProductCount(legacyState)
     ),
     branches_used: 1,
     terminals_used: 1,

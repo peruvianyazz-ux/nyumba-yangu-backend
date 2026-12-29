@@ -160,6 +160,8 @@ export interface SaleCommit {
   /** Saved in the same transaction as the sale, and refused if it moved since the read. */
   record?: { payload: string; expected: string; next: string };
   stamp?: string;
+  /** The business's change number for this save, so devices can ask for what is newer. */
+  seq?: number;
 }
 
 const STALE = 'biz_sale_stale';
@@ -222,6 +224,14 @@ export async function commitSale(db: Db, businessId: string, commit: SaleCommit)
     ...updated.map((line) => [line.product.id, line.rev]),
     ...removed.map((line) => [line.id, line.rev]),
   ];
+  const seq = commit.seq || 0;
+  const tombstones = (kind: 'p' | 's', ids: string[]) =>
+    db
+      .prepare(
+        `INSERT INTO biz_deleted (business_id, kind, id, changed) SELECT ?, ?, value, ? FROM json_each(?) WHERE true
+         ON CONFLICT (business_id, kind, id) DO UPDATE SET changed = excluded.changed`
+      )
+      .bind(businessId, kind, seq, JSON.stringify(ids));
   const productRow = (sku: VendorSku) => [
     sku.id,
     sku.sku_code,
@@ -256,18 +266,19 @@ export async function commitSale(db: Db, businessId: string, commit: SaleCommit)
     statements.push(
       db
         .prepare(
-          `UPDATE biz_products SET stock = json_extract(e.value, '$[2]'), rev = biz_products.rev + 1,
+          `UPDATE biz_products SET stock = json_extract(e.value, '$[2]'), rev = biz_products.rev + 1, changed = ?,
              doc = json_set(biz_products.doc, '$.updated', coalesce(?, json_extract(biz_products.doc, '$.updated')))
            FROM json_each(?) AS e
            WHERE biz_products.business_id = ? AND biz_products.id = json_extract(e.value, '$[0]')`
         )
-        .bind(commit.stamp ?? null, expected, businessId)
+        .bind(seq, commit.stamp ?? null, expected, businessId)
     );
   }
   if (commit.replace) {
     statements.push(
       db.prepare('DELETE FROM biz_products WHERE business_id = ?').bind(businessId),
-      db.prepare('DELETE FROM biz_sales WHERE business_id = ?').bind(businessId)
+      db.prepare('DELETE FROM biz_sales WHERE business_id = ?').bind(businessId),
+      db.prepare('DELETE FROM biz_deleted WHERE business_id = ?').bind(businessId)
     );
   }
   // Removals first, so a freed code can be given to another product in the same save.
@@ -275,7 +286,8 @@ export async function commitSale(db: Db, businessId: string, commit: SaleCommit)
     statements.push(
       db
         .prepare('DELETE FROM biz_products WHERE business_id = ? AND id IN (SELECT value FROM json_each(?))')
-        .bind(businessId, JSON.stringify(removed.map((line) => line.id)))
+        .bind(businessId, JSON.stringify(removed.map((line) => line.id))),
+      tombstones('p', removed.map((line) => line.id))
     );
   }
   if (updated.length > 0) {
@@ -284,37 +296,37 @@ export async function commitSale(db: Db, businessId: string, commit: SaleCommit)
         .prepare(
           `UPDATE biz_products SET sku_code = json_extract(e.value, '$[1]'), name_key = json_extract(e.value, '$[2]'),
              stock = json_extract(e.value, '$[3]'), doc = json_extract(e.value, '$[4]'), rev = biz_products.rev + 1,
-             barcode_key = json_extract(e.value, '$[5]'), prev_code_key = json_extract(e.value, '$[6]')
+             barcode_key = json_extract(e.value, '$[5]'), prev_code_key = json_extract(e.value, '$[6]'), changed = ?
            FROM json_each(?) AS e
            WHERE biz_products.business_id = ? AND biz_products.id = json_extract(e.value, '$[0]')`
         )
-        .bind(JSON.stringify(updated.map((line) => productRow(line.product))), businessId)
+        .bind(seq, JSON.stringify(updated.map((line) => productRow(line.product))), businessId)
     );
   }
   for (const chunk of jsonChunks((commit.newProducts || []).map(productRow))) {
     statements.push(
       db
         .prepare(
-          `INSERT INTO biz_products (business_id, id, sku_code, name_key, stock, doc, barcode_key, prev_code_key)
+          `INSERT INTO biz_products (business_id, id, sku_code, name_key, stock, doc, barcode_key, prev_code_key, changed)
            SELECT ?, json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]'),
                   json_extract(value, '$[3]'), json_extract(value, '$[4]'), json_extract(value, '$[5]'),
-                  json_extract(value, '$[6]')
+                  json_extract(value, '$[6]'), ?
            FROM json_each(?)`
         )
-        .bind(businessId, chunk)
+        .bind(businessId, seq, chunk)
     );
   }
   for (const chunk of jsonChunks(commit.sales.map(saleRow))) {
     statements.push(
       db
         .prepare(
-          `INSERT INTO biz_sales (business_id, id, receipt_id, sale_uuid, payment_ref, c2b_ref, shift_id, repaid_on, doc, credit_of)
+          `INSERT INTO biz_sales (business_id, id, receipt_id, sale_uuid, payment_ref, c2b_ref, shift_id, repaid_on, doc, credit_of, changed)
            SELECT ?, json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]'),
                   json_extract(value, '$[3]'), json_extract(value, '$[4]'), json_extract(value, '$[5]'),
-                  json_extract(value, '$[6]'), json_extract(value, '$[7]'), json_extract(value, '$[8]')
+                  json_extract(value, '$[6]'), json_extract(value, '$[7]'), json_extract(value, '$[8]'), ?
            FROM json_each(?)`
         )
-        .bind(businessId, chunk)
+        .bind(businessId, seq, chunk)
     );
   }
   if (commit.updatedSales?.length) {
@@ -324,18 +336,19 @@ export async function commitSale(db: Db, businessId: string, commit: SaleCommit)
           `UPDATE biz_sales SET receipt_id = json_extract(e.value, '$[1]'), sale_uuid = json_extract(e.value, '$[2]'),
              payment_ref = json_extract(e.value, '$[3]'), c2b_ref = json_extract(e.value, '$[4]'),
              shift_id = json_extract(e.value, '$[5]'), repaid_on = json_extract(e.value, '$[6]'),
-             doc = json_extract(e.value, '$[7]'), credit_of = json_extract(e.value, '$[8]')
+             doc = json_extract(e.value, '$[7]'), credit_of = json_extract(e.value, '$[8]'), changed = ?
            FROM json_each(?) AS e
            WHERE biz_sales.business_id = ? AND biz_sales.id = json_extract(e.value, '$[0]')`
         )
-        .bind(JSON.stringify(commit.updatedSales.map(saleRow)), businessId)
+        .bind(seq, JSON.stringify(commit.updatedSales.map(saleRow)), businessId)
     );
   }
   if (commit.removedSaleIds?.length) {
     statements.push(
       db
         .prepare('DELETE FROM biz_sales WHERE business_id = ? AND id IN (SELECT value FROM json_each(?))')
-        .bind(businessId, JSON.stringify(commit.removedSaleIds))
+        .bind(businessId, JSON.stringify(commit.removedSaleIds)),
+      tombstones('s', commit.removedSaleIds)
     );
   }
   if (record) {
@@ -352,4 +365,65 @@ export async function commitSale(db: Db, businessId: string, commit: SaleCommit)
     if (/malformed JSON/i.test(err instanceof Error ? err.message : String(err))) return 'stale';
     throw err;
   }
+}
+
+export const PRODUCT_PAGE = 1000;
+/** A device keeps this many of the latest sale lines, as many as the single record holds. */
+export const SALE_PAGE = 2000;
+const DELETED_PAGE = 1000;
+
+export interface RowCursors {
+  p: [number, string];
+  /** Absent on a device's first read, which takes only the latest sales. */
+  s: [number, string] | null;
+  d: [number, string, string];
+}
+
+/** Rows changed since the cursors, oldest change first. Each query reads only what it returns. */
+export async function readRowChanges(db: Db, businessId: string, cursors: RowCursors) {
+  const sales = cursors.s
+    ? db
+        .prepare(
+          'SELECT id, doc, changed FROM biz_sales WHERE business_id = ? AND (changed, id) > (?, ?) ORDER BY changed, id LIMIT ?'
+        )
+        .bind(businessId, ...cursors.s, SALE_PAGE)
+    : db
+        .prepare('SELECT id, doc, changed FROM biz_sales WHERE business_id = ? ORDER BY changed DESC, id DESC LIMIT ?')
+        .bind(businessId, SALE_PAGE);
+  const results = await runBatch(db, [
+    db
+      .prepare(
+        'SELECT id, sku_code, stock, doc, changed FROM biz_products WHERE business_id = ? AND (changed, id) > (?, ?) ORDER BY changed, id LIMIT ?'
+      )
+      .bind(businessId, ...cursors.p, PRODUCT_PAGE),
+    sales,
+    db
+      .prepare(
+        'SELECT kind, id, changed FROM biz_deleted WHERE business_id = ? AND (changed, kind, id) > (?, ?, ?) ORDER BY changed, kind, id LIMIT ?'
+      )
+      .bind(businessId, ...cursors.d, DELETED_PAGE),
+  ]);
+  const products = (results[0]?.results || []) as unknown as Array<ProductRow & { changed: number }>;
+  const saleRows = (results[1]?.results || []) as unknown as Array<{ id: string; doc: string; changed: number }>;
+  const deleted = (results[2]?.results || []) as unknown as Array<{ kind: 'p' | 's'; id: string; changed: number }>;
+  const lastProduct = products[products.length - 1];
+  const lastSale = cursors.s ? saleRows[saleRows.length - 1] : undefined;
+  const lastDeleted = deleted[deleted.length - 1];
+  return {
+    products: products.map((row) => ({
+      changed: row.changed,
+      row: { ...(JSON.parse(row.doc) as VendorSku), id: row.id, sku_code: row.sku_code, units_remaining: row.stock },
+    })),
+    sales: saleRows.map((row) => ({ changed: row.changed, row: JSON.parse(row.doc) as VendorSale })),
+    deleted,
+    next: {
+      p: (lastProduct ? [lastProduct.changed, lastProduct.id] : cursors.p) as [number, string],
+      s: (lastSale ? [lastSale.changed, lastSale.id] : cursors.s) as [number, string] | null,
+      d: (lastDeleted ? [lastDeleted.changed, lastDeleted.kind, lastDeleted.id] : cursors.d) as [number, string, string],
+    },
+    more:
+      products.length === PRODUCT_PAGE ||
+      deleted.length === DELETED_PAGE ||
+      (Boolean(cursors.s) && saleRows.length === SALE_PAGE),
+  };
 }

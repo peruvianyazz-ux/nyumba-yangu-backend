@@ -20,6 +20,7 @@ import {
 import { BUSINESS_VERTICALS } from '../src/shared/businessVerticals.ts';
 import { decodeZ, encodeZ } from '../src/lib/compress.ts';
 import workerApp from '../worker/index.ts';
+import { syncRows, type RowPage, type RowsMarker } from '../src/lib/rowSync.ts';
 
 class MemoryKvClient implements KvClient {
   isRemote = false;
@@ -980,6 +981,83 @@ test('a row-store business checks out without loading or returning its catalogue
     });
     assert.deepEqual([goodsIn.delta, stock('bulk_102')], [true, 8]);
     assert.deepEqual([state().skus.length, state().sales.length, state().rows_store], [0, 0, true]);
+  } finally {
+    sqlite.close();
+  }
+});
+
+test('a device reads a row-store catalogue once, then only what changed', async () => {
+  const { sqlite, env } = createMigratedWorkerEnv();
+  try {
+    const uid = 'sync_vendor';
+    seedWorkerVendor(sqlite, { uid, username: 'syncvendor', token: 'sync_token' });
+    moveToRowStore(sqlite, uid, 2300);
+    const send = async (method: string, path: string, body?: unknown) => {
+      const response = await workerApp.fetch(
+        new Request(`https://maze.test${path}`, {
+          method,
+          headers: { 'content-type': 'application/json', authorization: 'Bearer sync_token' },
+          ...(body ? { body: JSON.stringify(body) } : {}),
+        }),
+        env
+      );
+      const json = (await response.json()) as Record<string, any>;
+      assert.equal(response.status, 200, `${path} ${JSON.stringify(json)}`);
+      return json;
+    };
+    let pages: RowPage[] = [];
+    const refresh = async () => {
+      const state = await send('GET', '/api/business/state');
+      assert.deepEqual([state.skus, state.sales], [[], []]);
+      pages = [];
+      return syncRows(state.rows as RowsMarker, async (position) => {
+        const query = new URLSearchParams({ p: JSON.stringify(position.p), d: JSON.stringify(position.d) });
+        if (position.s) query.set('s', JSON.stringify(position.s));
+        const page = (await send('GET', `/api/business/rows?${query}`)) as unknown as RowPage;
+        pages.push(page);
+        return page;
+      });
+    };
+    const first = `sku_${uid}_1`;
+
+    const full = await refresh();
+    const total = full.skus.length;
+    assert.ok(total > 2300);
+    assert.equal(pages.length, 3);
+
+    // Nothing changed, so nothing is asked for.
+    assert.equal((await refresh()).skus.length, total);
+    assert.equal(pages.length, 0);
+
+    const sold = await send('POST', '/api/business/sales', {
+      items: [{ sku_id: first, qty: 1, payment_method: 'cash', sale_uuid: 'y1', receipt_id: 'r_y1' }],
+    });
+    const afterSale = await refresh();
+    assert.deepEqual(pages.map((page) => [page.products.length, page.sales.length]), [[1, 1]]);
+    assert.equal(afterSale.skus.find((sku) => sku.id === first)!.units_remaining, 39);
+    assert.equal(afterSale.sales[0]!.id, sold.sales[0].id);
+
+    await send('POST', '/api/business/sales/manage', { action: 'delete', id: sold.sales[0].id });
+    await send('POST', '/api/business/skus/bulk', { upserts: [], delete_ids: ['bulk_7'] });
+    const afterRemoval = await refresh();
+    assert.equal(afterRemoval.sales.length, full.sales.length);
+    assert.equal(afterRemoval.skus.length, total - 1);
+    assert.ok(!afterRemoval.skus.some((sku) => sku.id === 'bulk_7'));
+
+    // Saving the shop profile rebuilds listings from the rows, not from the empty record.
+    const listings = () =>
+      (sqlite.prepare('SELECT COUNT(*) AS n FROM vendor_listings WHERE vendor_uid = ?').get(uid) as { n: number }).n;
+    await send('POST', '/api/profile/settings', {
+      msg_visible: true,
+      vendor_profile: {
+        shop_name: 'syncvendor Mart',
+        county: 'Nairobi',
+        town: 'Westlands',
+        exact_location: 'Parklands Rd',
+        business_type: 'Shopping',
+      },
+    });
+    assert.ok(listings() > 0, 'listings were dropped');
   } finally {
     sqlite.close();
   }

@@ -1081,3 +1081,11 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Off: move is refused unless ROW_STORE_MOVES=on. Leave it unset until the screens read the row store.
 - Files: worker/modules/rowStore/{move,salesStore}.ts, worker/index.ts, tests.
 - Open: screens and reports not converted; undo is refused above about 1.9 MB; real D1 limits and timing NOT RUN.
+
+## Row storage, step 6: screens and reports (30 Dec 2026, branch feat/rows-screens)
+- Done: a rows_store business's screens now get products and sales through GET /api/business/rows. The device keeps a copy (IndexedDB), reads everything once and then only what changed; nothing is read when nothing changed. The copy is cleared on sign-out. Screens, reports and offline selling work from the full product list, as before. This replaces the earlier plan of loading product pages.
+- Also fixed: saving profile settings would have removed a rows_store business's marketplace listings; Z report, ERP summary, SKU counts and limits read an empty list.
+- Sales kept on a device and used by server reports: the latest 2000 lines, the same as the single record.
+- Cost: each changed product or sale row now writes one extra index row.
+- Files: migrations/0122_row_store_change_tracking.sql, worker/index.ts, worker/modules/rowStore/{move,salesStore}.ts, worker/modules/warehouse/blobStock.ts, worker/modules/entitlements/service.ts, src/lib/{rowSync,api,businessStore}.ts, tests.
+- Open: ROW_STORE_MOVES still unset; browser and IndexedDB check NOT RUN (tests use the in-memory copy); real D1 NOT RUN; marketplace checkout has no rows-mode test.
