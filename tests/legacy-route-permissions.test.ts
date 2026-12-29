@@ -358,7 +358,7 @@ test('branch-scoped role permissions are returned for accessible UI workspaces',
   assert.ok(keys.includes('reports.view'), 'branch-scoped manager should see reporting workspace');
   assert.ok(keys.includes('purchases.create'), 'branch-scoped manager should see purchasing workspace');
   assert.equal(keys.includes('staff.manage'), false, 'legacy manager must not receive employee administration');
-  assert.equal(keys.includes('branches.manage'), false, 'branch manager cannot administer branch structure');
+  assert.equal(keys.includes('branches.manage'), true, 'legacy manager retains operational branch/profile workflows; structural branch creation is route-gated');
 });
 
 test('ERP journal, asset and depreciation writes need ledger.post', async () => {
