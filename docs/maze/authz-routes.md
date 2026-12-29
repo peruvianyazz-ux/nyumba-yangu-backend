@@ -4,8 +4,8 @@ Generated from `worker/modules/_shared/routePolicies.ts` on 2026-12-17.
 
 Two layers are tracked separately:
 
-- **Gateway** (`authorizeRoute`, the single entry point in `ModuleRouter.handle`): permission, tenant and branch scope are enforced from the server-side session before any handler runs. Every route below is exercised by `tests/wp04b-route-matrix.test.ts` (same-tenant allow, cross-tenant deny via query/body/`*`, cross-branch deny for branch-restricted staff with a positive control, anonymous deny, unsigned `x-staff-*` deny).
-- **Resource level** (handler SQL: direct IDs, nested rows, exports, related records through the tenant repository). Each business/session route is mapped to a handler-level regression test; the final column records the resource-level verification batch and the header below records the latest full-CI result.
+- **Gateway** (`authorizeRoute`, the single entry point in `ModuleRouter.handle`): validates the signed session and tenant for every protected route. For `branchScope: "none"`, `"branch"` and `"consolidated"`, it also enforces the declared permission before the handler. For `branchScope: "resource"`, it validates the tenant and any supplied branch ID, but deliberately defers permission evaluation because the branch is stored on the resource identified by the route.
+- **Resource level** (handler SQL: direct IDs, nested rows, exports, related records through the tenant repository). A resource-scoped handler must first enforce role clearance, load the tenant-owned record, authorize `policy.permission` against that record's stored branch, and only then return sensitive data, replay idempotency results or mutate it. The two payroll decision routes use this pattern; their branch authorization is covered by `tests/task-04b-payroll-business.test.ts`, while the route matrix continues to test their gateway session and tenant boundaries.
 
 Client-supplied `x-staff-id` / `x-staff-role` are no longer an identity source in `worker/modules/_shared/guards.ts` or `server.ts`.
 
