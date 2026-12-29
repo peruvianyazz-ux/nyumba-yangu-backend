@@ -10,6 +10,10 @@ export interface RoutePolicy {
   permission?: CanonicalPermissionKey;
   anyPermission?: readonly CanonicalPermissionKey[];
   allPermissions?: readonly CanonicalPermissionKey[];
+  /**
+   * `resource` means the handler must authorize the stored resource branch using
+   * `permission` before returning data, replaying idempotency, or mutating.
+   */
   branchScope?: RouteBranchScope;
   allowStarBranch?: boolean;
   altAuth?: RouteAltAuthKind;
