@@ -136,7 +136,7 @@ function seedScopedStaff(
     businessId: string;
     staffId: string;
     name: string;
-    role: 'cashier' | 'manager' | 'accountant' | 'auditor';
+    role: 'cashier' | 'manager' | 'accountant' | 'auditor' | 'hr_manager';
     scopeType: 'business' | 'branch';
     scopeId: string;
   }
