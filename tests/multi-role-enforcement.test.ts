@@ -11,6 +11,8 @@ const NOW = new Date('2026-12-21T10:00:00Z');
 const BR1 = { scopeType: 'branch' as const, scopeId: 'br_1' };
 const BR2 = { scopeType: 'branch' as const, scopeId: 'br_2' };
 const BUSINESS = { scopeType: 'business' as const, scopeId: 'biz_1' };
+const ENTITY1 = { scopeType: 'entity' as const, scopeId: 'ent_1' };
+const ENTITY2 = { scopeType: 'entity' as const, scopeId: 'ent_2' };
 
 function grant(
   assignmentId: string,
@@ -71,6 +73,24 @@ test('a conflict across a wide scope overlaps every branch and is refused', () =
   const existing = [grant('a1', 'procurement', ['purchase.po_create'], BR1)];
   const candidate = grant('a2', 'stock_controller', ['stock.receive_goods'], BUSINESS);
   assert.equal(checkCandidateAssignment({ existing, candidate, licences: [], now: NOW }).ok, false);
+});
+
+test('entity and its branch overlap for separation-of-duty checks', () => {
+  const branchEntities = { br_1: 'ent_1', br_2: 'ent_2' };
+  assert.equal(scopesOverlap(ENTITY1, BR1, branchEntities), true);
+  assert.equal(scopesOverlap(BR1, ENTITY1, branchEntities), true);
+  assert.equal(scopesOverlap(ENTITY1, BR2, branchEntities), false);
+  assert.equal(scopesOverlap(ENTITY1, BR1), true, 'unknown entity mapping must fail closed');
+
+  const existing = [grant('a1', 'procurement', ['purchase.po_create'], ENTITY1)];
+  const candidate = grant('a2', 'stock_controller', ['stock.receive_goods'], BR1);
+  assert.equal(checkCandidateAssignment({
+    existing, candidate, licences: [], branchLegalEntityMap: branchEntities, now: NOW,
+  }).ok, false);
+  const separateEntityCandidate = grant('a3', 'stock_controller', ['stock.receive_goods'], BR2);
+  assert.equal(checkCandidateAssignment({
+    existing, candidate: separateEntityCandidate, licences: [], branchLegalEntityMap: branchEntities, now: NOW,
+  }).ok, true);
 });
 
 test('roles in different branches do not conflict with each other', () => {
