@@ -233,9 +233,10 @@ test('effective permissions: owner holds the enforced keys, cashier does not', a
   }
   const cashier = await reqJson(env, { method: 'GET', path: '/api/v2/business/me/permissions', token: LP_TOKEN, staffId: 'stf_lp_cashier' });
   assert.equal(cashier.status, 200, JSON.stringify(cashier.json));
-  for (const k of ['settings.subscription', 'migration.read', 'migration.write', 'admin.catalog']) {
+  for (const k of ['migration.read', 'migration.write', 'admin.catalog']) {
     assert.equal(ownerKeys.includes(k), false, `business owner must not hold platform permission ${k}`);
   }
+  assert.equal(ownerKeys.includes('settings.subscription'), true, 'business owner retains web subscription checkout');
   const cashierKeys = cashier.json.permissions as string[];
   assert.ok(cashierKeys.includes('sales.create'));
   for (const k of ['settings.api_credentials', 'settings.subscription', 'staff.manage', 'till.variance_view']) {
