@@ -1388,7 +1388,7 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
   });
   assert.equal(empACbdRes.status, 201);
 
-  // Cross-tenant PK overwrite, foreign staff_id, foreign user_uid, cross-branch overwrite denied
+  // Cross-tenant PK overwrite is concealed as not found; the protected row remains unchanged.
   assert.equal(
     (
       await reqJson(env, {
@@ -1399,9 +1399,8 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
         body: { id: 'emp_b_1', branch_id: 'main', employee_code: 'HACK', full_name: 'Hacked' },
       })
     ).status,
-    403
+    404
   );
-  // Authorization is evaluated before the foreign employee ID; the protected row remains unchanged.
   assert.equal(
     (sqlite.prepare('SELECT full_name FROM hr_employees WHERE id = ?').get('emp_b_1') as { full_name: string }).full_name,
     'Beta Emp'
