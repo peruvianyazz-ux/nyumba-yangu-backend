@@ -672,14 +672,18 @@ test('TASK 04B-1 (Business Admin, Sync, Devices, Org/RBAC, Governance): all 22 r
     });
     assert.equal(hrUnit.status, 200);
 
-    const okUnit = await reqJson(env, {
+    const branchManagerUnitDenied = await reqJson(env, {
       method: 'POST',
       path: '/api/v2/business/org/units',
       token: tokA,
       staffId: 'stf_a_west',
       body: { unit_type: 'department', id: 'dep_a_west', branch_id: 'br_west', code: 'DEPW', name: 'West Dept' },
     });
-    assert.equal(okUnit.status, 200);
+    assert.equal(branchManagerUnitDenied.status, 403);
+    assert.equal(
+      sqlite.prepare("SELECT 1 FROM org_units WHERE id = 'dep_a_west'").get(),
+      undefined
+    );
 
     // Cross-tenant denied
     const xTenant = await reqJson(env, {
@@ -1494,8 +1498,7 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
   const ctrAWestRes = await reqJson(env, {
     method: 'POST',
     path: '/api/v2/payroll/contracts',
-    token: tokA,
-    staffId: 'stf_a_mgr', // mgr activates for West Emp (non-self)
+    token: tokA, // owner authorises the employment contract
     idempotencyKey: 'ctr-a-west',
     body: { employee_id: 'emp_a_west', branch_id: 'br_west', start_date: '2026-06-01', basic_salary_minor: 4_000_000, activate: true },
   });
