@@ -1,4 +1,4 @@
-import { isBranchBoundRole } from '../../../src/shared/orgRbac/assignableRoles.ts';
+import { canManageRole, isBranchBoundRole } from '../../../src/shared/orgRbac/assignableRoles.ts';
 import { makeJournalId } from '../../../src/shared/accounting/posting.ts';
 import {
   assertLeaveDecisionAllowed,
@@ -1252,6 +1252,9 @@ export const payrollModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
+      if (!canManageRole(ctx.role, 'cashier')) {
+        throw new GuardError(403, 'ROLE_ABOVE_CLEARANCE', 'Only the owner or authorised HR may decide employee pay changes.');
+      }
       const requestedBranch = resolveRequestedBranch(ctx, body.branch_id, 'staff.manage');
       const idempotencyKey = requireIdempotencyKey(request, body);
       const reqId = String(params.id || '').trim();
@@ -1650,6 +1653,9 @@ export const payrollModule: WorkerModule = {
       const ctx = await requireBusiness(request, env);
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
+      if (!canManageRole(ctx.role, 'cashier')) {
+        throw new GuardError(403, 'ROLE_ABOVE_CLEARANCE', 'Only the owner or authorised HR may decide employee leave requests.');
+      }
       const requestedBranch = resolveRequestedBranch(ctx, body.branch_id, 'staff.manage');
       const idempotencyKey = requireIdempotencyKey(request, body);
       const reqId = String(params.id || '').trim();
