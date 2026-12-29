@@ -394,3 +394,50 @@ test('a future-dated staff role grants nothing before its start', async () => {
   const res = await assign(env, { subject_uid: 'usr_chk4', subject_type: 'user', role_id: 'auditor', scope_type: 'branch', scope_id: 'br_west' });
   assert.equal(res.status, 403);
 });
+
+
+test('HR cannot assign the IT administrator role', async () => {
+  const { env } = setupTenant();
+  const res = await assign(env, {
+    subject_uid: 'usr_it_admin',
+    subject_type: 'user',
+    role_id: 'it_admin',
+    scope_type: 'business',
+    scope_id: 'biz_life_a',
+  });
+  assert.equal(res.status, 403);
+});
+
+test('role assignment idempotency replay still enforces role clearance', async () => {
+  const { sqlite, env } = setupTenant();
+  const body = {
+    subject_uid: 'usr_manager_replay',
+    subject_type: 'user',
+    role_id: 'manager',
+    scope_type: 'business',
+    scope_id: 'biz_life_a',
+  };
+  const created = await reqJson(env, {
+    method: 'POST',
+    path: ASSIGN_PATH,
+    token: 'tok_life_a',
+    body,
+    idempotencyKey: 'owner-manager-assignment',
+  });
+  assert.equal(created.status, 200);
+
+  const replay = await reqJson(env, {
+    method: 'POST',
+    path: ASSIGN_PATH,
+    token: 'tok_life_a',
+    staffId: 'stf_life_hr',
+    body,
+    idempotencyKey: 'owner-manager-assignment',
+  });
+  assert.equal(replay.status, 403);
+
+  const rows = sqlite
+    .prepare('SELECT role_id FROM role_assignments WHERE business_id = ? AND subject_uid = ?')
+    .all('biz_life_a', 'usr_manager_replay') as Array<{ role_id: string }>;
+  assert.deepEqual(rows.map((row) => row.role_id), ['manager']);
+});
