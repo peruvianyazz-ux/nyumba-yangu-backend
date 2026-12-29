@@ -228,11 +228,14 @@ test('effective permissions: owner holds the enforced keys, cashier does not', a
   const owner = await reqJson(env, { method: 'GET', path: '/api/v2/business/me/permissions', token: LP_TOKEN });
   assert.equal(owner.status, 200, JSON.stringify(owner.json));
   const ownerKeys = owner.json.permissions as string[];
-  for (const k of ['settings.api_credentials', 'settings.subscription', 'till.variance_view', 'group.consolidation_manage', 'staff.manage']) {
+  for (const k of ['settings.api_credentials', 'till.variance_view', 'group.consolidation_manage', 'staff.manage']) {
     assert.ok(ownerKeys.includes(k), `owner should hold ${k}`);
   }
   const cashier = await reqJson(env, { method: 'GET', path: '/api/v2/business/me/permissions', token: LP_TOKEN, staffId: 'stf_lp_cashier' });
   assert.equal(cashier.status, 200, JSON.stringify(cashier.json));
+  for (const k of ['settings.subscription', 'migration.read', 'migration.write', 'admin.catalog']) {
+    assert.equal(ownerKeys.includes(k), false, `business owner must not hold platform permission ${k}`);
+  }
   const cashierKeys = cashier.json.permissions as string[];
   assert.ok(cashierKeys.includes('sales.create'));
   for (const k of ['settings.api_credentials', 'settings.subscription', 'staff.manage', 'till.variance_view']) {
@@ -251,6 +254,14 @@ const SENSITIVE: Array<['GET' | 'POST', string, Record<string, unknown> | undefi
   ['POST', '/api/business/etims/test-connection', {}],
   ['POST', '/api/business/billing/etims-addon', {}],
 ];
+
+test('the business owner cannot read or execute platform migration operations', async () => {
+  const { env } = setup();
+  const status = await reqJson(env, { method: 'GET', path: '/api/v2/migration/status', token: LP_TOKEN });
+  assert.equal(status.status, 403, `migration status must be platform-only: ${JSON.stringify(status.json)}`);
+  const backfill = await reqJson(env, { method: 'POST', path: '/api/v2/migration/backfill', token: LP_TOKEN, body: {} });
+  assert.equal(backfill.status, 403, `migration backfill must be platform-only: ${JSON.stringify(backfill.json)}`);
+});
 
 test('a cashier is refused the sensitive legacy routes', async () => {
   const { env } = setup();
