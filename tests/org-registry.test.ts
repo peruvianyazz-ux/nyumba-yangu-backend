@@ -92,8 +92,8 @@ test('no role references an unknown permission and registry keys are unique', ()
   for (const c of DUTY_CONFLICTS) assert.ok(PERMISSION_KEYS.has(c.a) && PERMISSION_KEYS.has(c.b), `${c.a}/${c.b}`);
 });
 
-test('no non-owner role or vertical role combines conflicting duties', () => {
-  for (const r of CORE_ROLES.filter((x) => !x.soleAuthority)) assert.deepEqual(findConflicts(r.permissions), [], r.id);
+test('every core role, including the owner, and every vertical role has no conflicting duties', () => {
+  for (const r of CORE_ROLES) assert.deepEqual(findConflicts(r.permissions), [], r.id);
   for (const v of VERTICAL_PRESETS) for (const r of v.extraRoles) assert.deepEqual(findConflicts(r.permissions), [], `${v.id}/${r.id}`);
 });
 

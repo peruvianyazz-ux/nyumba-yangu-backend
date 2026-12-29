@@ -17,8 +17,6 @@ export interface CoreRole {
   /** Licence the holder must have recorded (verticals add more), or 'none'. */
   qualification: 'none' | string;
   delegationAllowed: boolean;
-  /** Sole authority roles are exempt from separation-of-duty checks. */
-  soleAuthority?: boolean;
   auditRequired: readonly string[];
   /** Scopes the business may choose when assigning this role; defaults to [scope]. */
   allowedScopes?: readonly DefaultScope[];
@@ -43,7 +41,7 @@ export const CORE_ROLES: readonly CoreRole[] = [
       'audit.view', 'audit.export'],
     restrictions: ['no platform administration', 'cannot bypass audit, separation-of-duty or licensing controls'], approvalLimitMinor: 'unlimited',
     auth: 'password_plus_step_up', qualification: 'none', delegationAllowed: true,
-    soleAuthority: true, auditRequired: ['settings.role_assign', 'settings.backup_export', 'finance.capex_approve'] },
+    auditRequired: ['settings.role_assign', 'settings.backup_export', 'finance.capex_approve'] },
   { id: 'it_admin', title: 'IT & Systems Administrator', parent: 'owner', scope: 'business', legacyRole: 'manager',
     permissions: ['sync.read', 'sync.write', 'devices.terminal_register', 'people.credential_reset'],
     restrictions: ['technical provisioning and authentication support only', 'no cost prices', 'no margins', 'no ledger writes', 'no financial approvals',

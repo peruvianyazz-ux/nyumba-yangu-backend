@@ -958,7 +958,7 @@ test('Node HouseholdStore enforces callback verification, STK query confirmation
         category: 'Community & Charity',
         county: 'Nairobi',
         venue: 'Uhuru Gardens',
-        event_date: '2026-12-28',
+        event_date: new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10),
         phone: '0712345678',
       },
       'https://node.example.com'
