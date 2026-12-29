@@ -199,6 +199,13 @@ function seedStaff(
 
 const BASE = 'https://matrix.test';
 
+// These decisions resolve branch scope from the tenant-owned resource after lookup.
+// Their handlers enforce staff.manage before idempotency replay or mutation.
+const RESOURCE_SCOPED_DECISION_ROUTES = new Set([
+  'POST /api/v2/payroll/pay-changes/:id/decide',
+  'POST /api/v2/payroll/leave/requests/:id/decide',
+]);
+
 async function expectDenied(run: () => Promise<unknown>, status: number, label: string) {
   try {
     await run();
@@ -300,6 +307,15 @@ test('04B matrix: tenant routes allow the same-tenant owner, platform migration 
   assert.deepEqual(failures, [], `${failures.length} route(s) failed:\n${failures.slice(0, 25).join('\n')}`);
 });
 
+test('payroll decision gateway policies defer permission to resource-branch handlers', () => {
+  for (const key of RESOURCE_SCOPED_DECISION_ROUTES) {
+    const policy = ROUTE_POLICIES[key];
+    assert.equal(policy?.kind, 'business', `${key} remains a business route`);
+    assert.equal(policy?.branchScope, 'none', `${key} resolves branch from its stored resource`);
+    assert.equal(policy?.permission, undefined, `${key} must not demand business-wide permission before resource lookup`);
+  }
+});
+
 test('04B matrix: branch-restricted staff are denied other branches and consolidated scope on every business route', async () => {
   const { env, west } = await setup();
   const failures: string[] = [];
@@ -307,6 +323,13 @@ test('04B matrix: branch-restricted staff are denied other branches and consolid
   let deniedByPermissionOnly = 0;
   for (const { key, method, pattern } of entries('business')) {
     try {
+      if (RESOURCE_SCOPED_DECISION_ROUTES.has(key)) {
+        // The gateway cannot infer a record's branch from a decision ID. The handler
+        // must load the tenant-owned row, authorize its stored branch, then replay idempotency.
+        const xt = mk(method, pattern, '?business_id=biz_mx_b', west);
+        await expectDenied(() => authorizeRoute(xt.req, env, xt.route), 403, `${key} staff cross-tenant`);
+        continue;
+      }
       // Positive control: does this staff token reach the route on its own branch at all?
       const own = mk(method, pattern, '?branch_id=br_west', west);
       let reachable = true;
