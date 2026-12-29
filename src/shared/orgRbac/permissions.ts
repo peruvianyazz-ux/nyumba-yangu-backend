@@ -183,6 +183,8 @@ export const CANONICAL_ROLE_PERMISSIONS: Record<CanonicalRoleCode, readonly stri
     'inventory.adjust',
     'ledger.post',
     'reports.view',
+    // Retain legacy branch operations/profile workflows; structural branch administration is route-gated to owner/HR.
+    'branches.manage',
     'shifts.manage',
     'sync.read',
     'sync.write',
