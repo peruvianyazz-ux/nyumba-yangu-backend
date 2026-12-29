@@ -18,6 +18,7 @@ export interface BlobSku {
 }
 
 interface BlobDoc {
+  rows_store?: boolean;
   skus?: BlobSku[];
   stocktake_applied?: string[];
 }
@@ -50,17 +51,40 @@ async function readRow(db: Env['DB'], businessId: string): Promise<BlobRow | nul
     .first<BlobRow>();
 }
 
+async function bumpVendorRev(db: Env['DB']): Promise<void> {
+  await db
+    .prepare(
+      `INSERT INTO kv_store (k, v) VALUES ('vendor:rev', '1')
+       ON CONFLICT(k) DO UPDATE SET v = CAST(CAST(v AS INTEGER) + 1 AS TEXT)`
+    )
+    .run()
+    .catch(() => undefined);
+}
+
 /** Products from the document, or null when this count should use the normalized tables. */
 export async function loadBlobSkus(
   db: Env['DB'],
   businessId: string,
   branchId: string,
-  warehouseId: string
+  warehouseId: string,
+  skuIds: string[] = []
 ): Promise<BlobSku[] | null> {
   if (branchId !== 'main' || warehouseId !== 'default') return null;
   const row = await readRow(db, businessId);
   if (!row || row.state_mode === 'tables') return null;
-  return (decode(row.payload).skus || []).filter((sku) => sku && sku.id);
+  const doc = decode(row.payload);
+  if (doc.rows_store) {
+    // A count of named products reads those; a full count has to read them all.
+    const only = skuIds.length > 0;
+    const res = await db
+      .prepare(
+        `SELECT id, stock, doc FROM biz_products WHERE business_id = ?${only ? ' AND id IN (SELECT value FROM json_each(?))' : ''}`
+      )
+      .bind(businessId, ...(only ? [JSON.stringify(skuIds)] : []))
+      .all<{ id: string; stock: number; doc: string }>();
+    return (res.results || []).map((r) => ({ ...(JSON.parse(r.doc) as BlobSku), id: r.id, units_remaining: r.stock }));
+  }
+  return (doc.skus || []).filter((sku) => sku && sku.id);
 }
 
 /**
@@ -80,6 +104,40 @@ export async function applyStocktakeToBlob(
     if (!row) return;
     const doc = decode(row.payload);
     if (doc.stocktake_applied?.includes(sessionId)) return;
+    if (doc.rows_store) {
+      doc.stocktake_applied = [sessionId, ...(doc.stocktake_applied || [])].slice(0, 50);
+      if (!db.batch) throw new GuardError(503, 'BATCH_UNAVAILABLE', 'Stock counts need a database with batch support.');
+      const next = `${nowIso}_${sessionId.slice(-6)}`;
+      const changes = JSON.stringify(deltas.map((d) => [d.sku_id, d.qty_delta]));
+      // Both only apply if the record has not moved, so a repeat never counts twice.
+      const results = (await db.batch([
+        db
+          .prepare(
+            `UPDATE biz_products SET stock = max(0, round(biz_products.stock + json_extract(e.value, '$[1]'), 3)),
+               rev = biz_products.rev + 1
+             FROM json_each(?) AS e
+             WHERE biz_products.business_id = ? AND biz_products.id = json_extract(e.value, '$[0]')
+               AND EXISTS (SELECT 1 FROM vendor_states WHERE uid = ? AND updated = ?)`
+          )
+          .bind(changes, businessId, businessId, row.updated),
+        db
+          .prepare('UPDATE vendor_states SET payload = ?, updated = ? WHERE uid = ? AND updated = ?')
+          .bind(encode(doc), next, businessId, row.updated),
+      ])) as Array<{ meta?: { changes?: number } }>;
+      if (results[1]?.meta?.changes === 0) continue;
+      await db
+        .prepare(
+          `UPDATE vendor_listings SET units_remaining = p.stock, updated = ?
+           FROM biz_products AS p
+           WHERE p.business_id = ? AND p.id IN (SELECT value FROM json_each(?))
+             AND vendor_listings.id = p.business_id || ':' || p.id AND vendor_listings.vendor_uid = p.business_id`
+        )
+        .bind(nowIso, businessId, JSON.stringify(deltas.map((d) => d.sku_id)))
+        .run()
+        .catch(() => undefined);
+      await bumpVendorRev(db);
+      return;
+    }
     const changed: BlobSku[] = [];
     for (const sku of doc.skus || []) {
       const delta = bySku.get(sku.id);
@@ -103,13 +161,7 @@ export async function applyStocktakeToBlob(
         .run()
         .catch(() => undefined);
     }
-    await db
-      .prepare(
-        `INSERT INTO kv_store (k, v) VALUES ('vendor:rev', '1')
-         ON CONFLICT(k) DO UPDATE SET v = CAST(CAST(v AS INTEGER) + 1 AS TEXT)`
-      )
-      .run()
-      .catch(() => undefined);
+    await bumpVendorRev(db);
     return;
   }
   throw new GuardError(409, 'STORE_BUSY', 'The store is saving another change. Please post again.');
