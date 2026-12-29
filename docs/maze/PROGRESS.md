@@ -1039,3 +1039,9 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Files: worker/index.ts, src/lib/api.ts, src/App.tsx, src/components/BusinessApp.tsx, tests/a3-signin-session.test.ts.
 - Correction: the earlier "caller can omit staff headers and act as owner" item does not apply to company sign-in sessions; a new test shows a locked counter is refused without the token.
 - Open: admin accounts still get full sessions with no staff token; server.ts was not changed; browser check NOT RUN.
+
+## One product-code rule for every business type (29 Dec 2026, branch feat/unified-product-codes)
+- Done: codes are <business type prefix>-001, unique per business (SKU, SRV, MNU, FRM, ...). Listed products with app-made, wrong-prefix or repeated codes are renumbered when the business next loads; typed unique codes are kept; barcodes unchanged; the old code is kept so till files still match.
+- Files: src/shared/productCodes.ts, worker/index.ts, src/components/BusinessApp.tsx, src/shared/types.ts, migrations/0114_refresh_state_for_product_codes.sql, tests.
+- Results: lint PASS; full npm test run once, its two failures fixed and re-run PASS; browser check NOT RUN.
+- Open: server.ts (local dev) and the opt-in V2 offline sync path (VITE_BUSINESS_SYNC_V2, off by default) do not apply the rule; past receipts keep the code they were recorded with.

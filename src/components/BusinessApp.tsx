@@ -1,4 +1,5 @@
 import { MazeSelect } from './MazeSelect.tsx';
+import { nextProductCode } from '../shared/productCodes.ts';
 import { shouldLockToCounter } from './business/roleSignInModel.ts';
 import { PasswordInput } from './ui/PasswordInput.tsx';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -2323,15 +2324,18 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   };
 
   // Bulk SKU Editor handlers
+  /** The next free code for this business type, counting saved products and unsaved rows. */
+  const newProductCode = (drafts: { sku_code: string }[]) =>
+    nextProductCode(vertical.id, [...skus, ...drafts].map((s) => s.sku_code));
+
   const handleAddSkuRow = () => {
-    const codePrefix = vertical.fields.codePlaceholder.split('-')[0] || 'SKU';
     const etimsDef = getEtimsVerticalDefaults(vertical.id);
     const newId = `new_${makeLocalId()}`;
     setSkuDrafts((prev) => [
       {
         id: newId,
         isNew: true,
-        sku_code: `${codePrefix}-${String(prev.length + 1).padStart(3, '0')}`,
+        sku_code: newProductCode(prev),
         barcode: '',
         name: '',
         brand: '',
@@ -2435,7 +2439,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       const parsedBuffer = Number(d.stock_safety_buffer);
       return {
         ...(d.isNew ? {} : { id: d.id }),
-        sku_code: d.sku_code.trim() || cleanName.slice(0, 8).toUpperCase(),
+        sku_code: d.sku_code.trim() || newProductCode(skuDrafts),
         barcode: d.barcode.trim(),
         name: cleanName,
         brand: cleanBrand,
@@ -2760,7 +2764,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
             ).taxTyCd;
         return {
           ...(existing ? { id: existing.id } : {}),
-          sku_code: row.sku_code || existing?.sku_code || row.name.slice(0, 8).toUpperCase(),
+          sku_code: row.sku_code || existing?.sku_code || '',
           barcode: row.barcode || existing?.barcode || '',
           name: row.name,
           brand: row.brand || existing?.brand || '',
@@ -3629,14 +3633,13 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       return;
     }
     if (action.kind === 'quick_sku') {
-      const codePrefix = vertical.fields.codePlaceholder.split('-')[0] || 'SKU';
       const etimsDef = getEtimsVerticalDefaults(action.prefill?.category || vertical.id);
       const newId = `new_${makeLocalId()}`;
       setSkuDrafts((prev) => [
         {
           id: newId,
           isNew: true,
-          sku_code: `${codePrefix}-${String(prev.length + 1).padStart(3, '0')}`,
+          sku_code: newProductCode(prev),
           barcode: '',
           name: '',
           brand: '',
@@ -3902,7 +3905,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         session.token,
         [
           {
-            sku_code: `RTE-${String(skus.length + 1).padStart(3, '0')}`,
+            sku_code: newProductCode(skuDrafts),
             barcode: '',
             name: routeCorridor,
             brand: saccoName,
@@ -4237,7 +4240,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
           {
             id: `new_${makeLocalId()}`,
             isNew: true,
-            sku_code: `SKU-${String(prev.length + 1).padStart(3, '0')}`,
+            sku_code: newProductCode(prev),
             barcode: clean,
             name: canonical.name,
             brand: canonical.brand,
@@ -4348,7 +4351,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
           {
             id: `new_${makeLocalId()}`,
             isNew: true,
-            sku_code: `SKU-${String(prev.length + 1).padStart(3, '0')}`,
+            sku_code: newProductCode(prev),
             barcode: clean,
             name: canonical.name,
             brand: canonical.brand,
@@ -13318,7 +13321,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                               onChange={(e) => setScanInput(e.target.value)}
                               placeholder={
                                 vertical.fields.showBarcode
-                                  ? 'Scan barcode, type SKU reference code (e.g. SKU-001) or item name to queue in cart...'
+                                  ? `Scan barcode, type ${vertical.fields.codeLabel} (e.g. ${vertical.fields.codePlaceholder}) or item name to queue in cart...`
                                   : `Type ${vertical.fields.codeLabel} or ${vertical.fields.nameLabel.toLowerCase()} & press Enter to queue...`
                               }
                               className="w-full rounded-[9px] border border-[#CBD5E1] bg-white pl-9 pr-3 py-2 text-sm min-h-[42px] focus:outline-none focus:border-[#0F5132]"
@@ -20048,7 +20051,7 @@ Headers:
 Body:
 {
   "events": [
-    { "event_id": "till-9012", "type": "sale", "sku_code": "SKU-001", "qty": 2, "unit_price": 150 }
+    { "event_id": "till-9012", "type": "sale", "sku_code": "${vertical.fields.codePlaceholder}", "qty": 2, "unit_price": 150 }
   ]
 }`}
               </pre>
@@ -20081,7 +20084,7 @@ Body:
                 rows={3}
                 value={csvText}
                 onChange={(e) => setCsvText(e.target.value)}
-                placeholder={'event_id,type,sku_code,qty,unit_price\nevt-101,sale,SKU-001,2,150'}
+                placeholder={`event_id,type,sku_code,qty,unit_price\nevt-101,sale,${vertical.fields.codePlaceholder},2,150`}
                 className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-mono"
               />
               <button

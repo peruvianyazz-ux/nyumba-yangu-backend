@@ -229,7 +229,7 @@ test('1. POST /api/business/skus/bulk batches normalized vendor_skus updates via
     const id = `sku_b_${i}`;
     initialSkus.push({
       id,
-      sku_code: `SKU-${i}`,
+      sku_code: `WHS-${i}`,
       name: `Bulk Product ${i}`,
       category: 'Staples',
       unit: 'unit',
@@ -251,7 +251,7 @@ test('1. POST /api/business/skus/bulk batches normalized vendor_skus updates via
           cost_price_minor, sell_price_minor, reorder_level, published, rev, updated_at
         ) VALUES (?, ?, 'main', ?, ?, 'Staples', 'unit', 5000, 10000, 5, 1, 1, ?)`
       )
-      .run(uid, `sku_b_${i}`, `SKU-${i}`, `Bulk Product ${i}`, nowIso);
+      .run(uid, `sku_b_${i}`, `WHS-${i}`, `Bulk Product ${i}`, nowIso);
   }
 
   recorder.clear();

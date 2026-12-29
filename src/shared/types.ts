@@ -383,6 +383,7 @@ export interface VendorProfile {
 export interface VendorSku {
   id: string;
   sku_code: string;
+  previous_code?: string;
   barcode?: string;
   name: string;
   brand?: string;
