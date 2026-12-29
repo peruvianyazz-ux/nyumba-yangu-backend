@@ -26,7 +26,7 @@ import {
   X,
 } from 'lucide-react';
 import { AccountAndHelpModal } from './components/AccountAndHelpModal.tsx';
-import { loadStaffRole } from './lib/staffSession.ts';
+import { setStaffToken, loadStaffRole } from './lib/staffSession.ts';
 import { AuthScreen } from './components/AuthScreen.tsx';
 import { CalendarView } from './components/CalendarView.tsx';
 import { GlobalSearchPalette } from './components/GlobalSearchPalette.tsx';
@@ -2592,6 +2592,7 @@ export default function App() {
             );
           }
           const res = await api.changePassword(session.token, curr, next, nextWrappedDekPw);
+          if (res.staff_token) setStaffToken(session.uid, res.staff_token);
           setSession((cur) =>
             cur
               ? {
@@ -2614,6 +2615,7 @@ export default function App() {
           if (s.has_local_password === false) {
             const pwRes = await api.changePassword(s.token, '', passphrase);
             activeToken = pwRes.token;
+            if (pwRes.staff_token) setStaffToken(s.uid, pwRes.staff_token);
           }
           const compact = stripStaticProducts(cacheRef.current.local);
           const cipher = await encryptVaultState(s.uid, 1, bundle.vaultDek, compact);

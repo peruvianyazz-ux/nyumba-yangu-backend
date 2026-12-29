@@ -589,7 +589,7 @@ export const api = {
     newPassword: string,
     wrappedDekPw?: string
   ) => {
-    const res = await requestJson<{ ok: boolean; token: string }>(
+    const res = await requestJson<{ ok: boolean; token: string; staff_token?: string }>(
       'POST',
       '/api/change-password',
       {
