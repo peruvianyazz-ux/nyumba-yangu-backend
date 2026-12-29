@@ -41,6 +41,7 @@ import {
   verifyStaffToken,
 } from './worker/modules/_shared/staffToken.ts';
 import { CANONICAL_ROLE_PERMISSIONS } from './src/shared/orgRbac/permissions.ts';
+import { canManageRole, isAssignableRole } from './src/shared/orgRbac/assignableRoles.ts';
 
 const MAX_USERNAME_LEN = 64;
 const MAX_PASSWORD_LEN = 200;
@@ -1601,8 +1602,32 @@ app.post(
   wrap(async (req, res) => {
     const { store, user, body } = await requireSession(req);
     const actingRole = await assertNodePermission(req, store, user, 'staff.manage');
-    if (body.role === 'owner' && actingRole && actingRole !== 'owner') {
-      throw new ApiError(403, 'Only Owners can assign the owner role.', 'PERMISSION_DENIED');
+    const actor = actingRole || 'owner';
+    const action = body.action === 'delete' ? 'delete' : 'save';
+    const targetId = String(body.id || '').trim();
+    const existing = targetId
+      ? (await store.listStaff(user)).find((member) => member.id === targetId)
+      : undefined;
+    const sessionToken = extractToken(req).token;
+    const staffToken = String(req.header('x-staff-token') || '').trim();
+    const actorClaims = sessionToken && staffToken
+      ? await verifyStaffToken(tokenDigest(sessionToken), staffToken, user.uid)
+      : null;
+    if (action === 'delete') {
+      if (actorClaims?.sid === targetId) {
+        throw new ApiError(403, 'You cannot remove your own staff account.', 'OWN_STAFF_ACCOUNT');
+      }
+      if (existing && !canManageRole(actor, existing.role)) {
+        throw new ApiError(403, 'You cannot remove someone at or above your own role.', 'ROLE_ABOVE_CLEARANCE');
+      }
+    } else {
+      const requestedRole = String(body.role || 'cashier').trim().toLowerCase();
+      if (!isAssignableRole(requestedRole)) {
+        throw new ApiError(400, 'Unknown staff role.', 'INVALID_ROLE');
+      }
+      if (!canManageRole(actor, requestedRole) || (existing && !canManageRole(actor, existing.role))) {
+        throw new ApiError(403, 'You cannot assign or change a role at or above your own.', 'ROLE_ABOVE_CLEARANCE');
+      }
     }
     res.json({ staff: await store.saveStaffMember(user, body) });
   })
@@ -2484,13 +2509,7 @@ app.get(
 );
 
 const ALLOWED_STAFF_ROLES_NODE = new Set(['manager', 'cashier', 'accountant', 'auditor']);
-const ALLOWED_TENANT_STAFF_ROLES_NODE = new Set([
-  'owner',
-  'manager',
-  'cashier',
-  'accountant',
-  'auditor',
-]);
+
 
 async function assertNotReadOnlyStaffNode(
   req: express.Request,
@@ -2540,7 +2559,7 @@ async function assertNotReadOnlyStaffNode(
     }
 
     const dbRole = String(member.role || '').trim().toLowerCase();
-    if (!ALLOWED_TENANT_STAFF_ROLES_NODE.has(dbRole)) {
+    if (!isAssignableRole(dbRole)) {
       throw new ApiError(403, 'Staff role configuration is invalid.', 'FORBIDDEN');
     }
     if (roleHdr && roleHdr !== dbRole) {
@@ -2553,8 +2572,11 @@ async function assertNotReadOnlyStaffNode(
       throw new ApiError(401, 'Staff credentials changed. Enter your PIN again.', 'STAFF_TOKEN_REVOKED');
     }
 
-    if (options.blockReadOnly !== false && (dbRole === 'accountant' || dbRole === 'auditor')) {
-      throw new ApiError(403, 'Read-only Accountant/Auditor session cannot modify POS or ledger records.');
+    if (options.blockReadOnly !== false && !['admin', 'owner', 'manager', 'cashier'].includes(dbRole)) {
+      if (dbRole === 'accountant' || dbRole === 'auditor') {
+        throw new ApiError(403, 'Read-only Accountant/Auditor session cannot modify POS or ledger records.');
+      }
+      throw new ApiError(403, 'This staff role cannot modify POS or ledger records.', 'FORBIDDEN');
     }
     return dbRole;
   }
@@ -2576,7 +2598,11 @@ async function assertNodePermission(
   // permission decide what an accountant/auditor may do instead of blanket-denying writes.
   const actingRole = await assertNotReadOnlyStaffNode(req, store, user, { blockReadOnly: false });
   const role = actingRole || 'owner';
-  const granted = CANONICAL_ROLE_PERMISSIONS[role as keyof typeof CANONICAL_ROLE_PERMISSIONS] || [];
+  // HR Manager is an administrative role outside the six legacy canonical roles.
+  // Keep the legacy Node path aligned with the Worker role_permissions seed.
+  const granted = role === 'hr_manager'
+    ? ['staff.manage']
+    : CANONICAL_ROLE_PERMISSIONS[role as keyof typeof CANONICAL_ROLE_PERMISSIONS] || [];
   if (!granted.includes(permissionKey)) {
     throw new ApiError(403, `Role '${role}' lacks permission '${permissionKey}' on branch '${branchId}'`, 'FORBIDDEN');
   }

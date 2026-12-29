@@ -410,7 +410,10 @@ export const orgRbacModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const rawId = cleanId(body.id || body.code || body.name || '', 48).toLowerCase();
       const branchId = rawId || `br_${Date.now().toString(36)}`;
-      requirePermission(ctx, 'branches.manage', branchId === 'main' ? 'main' : undefined);
+      if (!canManageRole(ctx.role, 'cashier')) {
+        throw new GuardError(403, 'ROLE_ABOVE_CLEARANCE', 'Only the owner or authorised HR may create or administer branches.');
+      }
+      requirePermission(ctx, 'staff.manage');
 
       const idempotencyKey = extractIdempotencyKey(request, body);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
@@ -541,7 +544,10 @@ export const orgRbacModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveTenantBranchId(ctx, body.branch_id);
-      requirePermission(ctx, 'branches.manage', branchId);
+      if (!canManageRole(ctx.role, 'cashier')) {
+        throw new GuardError(403, 'ROLE_ABOVE_CLEARANCE', 'Only the owner or authorised HR may create or administer branch units.');
+      }
+      requirePermission(ctx, 'staff.manage');
 
       const idempotencyKey = extractIdempotencyKey(request, body);
       const replay = await checkIdempotencyReplay(env.DB, businessId, idempotencyKey);
@@ -762,6 +768,9 @@ export const orgRbacModule: WorkerModule = {
     router.get('/api/v2/business/rbac/roles', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
       requirePermission(ctx, 'staff.manage');
+      if (!canManageRole(ctx.role, 'cashier')) {
+        throw new GuardError(403, 'ROLE_ABOVE_CLEARANCE', 'Only the owner or authorised HR may view staff role assignments.');
+      }
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
 
       const [rolesRes, permsRes, assignRes, staffRes] = await Promise.all([
