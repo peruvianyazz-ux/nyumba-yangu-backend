@@ -410,6 +410,9 @@ export const orgRbacModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, body.business_id);
       const rawId = cleanId(body.id || body.code || body.name || '', 48).toLowerCase();
       const branchId = rawId || `br_${Date.now().toString(36)}`;
+      if (!canManageRole(ctx.role, 'cashier')) {
+        throw new GuardError(403, 'ROLE_ABOVE_CLEARANCE', 'Only the owner or authorised HR may create or administer branches.');
+      }
       requirePermission(ctx, 'branches.manage', branchId === 'main' ? 'main' : undefined);
 
       const idempotencyKey = extractIdempotencyKey(request, body);
