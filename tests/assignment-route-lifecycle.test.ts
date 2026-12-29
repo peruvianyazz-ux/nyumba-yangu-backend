@@ -473,7 +473,7 @@ test('an assignment ID cannot be rebound to another subject or role', async () =
   const rows = sqlite
     .prepare('SELECT subject_uid, role_id, scope_id FROM role_assignments WHERE id = ?')
     .get('ra_existing_target') as { subject_uid: string; role_id: string; scope_id: string };
-  assert.deepEqual(rows, {
+  assert.deepEqual({ ...rows }, {
     subject_uid: 'usr_existing_target',
     role_id: 'auditor',
     scope_id: 'br_west',
