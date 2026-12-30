@@ -3,7 +3,7 @@
  * is one file that implements it and one entry here.
  */
 import { DEFAULT_GEMINI_MODEL, geminiProvider } from './gemini.ts';
-import type { AiProvider } from './provider.ts';
+import { AiProviderError, type AiProvider, type AiRequest, type AiResult, type AiSession } from './provider.ts';
 
 export interface ProviderEntry {
   /** Name of the server secret holding this provider's key. */
@@ -18,11 +18,48 @@ export const PROVIDERS: Record<string, ProviderEntry> = {
   gemini: {
     keyVar: 'GEMINI_API_KEY',
     defaultModel: DEFAULT_GEMINI_MODEL,
-    // Google's standard rate from 1 January 2027.
+    // Conservative upper-bound estimate retained for spend-limit accounting.
     price: { input: 1.5, output: 7.5 },
     create: geminiProvider,
   },
 };
+
+const DEFAULT_FALLBACK_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
+const FALLBACK_STATUSES = new Set([408, 425, 500, 502, 503, 504]);
+
+function withGeminiFallbacks(key: string, primary: string, fallbacks: string[]): AiProvider {
+  return {
+    start(request: AiRequest): AiSession {
+      const sessions = [primary, ...fallbacks].map((model, index) => ({
+        model,
+        session: geminiProvider(key, model, fetch, undefined, index === 0 ? 3 : 1).start(request),
+      }));
+      let selected = 0;
+      let firstCall = true;
+      return {
+        async next(results?: AiResult[], onText?: (piece: string) => void) {
+          if (!firstCall) return sessions[selected]!.session.next(results, onText);
+          firstCall = false;
+          let lastError: unknown;
+          for (let index = 0; index < sessions.length; index += 1) {
+            try {
+              const turn = await sessions[index]!.session.next(results, onText);
+              selected = index;
+              if (index > 0) {
+                console.warn(`[iota] primary model unavailable; using fallback model ${sessions[index]!.model}`);
+              }
+              return turn;
+            } catch (error) {
+              lastError = error;
+              if (!(error instanceof AiProviderError) || !FALLBACK_STATUSES.has(error.status)) throw error;
+            }
+          }
+          throw lastError;
+        },
+      };
+    },
+  };
+}
 
 export interface ActiveProvider {
   name: string;
@@ -44,6 +81,11 @@ export function activeProvider(env: object): ActiveProvider | null {
     const value = Number(read(setting) || NaN);
     return Number.isFinite(value) && value >= 0 ? value : fallback;
   };
+  const fallbackModels = (read('IOTA_FALLBACK_MODELS') || DEFAULT_FALLBACK_MODELS.join(','))
+    .split(',')
+    .map((value) => value.trim())
+    .filter((value, index, all) => Boolean(value) && value !== model && all.indexOf(value) === index)
+    .slice(0, 3);
   return {
     name,
     model,
@@ -51,6 +93,8 @@ export function activeProvider(env: object): ActiveProvider | null {
       input: price('IOTA_PRICE_INPUT_USD', entry.price.input),
       output: price('IOTA_PRICE_OUTPUT_USD', entry.price.output),
     },
-    provider: entry.create(key, model),
+    provider: name === 'gemini' && fallbackModels.length
+      ? withGeminiFallbacks(key, model, fallbackModels)
+      : entry.create(key, model),
   };
 }
