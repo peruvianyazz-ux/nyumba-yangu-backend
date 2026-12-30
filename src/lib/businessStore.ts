@@ -45,6 +45,7 @@ import type {
 } from '../shared/types.ts';
 import { ApiHttpError, api, assertFrontendApiReady, getStoredToken, resolveApiUrl } from './api.ts';
 import { gzipDecompressJsonBase64 } from './compress.ts';
+import { syncRows } from './rowSync.ts';
 
 type BusinessStateResponse = Awaited<ReturnType<typeof api.getBusinessState>>;
 type BulkSaveSkusResponse = Awaited<ReturnType<typeof api.bulkSaveSkus>>;
@@ -1402,7 +1403,10 @@ export const businessStore = {
     since?: string
   ): Promise<BusinessStateResponse> => {
     if (!isV2BusinessSyncEnabled()) {
-      return api.getBusinessState(token, since);
+      const res = await api.getBusinessState(token, since);
+      if (res.unchanged || !res.rows) return res;
+      const rows = await syncRows(res.rows, (position) => api.getBusinessRows(token, position));
+      return { ...res, ...rows };
     }
 
     const cached = await loadSnapshot();

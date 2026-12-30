@@ -1086,3 +1086,11 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Cause: global button styles used overflow-wrap: anywhere and overrode whitespace-nowrap and min-w-* utilities, so squeezed labels split inside a word ("Sav/e").
 - Fix: the defaults moved to the base layer, break between words only, and a button in a row keeps its longest word whole. Delete Account and the per-SKU Save stay on one line; the header username is cut with "…".
 - Checked in a local dev run with a synthetic shop at 360px and 1280px: Delete Account, Save, Ctrl+K and About split before; none after. Mall and the 360px Summary screen were not reached.
+
+## Row storage, step 6: screens and reports (30 Dec 2026, branch feat/rows-screens)
+- Done: a rows_store business's screens now get products and sales through GET /api/business/rows. The device keeps a copy (IndexedDB), reads everything once and then only what changed; nothing is read when nothing changed. The copy is cleared on sign-out. Screens, reports and offline selling work from the full product list, as before. This replaces the earlier plan of loading product pages.
+- Also fixed: saving profile settings would have removed a rows_store business's marketplace listings; Z report, ERP summary, SKU counts and limits read an empty list.
+- Sales kept on a device and used by server reports: the latest 2000 lines, the same as the single record.
+- Cost: each changed product or sale row now writes one extra index row.
+- Files: migrations/0122_row_store_change_tracking.sql, worker/index.ts, worker/modules/rowStore/{move,salesStore}.ts, worker/modules/warehouse/blobStock.ts, worker/modules/entitlements/service.ts, src/lib/{rowSync,api,businessStore}.ts, tests.
+- Open: ROW_STORE_MOVES still unset; browser and IndexedDB check NOT RUN (tests use the in-memory copy); real D1 NOT RUN; marketplace checkout has no rows-mode test.

@@ -1,4 +1,5 @@
 import type { AdminTaxonomyState, BrandList, BrandRequest, BusinessBrand, ProductCategory, ProductFieldData, StoreAisle, TaxonomyCategoriesResponse } from '../shared/taxonomy/types.ts';
+import { clearRowCopies, type RowPage, type RowPosition, type RowsMarker } from './rowSync.ts';
 import type { MallFacet } from '../shared/taxonomy/mallFacets';
 import type {
   ActiveSessionInfo,
@@ -790,6 +791,7 @@ export const api = {
     } finally {
       clearStaffToken();
       setStoredToken(null);
+      await clearRowCopies();
     }
   },
 
@@ -1211,11 +1213,19 @@ export const api = {
     ),
 
   // Business / Vendor APIs
+  getBusinessRows: (token: string | null, position: RowPosition) => {
+    const query = new URLSearchParams({ p: JSON.stringify(position.p), d: JSON.stringify(position.d) });
+    if (position.s) query.set('s', JSON.stringify(position.s));
+    return requestJson<RowPage>('GET', `/api/business/rows?${query}`, undefined, token);
+  },
+
   getBusinessState: (token: string | null, since?: string) => {
     const query = since ? `?since=${encodeURIComponent(since)}` : '';
     return requestJson<{
       unchanged?: boolean;
       state_version?: string | null;
+      /** Set when products and sales are read separately; skus and sales are then empty. */
+      rows?: RowsMarker;
       profile?: VendorProfile | null;
       msg_visible?: boolean;
       skus?: VendorSku[];

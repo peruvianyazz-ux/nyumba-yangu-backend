@@ -21,6 +21,8 @@ interface BlobDoc {
   rows_store?: boolean;
   skus?: BlobSku[];
   stocktake_applied?: string[];
+  /** Counts saves that changed a row; devices read what is newer than the last they saw. */
+  row_seq?: number;
 }
 
 interface BlobRow {
@@ -106,6 +108,7 @@ export async function applyStocktakeToBlob(
     if (doc.stocktake_applied?.includes(sessionId)) return;
     if (doc.rows_store) {
       doc.stocktake_applied = [sessionId, ...(doc.stocktake_applied || [])].slice(0, 50);
+      doc.row_seq = (doc.row_seq || 0) + 1;
       if (!db.batch) throw new GuardError(503, 'BATCH_UNAVAILABLE', 'Stock counts need a database with batch support.');
       const next = `${nowIso}_${sessionId.slice(-6)}`;
       const changes = JSON.stringify(deltas.map((d) => [d.sku_id, d.qty_delta]));
@@ -114,12 +117,12 @@ export async function applyStocktakeToBlob(
         db
           .prepare(
             `UPDATE biz_products SET stock = max(0, round(biz_products.stock + json_extract(e.value, '$[1]'), 3)),
-               rev = biz_products.rev + 1
+               rev = biz_products.rev + 1, changed = ?
              FROM json_each(?) AS e
              WHERE biz_products.business_id = ? AND biz_products.id = json_extract(e.value, '$[0]')
                AND EXISTS (SELECT 1 FROM vendor_states WHERE uid = ? AND updated = ?)`
           )
-          .bind(changes, businessId, businessId, row.updated),
+          .bind(doc.row_seq, changes, businessId, businessId, row.updated),
         db
           .prepare('UPDATE vendor_states SET payload = ?, updated = ? WHERE uid = ? AND updated = ?')
           .bind(encode(doc), next, businessId, row.updated),

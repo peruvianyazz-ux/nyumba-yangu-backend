@@ -9,7 +9,7 @@ const BIZ = 'biz_rows';
 /** A D1 stand-in that runs each batch as one transaction and counts round trips and statements. */
 function setup(products: number) {
   const sqlite = new DatabaseSync(':memory:');
-  for (const file of ['0116_row_store_products_sales', '0117_row_store_sale_mpesa_code', '0118_row_store_shift_and_repayment_lookup', '0119_row_store_product_name_lookup', '0120_row_store_barcode_and_credit_note_lookup']) {
+  for (const file of ['0116_row_store_products_sales', '0117_row_store_sale_mpesa_code', '0118_row_store_shift_and_repayment_lookup', '0119_row_store_product_name_lookup', '0120_row_store_barcode_and_credit_note_lookup', '0122_row_store_change_tracking']) {
     sqlite.exec(readFileSync(new URL(`../migrations/${file}.sql`, import.meta.url), 'utf8'));
   }
   const insert = sqlite.prepare('INSERT INTO biz_products (business_id, id, sku_code, stock, doc) VALUES (?, ?, ?, 10, ?)');
@@ -77,6 +77,16 @@ test('a sale reads and writes by index, never by scanning the catalogue', () => 
     'SELECT id FROM biz_products WHERE business_id = ? AND sku_code COLLATE NOCASE IN (SELECT value FROM json_each(?))',
   ].map((sql) => sqlite.prepare(`EXPLAIN QUERY PLAN ${sql}`).all('b', '[]').map((r) => String(r.detail)).join(' | '));
   for (const plan of plans) assert.doesNotMatch(plan, /SCAN biz_/, plan);
+  // What a device asks for after its first read must start at its position, not walk the table.
+  for (const [sql, args] of [
+    ['SELECT doc FROM biz_products WHERE business_id = ? AND (changed, id) > (?, ?) ORDER BY changed, id LIMIT 10', ['b', 1, '']],
+    ['SELECT doc FROM biz_sales WHERE business_id = ? AND (changed, id) > (?, ?) ORDER BY changed, id LIMIT 10', ['b', 1, '']],
+    ['SELECT doc FROM biz_sales WHERE business_id = ? ORDER BY changed DESC, id DESC LIMIT 10', ['b']],
+    ['SELECT id FROM biz_deleted WHERE business_id = ? AND (changed, kind, id) > (?, ?, ?) ORDER BY changed, kind, id LIMIT 10', ['b', 1, '', '']],
+  ] as const) {
+    const plan = sqlite.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...args).map((r) => String(r.detail)).join(' | ');
+    assert.doesNotMatch(plan, /SCAN biz_|TEMP B-TREE/, plan);
+  }
 });
 
 test('two tills selling the same item cannot overwrite each other, and nothing partial is written', async () => {
