@@ -133,7 +133,8 @@ export function geminiProvider(
   apiKey: string,
   model: string,
   fetcher: typeof fetch = fetch,
-  sleep: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+  sleep: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  maxAttempts = MAX_ATTEMPTS
 ): AiProvider {
   return {
     start({ system, history, message, tools }) {
@@ -164,7 +165,7 @@ export function geminiProvider(
             ...(onText ? { stream: true } : {}),
           });
           let response: Response | undefined;
-          for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
+          for (let attempt = 0; attempt < Math.max(1, Math.min(MAX_ATTEMPTS, maxAttempts)); attempt += 1) {
             try {
               response = await fetcher(ENDPOINT, {
                 method: 'POST',
@@ -175,7 +176,7 @@ export function geminiProvider(
             } catch {
               throw new AiProviderError(504, 'The model did not answer in time.');
             }
-            if (response.ok || !RETRYABLE_STATUSES.has(response.status) || attempt === MAX_ATTEMPTS - 1) break;
+            if (response.ok || !RETRYABLE_STATUSES.has(response.status) || attempt === Math.max(1, Math.min(MAX_ATTEMPTS, maxAttempts)) - 1) break;
             const delay = retryAfterMs(response) ?? RETRY_DELAYS_MS[attempt];
             await response.body?.cancel().catch(() => undefined);
             await sleep(delay);
