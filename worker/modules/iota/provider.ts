@@ -31,18 +31,22 @@ export interface AiTurn {
 }
 
 export interface AiSession {
-  /** First with no argument, then with the results of the calls the last turn asked for. */
-  /** With onText, the answer is also handed over piece by piece as it is written. */
+  /**
+   * First with no argument, then with the results of the calls the last turn asked for. With
+   * onText, the answer is also handed over piece by piece as it is written.
+   */
   next(results?: AiResult[], onText?: (piece: string) => void): Promise<AiTurn>;
 }
 
+export interface AiRequest {
+  system: string;
+  history: Array<{ role: 'user' | 'assistant'; text: string }>;
+  message: string;
+  tools: AiTool[];
+}
+
 export interface AiProvider {
-  start(options: {
-    system: string;
-    history: Array<{ role: 'user' | 'assistant'; text: string }>;
-    message: string;
-    tools: AiTool[];
-  }): AiSession;
+  start(request: AiRequest): AiSession;
 }
 
 export class AiProviderError extends Error {

@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import workerApp from '../worker/index.ts';
+import { PROVIDERS } from '../worker/modules/iota/providers.ts';
+import { MAX_CONVERSATIONS, MAX_MESSAGES, pruneConversations, purgeOldHistory, saveTurn } from '../worker/modules/iota/store.ts';
 import { signStaffHeaders, seedTestStaff } from './helpers/staffHeaders.ts';
 import { createTwoBusinessEnv, seedOwnerBusiness, sha256Hex, type TestEnv } from './helpers/twoBusiness.ts';
 
@@ -253,6 +255,96 @@ test('an answer streams in pieces, keeps tool steps intact, and is logged withou
     assert.equal(usage.find((row: any) => row.name === 'find_products').calls, 1);
   } finally {
     globalThis.fetch = real;
+    sqlite.close();
+  }
+});
+
+test('another provider can answer without any change to the assistant', async () => {
+  const { sqlite, env } = setup({ IOTA_PROVIDER: 'fake', FAKE_KEY: 'k' });
+  PROVIDERS.fake = {
+    keyVar: 'FAKE_KEY',
+    defaultModel: 'fake-1',
+    price: { input: 1, output: 1 },
+    create: () => ({
+      start: () => ({ next: async () => ({ text: 'from the other provider', calls: [] }) }),
+    }),
+  };
+  try {
+    const res = await send(env, 'token_home', 'POST', '/api/iota/chat', { message: 'hi' });
+    assert.equal(res.json.reply, 'from the other provider');
+    // A provider that reports no usage is still charged an estimate.
+    const used = sqlite.prepare("SELECT * FROM iota_usage WHERE uid = 'home' AND period LIKE 'm:%'").get() as any;
+    assert.ok(used.input_tokens > 0 && used.cost_micros > 0);
+  } finally {
+    delete PROVIDERS.fake;
+    sqlite.close();
+  }
+});
+
+test('token and spend limits stop the model before it is called, and only an admin changes them', async () => {
+  const { sqlite, env } = setup({ IOTA_DAILY_TOKENS: '10' });
+  const model = fakeModel([]);
+  try {
+    const first = await send(env, 'token_home', 'POST', '/api/iota/chat', { message: 'hi' });
+    assert.equal(first.status, 200);
+    assert.equal(first.json.allowance.day_percent, 100);
+    const second = await send(env, 'token_home', 'POST', '/api/iota/chat', { message: 'again' });
+    assert.equal(second.status, 429);
+    assert.equal(model.requests.length, 1);
+
+    const limits = { daily_tokens: 100_000, monthly_usd: null };
+    assert.equal((await send(env, 'token_a', 'PUT', '/api/iota/admin/limits/home', limits)).status, 403);
+    sqlite.prepare("UPDATE users SET admin = 1 WHERE uid = 'shop_b'").run();
+    assert.equal((await send(env, 'token_b', 'PUT', '/api/iota/admin/limits/nobody', limits)).status, 404);
+    assert.equal((await send(env, 'token_b', 'PUT', '/api/iota/admin/limits/home', limits)).status, 200);
+    assert.equal((await send(env, 'token_home', 'POST', '/api/iota/chat', { message: 'now' })).status, 200);
+
+    const overview = (await send(env, 'token_b', 'GET', '/api/iota/usage')).json;
+    assert.equal(overview.accounts.find((row: any) => row.uid === 'home').daily_tokens, 100_000);
+    assert.equal(overview.month.requests, 2);
+
+    await send(env, 'token_b', 'PUT', '/api/iota/admin/limits/home', { daily_tokens: 0, monthly_usd: null });
+    assert.equal((await send(env, 'token_home', 'POST', '/api/iota/chat', { message: 'x' })).status, 429);
+
+    (env as any).IOTA_PLATFORM_MONTHLY_USD = '0.000001';
+    assert.equal((await send(env, 'token_a', 'POST', '/api/iota/chat', { message: 'x' })).status, 429);
+  } finally {
+    model.restore();
+    sqlite.close();
+  }
+});
+
+test('history stays within its limits and can be cleared', async () => {
+  const { sqlite, env } = setup();
+  const model = fakeModel([]);
+  const total = (table: string) => (sqlite.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as any).n;
+  try {
+    const db = (env as any).DB;
+    for (let i = 0; i < MAX_CONVERSATIONS + 3; i += 1) {
+      await saveTurn(db, { id: `ic_${i}`, uid: 'home', owner: 'home', mode: 'household', message: 'm', reply: 'r' });
+    }
+    await pruneConversations(db, 'home');
+    assert.equal(total('iota_conversations'), MAX_CONVERSATIONS);
+    assert.equal(total('iota_messages'), MAX_CONVERSATIONS * 2);
+
+    for (let i = 0; i < MAX_MESSAGES; i += 1) {
+      await saveTurn(db, { id: 'ic_20', uid: 'home', owner: 'home', mode: 'household', message: 'm', reply: 'r' });
+    }
+    assert.equal(
+      (sqlite.prepare("SELECT COUNT(*) AS n FROM iota_messages WHERE conversation_id = 'ic_20'").get() as any).n,
+      MAX_MESSAGES
+    );
+
+    // Someone else's "delete all" leaves these alone.
+    await send(env, 'token_a', 'DELETE', '/api/iota/conversations');
+    assert.equal(total('iota_conversations'), MAX_CONVERSATIONS);
+    sqlite.prepare("UPDATE iota_conversations SET updated = 1 WHERE id = 'ic_10'").run();
+    await purgeOldHistory(db);
+    assert.equal(total('iota_conversations'), MAX_CONVERSATIONS - 1);
+    assert.equal((await send(env, 'token_home', 'DELETE', '/api/iota/conversations')).status, 200);
+    assert.equal(total('iota_conversations') + total('iota_messages'), 0);
+  } finally {
+    model.restore();
     sqlite.close();
   }
 });
