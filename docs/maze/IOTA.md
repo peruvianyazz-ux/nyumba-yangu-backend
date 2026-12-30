@@ -22,7 +22,8 @@ Everyone can ask how to use Maze; answers come from the help articles.
 |---|---|---|
 | `GEMINI_API_KEY` (secret) | unset | No key, no Iota. The same secret is used by document scanning. |
 | `IOTA_DATA_ACCESS` | unset (off) | `on` lets Iota send account records to the model. |
-| `IOTA_MODEL` | `gemini-3.8-flash` | Primary model. |\n| `IOTA_FALLBACK_MODELS` | `gemini-3.5-flash-lite,gemini-3.1-flash-lite` | Ordered, comma-separated Gemini fallback models. Used only for transient failures on the initial model request. |
+| `IOTA_MODEL` | `gemini-3.8-flash` | Primary model. |
+| `IOTA_FALLBACK_MODELS` | `gemini-3.5-flash-lite,gemini-3.1-flash-lite` | Ordered, comma-separated Gemini fallback models. Used only for transient failures on the initial model request. |
 | `IOTA_DAILY_LIMIT` | `1000` | Messages a day across the whole platform. |
 | `IOTA_ENABLED` | unset | `off` hides Iota without removing the key. |\n\nThe primary model is retried up to three total attempts for transient HTTP failures (408, 425, 500, 502, 503, 504), with short bounded backoff and a capped `Retry-After`. On exhaustion, Iota tries each configured fallback once, in order. Fallback is limited to the initial model request; it does not replay a stream or a later tool round. Set `IOTA_FALLBACK_MODELS` to an empty string to disable fallback. Spend-limit estimates continue using the configured primary-model rate as a conservative upper bound.
 
