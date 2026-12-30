@@ -1199,7 +1199,7 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                     <button
                       type="button"
                       onClick={() => setShowDeleteConfirm(true)}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-red-300 dark:border-[#881337] text-xs font-semibold text-[#D92B2B] dark:text-[#FDA4AF] hover:bg-red-50 dark:hover:bg-[#4C0519] min-h-[40px]"
+                      className="inline-flex whitespace-nowrap items-center gap-1.5 px-3.5 py-2 rounded-xl border border-red-300 dark:border-[#881337] text-xs font-semibold text-[#D92B2B] dark:text-[#FDA4AF] hover:bg-red-50 dark:hover:bg-[#4C0519] min-h-[40px]"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                       Delete Account

@@ -2013,7 +2013,7 @@ export default function App() {
                   ) : (
                     <User className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
                   )}
-                  <span className="hidden sm:inline max-w-[78px] truncate">{session.username}</span>
+                  <span className="hidden sm:inline-block max-w-[78px] overflow-hidden text-ellipsis whitespace-nowrap">{session.username}</span>
                 </button>
               </div>
             </div>

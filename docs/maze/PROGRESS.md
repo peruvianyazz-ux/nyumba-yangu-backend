@@ -1081,3 +1081,8 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Off: move is refused unless ROW_STORE_MOVES=on. Leave it unset until the screens read the row store.
 - Files: worker/modules/rowStore/{move,salesStore}.ts, worker/index.ts, tests.
 - Open: screens and reports not converted; undo is refused above about 1.9 MB; real D1 limits and timing NOT RUN.
+
+## Button label wrapping (30 Dec 2026, branch fix/button-word-wrap)
+- Cause: global button styles used overflow-wrap: anywhere and overrode whitespace-nowrap and min-w-* utilities, so squeezed labels split inside a word ("Sav/e").
+- Fix: the defaults moved to the base layer, break between words only, and a button in a row keeps its longest word whole. Delete Account and the per-SKU Save stay on one line; the header username is cut with "…".
+- Checked in a local dev run with a synthetic shop at 360px and 1280px: Delete Account, Save, Ctrl+K and About split before; none after. Mall and the 360px Summary screen were not reached.
