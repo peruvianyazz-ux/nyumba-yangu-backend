@@ -1094,3 +1094,7 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Done: role-aware chat (Business, Household, Platform Admin) on a Gemini gateway in the Worker, help search, read-only lookups, confirm-first shopping-list action, D1 history, rate limits. Setup and limits: docs/maze/IOTA.md.
 - Data access is off unless IOTA_DATA_ACCESS=on.
 - Open: real Gemini call NOT RUN; real D1 NOT RUN.
+
+## Iota: usage log and streaming (30 Dec 2026, branch feat/iota-streaming-logs)
+- Done: per-call log without content (migration 0124), admin totals endpoint, answers streamed to the chat panel.
+- Open: real Gemini stream NOT RUN; real Cloudflare streaming NOT RUN; no admin screen for usage.

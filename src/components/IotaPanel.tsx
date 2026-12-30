@@ -28,6 +28,8 @@ export function IotaPanel({ token, identity }: IotaPanelProps) {
   const [messages, setMessages] = useState<IotaMessage[]>([]);
   const [actions, setActions] = useState<IotaAction[]>([]);
   const [draft, setDraft] = useState('');
+  /** The answer so far, while it is still being written. */
+  const [partial, setPartial] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const end = useRef<HTMLDivElement>(null);
@@ -56,7 +58,7 @@ export function IotaPanel({ token, identity }: IotaPanelProps) {
 
   useEffect(() => {
     end.current?.scrollIntoView({ block: 'end' });
-  }, [messages, actions, busy, open]);
+  }, [messages, actions, busy, partial, open]);
 
   if (!status?.enabled) return null;
   const current = mode && status.modes.includes(mode) ? mode : status.modes[0]!;
@@ -86,7 +88,11 @@ export function IotaPanel({ token, identity }: IotaPanelProps) {
     setMessages((list) => [...list, { role: 'user', text: message }]);
     void run(async () => {
       try {
-        const reply = await api.iotaChat(token, { message, mode: current, conversation_id: conversation || undefined });
+        const reply = await api.iotaChat(
+          token,
+          { message, mode: current, conversation_id: conversation || undefined },
+          (piece) => setPartial((text) => text + piece)
+        );
         setConversation(reply.conversation_id);
         setMessages((list) => [...list, { role: 'assistant', text: reply.reply }]);
         setActions((list) => [...list, ...reply.actions]);
@@ -96,6 +102,8 @@ export function IotaPanel({ token, identity }: IotaPanelProps) {
         setMessages((list) => list.slice(0, -1));
         setDraft(message);
         throw err;
+      } finally {
+        setPartial('');
       }
     });
   };
@@ -159,7 +167,7 @@ export function IotaPanel({ token, identity }: IotaPanelProps) {
             <p className="text-xs">{IOTA_MODE_LABELS[current]}</p>
           )}
         </div>
-        <button type="button" onClick={clear} aria-label="New chat" className="p-2">
+        <button type="button" onClick={clear} disabled={busy} aria-label="New chat" className="p-2 disabled:opacity-40">
           <Plus className="h-4 w-4" />
         </button>
         {conversation ? (
@@ -254,7 +262,13 @@ export function IotaPanel({ token, identity }: IotaPanelProps) {
             )}
           </div>
         ))}
-        {busy ? <p className="text-xs opacity-70">Working…</p> : null}
+        {partial ? (
+          <p className="w-fit max-w-[85%] whitespace-pre-wrap break-words rounded-2xl bg-[#F1F5F9] px-3 py-2 dark:bg-[#262626]">
+            {partial}
+          </p>
+        ) : busy ? (
+          <p className="text-xs opacity-70">Working…</p>
+        ) : null}
         {error ? (
           <p role="alert" className="text-xs text-[#D92B2B]">
             {error}

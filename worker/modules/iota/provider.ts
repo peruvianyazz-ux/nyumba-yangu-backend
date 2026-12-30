@@ -18,14 +18,22 @@ export interface AiResult {
   result: unknown;
 }
 
+export interface AiUsage {
+  input: number;
+  output: number;
+  thought: number;
+}
+
 export interface AiTurn {
   text: string;
   calls: AiCall[];
+  usage?: AiUsage;
 }
 
 export interface AiSession {
   /** First with no argument, then with the results of the calls the last turn asked for. */
-  next(results?: AiResult[]): Promise<AiTurn>;
+  /** With onText, the answer is also handed over piece by piece as it is written. */
+  next(results?: AiResult[], onText?: (piece: string) => void): Promise<AiTurn>;
 }
 
 export interface AiProvider {

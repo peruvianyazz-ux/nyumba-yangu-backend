@@ -1,4 +1,5 @@
 import { DEFAULT_SCHEDULED_CLAIM_LIMIT } from '../../../src/shared/jobs/types.ts';
+import { purgeOldEvents } from '../iota/log.ts';
 import type { Env } from '../../index.ts';
 import { D1JobBus } from './d1JobBus.ts';
 import { createDefaultJobHandlers, executeJobIdempotently } from './handlers.ts';
@@ -378,6 +379,7 @@ export async function runScheduledJobsBatch(
     nowIso,
     limit: 10,
   }).catch((err) => console.error('[jobs/scheduled] workflow escalation error', err));
+  await purgeOldEvents(env.DB).catch(() => console.warn('[jobs/scheduled] iota log purge failed'));
 
   const maxJobs = Math.max(
     1,

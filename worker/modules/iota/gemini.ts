@@ -18,6 +18,71 @@ interface Step {
 
 const text = (value: string) => [{ type: 'text', text: value }];
 
+interface Usage {
+  total_input_tokens?: number;
+  total_output_tokens?: number;
+  total_thought_tokens?: number;
+}
+
+interface StreamEvent {
+  event_type?: string;
+  index?: number;
+  step?: Step;
+  delta?: { type: string; text?: string; signature?: string; arguments?: string };
+  interaction?: { status?: string; usage?: Usage };
+}
+
+/** Rebuilds the same steps a whole response would carry, from the server-sent events. */
+async function readStream(body: ReadableStream<Uint8Array>, onText: (piece: string) => void) {
+  const steps: Array<Step & { signature?: string }> = [];
+  const args: string[] = [];
+  let usage: Usage | undefined;
+  let finished = false;
+  const handle = (event: StreamEvent) => {
+    const index = event.index ?? 0;
+    if (event.event_type === 'step.start' && event.step) {
+      steps[index] = { ...event.step };
+    } else if (event.event_type === 'step.delta' && event.delta && steps[index]) {
+      const step = steps[index];
+      const { delta } = event;
+      if (delta.type === 'text' && delta.text) {
+        const parts = Array.isArray(step.content) ? step.content : [];
+        step.content = [{ type: 'text', text: (parts[0]?.text || '') + delta.text }];
+        if (step.type === 'model_output') onText(delta.text);
+      } else if (delta.type === 'arguments_delta') {
+        args[index] = (args[index] || '') + (delta.arguments || '');
+      } else if (delta.type === 'thought_signature') {
+        step.signature = delta.signature;
+      }
+    } else if (event.event_type === 'step.stop' && args[index]) {
+      steps[index]!.arguments = JSON.parse(args[index]!) as Record<string, unknown>;
+    } else if (event.event_type === 'interaction.completed') {
+      finished = true;
+      usage = event.interaction?.usage;
+    } else if (event.event_type === 'error') {
+      throw new AiProviderError(502, 'The model request failed.');
+    }
+  };
+
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    buffer += done ? '\n' : decoder.decode(value, { stream: true });
+    const lines = buffer.split('\n');
+    buffer = lines.pop() || '';
+    for (const line of lines) {
+      if (!line.startsWith('data:')) continue;
+      const data = line.slice(5).trim();
+      if (data && data !== '[DONE]') handle(JSON.parse(data) as StreamEvent);
+    }
+    if (done) break;
+  }
+  if (!finished) throw new AiProviderError(502, 'The model answer was cut off.');
+  return { steps: steps.filter(Boolean), usage };
+}
+
 export function geminiProvider(apiKey: string, model: string, fetcher: typeof fetch = fetch): AiProvider {
   return {
     start({ system, history, message, tools }) {
@@ -29,7 +94,7 @@ export function geminiProvider(apiKey: string, model: string, fetcher: typeof fe
         { type: 'user_input', content: text(message) },
       ];
       return {
-        async next(results) {
+        async next(results, onText) {
           for (const item of results || []) {
             input.push({
               type: 'function_result',
@@ -50,6 +115,7 @@ export function geminiProvider(apiKey: string, model: string, fetcher: typeof fe
                 input,
                 ...(tools.length ? { tools: tools.map((tool) => ({ type: 'function', ...tool })) } : {}),
                 generation_config: { max_output_tokens: 4096 },
+                ...(onText ? { stream: true } : {}),
               }),
               signal: AbortSignal.timeout(TIMEOUT_MS),
             });
@@ -61,11 +127,24 @@ export function geminiProvider(apiKey: string, model: string, fetcher: typeof fe
             console.warn(`[iota] model request failed with ${response.status}`);
             throw new AiProviderError(response.status, 'The model request failed.');
           }
-          const body = (await response.json()) as { steps?: Step[] };
+          let body: { steps?: Step[]; usage?: Usage };
+          try {
+            body = onText && response.body ? await readStream(response.body, onText) : await response.json();
+          } catch (err) {
+            if (err instanceof AiProviderError) throw err;
+            throw new AiProviderError(502, 'The model answer could not be read.');
+          }
           const steps = body.steps || [];
           // Returned exactly as received: thinking steps carry signatures the next request needs.
           input.push(...steps);
           const turn: AiTurn = { text: '', calls: [] };
+          if (body.usage) {
+            turn.usage = {
+              input: body.usage.total_input_tokens || 0,
+              output: body.usage.total_output_tokens || 0,
+              thought: body.usage.total_thought_tokens || 0,
+            };
+          }
           for (const step of steps) {
             if (step.type === 'function_call' && step.id && step.name) {
               turn.calls.push({ id: step.id, name: step.name, args: step.arguments || {} });
