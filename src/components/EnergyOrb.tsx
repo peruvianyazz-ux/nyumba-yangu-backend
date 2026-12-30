@@ -37,10 +37,8 @@ export const EnergyOrb: React.FC<EnergyOrbProps> = ({
 }) => {
   const cfg = SIZE_CONFIG[size];
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const activeRef = useRef(active);
   const activityRef = useRef(activity ?? (active ? 'processing' : 'idle'));
   const hoverRef = useRef(false);
-  activeRef.current = active;
   activityRef.current = activity ?? (active ? 'processing' : 'idle');
 
   const lattice = useMemo<LatticePoint[]>(() => {
