@@ -7,6 +7,10 @@ import { AiProviderError, type AiProvider, type AiTurn } from './provider.ts';
 const ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/interactions';
 export const DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash';
 const TIMEOUT_MS = 30_000;
+const MAX_ATTEMPTS = 3;
+const RETRY_DELAYS_MS = [250, 750] as const;
+const MAX_RETRY_AFTER_MS = 2_000;
+const RETRYABLE_STATUSES = new Set([408, 425, 500, 502, 503, 504]);
 
 interface Step {
   type: string;
@@ -65,6 +69,15 @@ async function httpErrorCode(response: Response): Promise<string | undefined> {
   }
 }
 
+function retryAfterMs(response: Response): number | undefined {
+  const value = response.headers.get('retry-after');
+  if (!value) return undefined;
+  const seconds = Number(value);
+  const delay = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(value) - Date.now();
+  if (!Number.isFinite(delay) || delay <= 0) return undefined;
+  return Math.min(Math.ceil(delay), MAX_RETRY_AFTER_MS);
+}
+
 /** Rebuilds the same steps a whole response would carry, from the server-sent events. */
 async function readStream(body: ReadableStream<Uint8Array>, onText: (piece: string) => void) {
   const steps: Array<Step & { signature?: string }> = [];
@@ -116,7 +129,13 @@ async function readStream(body: ReadableStream<Uint8Array>, onText: (piece: stri
   return { steps: steps.filter(Boolean), usage };
 }
 
-export function geminiProvider(apiKey: string, model: string, fetcher: typeof fetch = fetch): AiProvider {
+export function geminiProvider(
+  apiKey: string,
+  model: string,
+  fetcher: typeof fetch = fetch,
+  sleep: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  maxAttempts = MAX_ATTEMPTS
+): AiProvider {
   return {
     start({ system, history, message, tools }) {
       const input: unknown[] = [
@@ -136,25 +155,33 @@ export function geminiProvider(apiKey: string, model: string, fetcher: typeof fe
               result: text(JSON.stringify(item.result)),
             });
           }
-          let response: Response;
-          try {
-            response = await fetcher(ENDPOINT, {
-              method: 'POST',
-              headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
-              body: JSON.stringify({
-                model,
-                store: false,
-                system_instruction: system,
-                input,
-                ...(tools.length ? { tools: tools.map((tool) => ({ type: 'function', ...tool })) } : {}),
-                generation_config: { max_output_tokens: 4096 },
-                ...(onText ? { stream: true } : {}),
-              }),
-              signal: AbortSignal.timeout(TIMEOUT_MS),
-            });
-          } catch {
-            throw new AiProviderError(504, 'The model did not answer in time.');
+          const requestBody = JSON.stringify({
+            model,
+            store: false,
+            system_instruction: system,
+            input,
+            ...(tools.length ? { tools: tools.map((tool) => ({ type: 'function', ...tool })) } : {}),
+            generation_config: { max_output_tokens: 4096 },
+            ...(onText ? { stream: true } : {}),
+          });
+          let response: Response | undefined;
+          for (let attempt = 0; attempt < Math.max(1, Math.min(MAX_ATTEMPTS, maxAttempts)); attempt += 1) {
+            try {
+              response = await fetcher(ENDPOINT, {
+                method: 'POST',
+                headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
+                body: requestBody,
+                signal: AbortSignal.timeout(TIMEOUT_MS),
+              });
+            } catch {
+              throw new AiProviderError(504, 'The model did not answer in time.');
+            }
+            if (response.ok || !RETRYABLE_STATUSES.has(response.status) || attempt === Math.max(1, Math.min(MAX_ATTEMPTS, maxAttempts)) - 1) break;
+            const delay = retryAfterMs(response) ?? RETRY_DELAYS_MS[attempt];
+            await response.body?.cancel().catch(() => undefined);
+            await sleep(delay);
           }
+          if (!response) throw new AiProviderError(502, 'The model request failed.');
           if (!response.ok) {
             // Provider messages can contain submitted content. Persist/log only the status and
             // a sanitized machine code, never the response body or request data.
