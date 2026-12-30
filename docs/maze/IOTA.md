@@ -38,11 +38,38 @@ Local run: put `GEMINI_API_KEY=...` in `.dev.vars`, then `npm run migrate:local`
 - History is stored in D1 per person (staff do not see the owner's chats), and is removed with the account.
 - Limits: 8 messages a minute and 80 a day per person, 300 a day per account, plus the platform limit.
 
+## Permissions
+
+Each tool and action declares its assistant and the same permission as the Maze screen that shows that data (`UI_PERMISSIONS`). One rule (`access.ts`) is applied when tools are offered, again when one runs, and again when an action is confirmed. Products and sales carry no branch, so as in the app, the permission in any of the person's branches is enough.
+
+## Limits and cost
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `IOTA_DAILY_TOKENS` | 200000 | Tokens per account per day (Nairobi) |
+| `IOTA_MONTHLY_USD` | 2 | Estimated spend per account per month |
+| `IOTA_PLATFORM_MONTHLY_USD` | 50 | Estimated spend for everyone per month |
+| `IOTA_PRICE_INPUT_USD` / `IOTA_PRICE_OUTPUT_USD` | 1.5 / 7.5 | Price per million tokens |
+
+Staff share their business's allowance. A limit is checked before each request and between tool rounds, so one request can finish slightly over it. Calls with no reported usage are charged an estimate. Admins set per-account limits in the admin console (Governance, Iota Assistant); zero switches Iota off for that account.
+
+## History
+
+30 chats per person, 100 messages per chat, removed 90 days after the last message. People can delete one chat or all of them.
+
+## Adding an action
+
+Add one entry to `actions.ts`: who may use it, how its arguments are checked, what is shown before confirming, and the ordinary Maze route that carries it out.
+
+## Changing provider
+
+Implement `AiProvider` in one file, add it to `providers.ts` and set `IOTA_PROVIDER`. The panel's notice naming Google Gemini needs updating too.
+
 ## Usage log
 
 Each model call and tool run adds one row to `iota_events`: account id, assistant, name, success, short error code, time taken and token counts. No messages, tool arguments or results. Rows older than 90 days are removed by the scheduled job.
 
-A platform admin can read totals at `GET /api/iota/usage?days=7` (up to 90). There is no screen for it yet.
+A platform admin can read totals at `GET /api/iota/usage?days=7` (up to 90). The admin console shows them.
 
 ## Streaming
 

@@ -23,6 +23,7 @@ import {
   RefreshCw,
   RotateCcw,
   Scale,
+  Sparkles,
   Search,
   Settings,
   Shield,
@@ -38,6 +39,7 @@ import { api } from '../lib/api.ts';
 import { SearchWidget } from './ui/SearchWidget.tsx';
 import { downloadTextPdf } from '../lib/pdfGenerator.ts';
 import { AdminSaasErpPanel } from './AdminSaasErpPanel.tsx';
+import { IotaAdminSection } from './admin/IotaAdminSection.tsx';
 import { AdminFailedJobsPanel } from './jobs/AdminFailedJobsPanel.tsx';
 import { AdminEtimsRejectionsPanel } from './etims/AdminEtimsRejectionsPanel.tsx';
 import { ComplianceDashboardConsole } from './compliance/ComplianceDashboardConsole.tsx';
@@ -74,6 +76,7 @@ import {
 
 export type AdminConsoleSection =
   | 'summary'
+  | 'iota'
   | 'saas_erp'
   | 'payments'
   | 'plans'
@@ -1159,6 +1162,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
     { id: 'analytics', label: 'Analytics & ML', icon: BarChart3 },
     { id: 'partners', label: 'Partners & Affiliates', icon: Link2 },
     { id: 'policies', label: 'Policies & Test Lab', icon: Scale },
+    { id: 'iota', label: 'Iota Assistant', icon: Sparkles },
   ];
 
   const departments = [
@@ -1166,7 +1170,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
     { id: 'commerce', label: 'Commerce & Revenue', sections: ['saas_erp', 'payments', 'plans', 'stk'] },
     { id: 'network', label: 'Business Network', sections: ['vendors', 'accounts', 'partners'] },
     { id: 'trust', label: 'Trust & Operations', sections: ['moderation', 'jobs', 'etims_rejections', 'compliance_rules'] },
-    { id: 'governance', label: 'Governance', sections: ['policies'] },
+    { id: 'governance', label: 'Governance', sections: ['policies', 'iota'] },
   ] as const;
   const activeDepartment = departments.find((department) =>
     (department.sections as readonly string[]).includes(section)
@@ -1354,6 +1358,8 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
               }
             />
           )}
+
+          {section === 'iota' && <IotaAdminSection sessionToken={session.token} />}
 
           {section === 'jobs' && (
             <AdminFailedJobsPanel

@@ -4,9 +4,11 @@
  */
 import { FAQ_ENTRIES } from '../../../src/shared/faq/index.ts';
 import type { IotaMode } from '../../../src/shared/iota.ts';
-import { evaluatePermission } from '../../../src/shared/orgRbac/permissions.ts';
+import { UI_PERMISSIONS } from '../../../src/shared/orgRbac/uiAccess.ts';
 import type { Env } from '../../index.ts';
 import type { BusinessContext } from '../_shared/guards.ts';
+import { allowed, holds, type Access } from './access.ts';
+import { ACTIONS, type ActionKind, type Parsed } from './actions.ts';
 import { iotaHost } from './host.ts';
 import type { AiTool } from './provider.ts';
 
@@ -18,15 +20,12 @@ export interface ToolContext {
   dataAccess: boolean;
   /** Set in business mode; decides what this person may see. */
   business: BusinessContext | null;
-  propose(kind: string, args: Record<string, unknown>, summary: string): Promise<string>;
+  propose(kind: ActionKind, parsed: Exclude<Parsed, { error: string }>): Promise<void>;
 }
 
-interface Tool extends AiTool {
-  modes: IotaMode[];
+export interface Tool extends AiTool, Access {
   /** True when the result carries records from the account. */
   usesData: boolean;
-  /** Business permission needed. */
-  permission?: string;
   run(ctx: ToolContext, args: Record<string, unknown>): Promise<unknown>;
 }
 
@@ -34,14 +33,6 @@ const str = (value: unknown, max = 120) => (typeof value === 'string' ? value.tr
 const money = (value: number) => Math.round(value * 100) / 100;
 const NAIROBI_OFFSET_MS = 3 * 3600_000;
 const localDay = (ms: number) => new Date(ms + NAIROBI_OFFSET_MS).toISOString().slice(0, 10);
-
-/**
- * Products and sales carry no branch, so as in the app a person may see them when their role
- * grants the permission for the business or for any of their branches.
- */
-const mayUse = (ctx: ToolContext, permission: string) =>
-  evaluatePermission(ctx.business!, permission).allowed ||
-  ctx.business!.branch_ids.some((branch) => evaluatePermission(ctx.business!, permission, branch).allowed);
 
 const words = (value: string): string[] => value.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) || [];
 
@@ -80,7 +71,7 @@ const TOOLS: Tool[] = [
     parameters: { type: 'object', properties: { days: { type: 'integer' } } },
     modes: ['business'],
     usesData: true,
-    permission: 'reports.view',
+    permission: UI_PERMISSIONS.summary,
     async run(ctx, args) {
       const days = Math.min(90, Math.max(1, Math.trunc(Number(args.days)) || 7));
       const from = localDay(Date.now() - (days - 1) * 86_400_000);
@@ -121,11 +112,11 @@ const TOOLS: Tool[] = [
     parameters: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] },
     modes: ['business'],
     usesData: true,
-    permission: 'sales.read',
+    permission: UI_PERMISSIONS.sales,
     async run(ctx, args) {
       const query = str(args.query).toLowerCase();
       if (!query) return { products: [] };
-      const costs = mayUse(ctx, 'reports.view');
+      const costs = holds(ctx.business, UI_PERMISSIONS.summary);
       const found = (await iotaHost().products(ctx.env, ctx.uid)).filter((sku) =>
         [sku.name, sku.sku_code, sku.barcode].some((value) => String(value || '').toLowerCase().includes(query))
       );
@@ -147,7 +138,7 @@ const TOOLS: Tool[] = [
     parameters: { type: 'object', properties: {} },
     modes: ['business'],
     usesData: true,
-    permission: 'sales.read',
+    permission: UI_PERMISSIONS.sales,
     async run(ctx) {
       const low = (await iotaHost().products(ctx.env, ctx.uid))
         .filter((sku) => Number(sku.units_remaining) <= Number(sku.reorder_level))
@@ -192,25 +183,6 @@ const TOOLS: Tool[] = [
     },
   },
   {
-    name: 'propose_shopping_item',
-    description:
-      'Prepare adding an item to the household shopping list. Nothing is added until the person presses Confirm.',
-    parameters: {
-      type: 'object',
-      properties: { product: { type: 'string' }, qty: { type: 'number' } },
-      required: ['product'],
-    },
-    modes: ['household'],
-    usesData: false,
-    async run(ctx, args) {
-      const product = str(args.product, 80);
-      const qty = Number(args.qty ?? 1);
-      if (!product || !Number.isFinite(qty) || qty <= 0 || qty > 1000) return { error: 'Give a product and a quantity.' };
-      await ctx.propose('add_shopping_item', { product, qty }, `Add ${qty} × ${product} to your shopping list`);
-      return { status: 'waiting_for_confirmation' };
-    },
-  },
-  {
     name: 'platform_overview',
     description: 'Counts of accounts, listings and events across the platform.',
     parameters: { type: 'object', properties: {} },
@@ -236,11 +208,20 @@ const TOOLS: Tool[] = [
   },
 ];
 
+/** Each kind of action is offered to the model as a tool that only prepares it. */
+const PROPOSALS: Tool[] = ACTIONS.map((action) => ({
+  ...action.tool,
+  modes: action.modes,
+  permission: action.permission,
+  usesData: false,
+  async run(ctx, args) {
+    const parsed = action.parse(args);
+    if ('error' in parsed) return { error: parsed.error };
+    await ctx.propose(action, parsed);
+    return { status: 'waiting_for_confirmation' };
+  },
+}));
+
 export function toolsFor(ctx: ToolContext): Tool[] {
-  return TOOLS.filter(
-    (tool) =>
-      tool.modes.includes(ctx.mode) &&
-      (ctx.dataAccess || !tool.usesData) &&
-      (!tool.permission || mayUse(ctx, tool.permission))
-  );
+  return [...TOOLS, ...PROPOSALS].filter((tool) => allowed(tool, ctx) && (ctx.dataAccess || !tool.usesData));
 }

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Plus, Send, Sparkles, Trash2, X } from 'lucide-react';
+import { ArrowLeft, History, Plus, Send, Sparkles, Trash2, X } from 'lucide-react';
 import { MazeSelect } from './MazeSelect.tsx';
 import { api } from '../lib/api.ts';
 import {
@@ -17,12 +17,52 @@ interface IotaPanelProps {
   identity: string;
 }
 
-const messageOf = (err: unknown) => (err instanceof Error && err.message ? err.message : 'Something went wrong.');
+const messageOf = (err: unknown) => (err instanceof Error && err.message ? err.message : 'Something went wrong. Try again.');
+
+const focusRing = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--maze-accent)]';
+/** 44px square: a comfortable touch target around a small icon. */
+const iconButton = `grid h-11 w-11 shrink-0 place-items-center rounded-full hover:bg-[var(--maze-surface-muted)] disabled:opacity-40 ${focusRing}`;
+const primaryButton = `min-h-[44px] rounded-xl bg-[var(--maze-accent)] px-4 text-sm font-semibold text-[var(--maze-surface)] disabled:opacity-50 ${focusRing}`;
+const quietButton = `min-h-[44px] rounded-xl bg-[var(--maze-surface-muted)] px-4 text-sm font-semibold disabled:opacity-50 ${focusRing}`;
+
+const actionState: Record<Exclude<IotaAction['status'], 'pending'>, string> = {
+  done: 'Done',
+  cancelled: 'Cancelled. Nothing changed.',
+  failed: 'Not saved. Ask Iota again.',
+  expired: 'Expired. Ask Iota again.',
+};
+
+const when = (seconds: number) => new Date(seconds * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+
+function Meter({ label, percent }: { label: string; percent: number }) {
+  return (
+    <div>
+      <div className="flex justify-between text-xs">
+        <span>{label}</span>
+        <span className="tabular-nums">{percent}% used</span>
+      </div>
+      <div
+        role="progressbar"
+        aria-label={label}
+        aria-valuenow={percent}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        className="mt-1 h-1.5 overflow-hidden rounded-full bg-[var(--maze-surface-muted)]"
+      >
+        <div
+          className={`h-full rounded-full ${percent >= 80 ? 'bg-[var(--maze-warning)]' : 'bg-[var(--maze-accent)]'}`}
+          style={{ width: `${percent}%` }}
+        />
+      </div>
+    </div>
+  );
+}
 
 /** The assistant button and chat. Renders nothing until the server says Iota is switched on. */
 export function IotaPanel({ token, identity }: IotaPanelProps) {
   const [status, setStatus] = useState<IotaStatus | null>(null);
   const [open, setOpen] = useState(false);
+  const [view, setView] = useState<'chat' | 'history'>('chat');
   const [mode, setMode] = useState<IotaMode | null>(null);
   const [conversation, setConversation] = useState('');
   const [messages, setMessages] = useState<IotaMessage[]>([]);
@@ -32,6 +72,8 @@ export function IotaPanel({ token, identity }: IotaPanelProps) {
   const [partial, setPartial] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  /** What is waiting for a second tap: a chat id, or 'all'. */
+  const [deleting, setDeleting] = useState('');
   const end = useRef<HTMLDivElement>(null);
 
   const clear = () => {
@@ -39,6 +81,7 @@ export function IotaPanel({ token, identity }: IotaPanelProps) {
     setMessages([]);
     setActions([]);
     setError('');
+    setView('chat');
   };
 
   useEffect(() => {
@@ -57,8 +100,8 @@ export function IotaPanel({ token, identity }: IotaPanelProps) {
   }, [token, identity]);
 
   useEffect(() => {
-    end.current?.scrollIntoView({ block: 'end' });
-  }, [messages, actions, busy, partial, open]);
+    if (view === 'chat') end.current?.scrollIntoView({ block: 'end' });
+  }, [messages, actions, busy, partial, open, view]);
 
   if (!status?.enabled) return null;
   const current = mode && status.modes.includes(mode) ? mode : status.modes[0]!;
@@ -96,6 +139,7 @@ export function IotaPanel({ token, identity }: IotaPanelProps) {
         setConversation(reply.conversation_id);
         setMessages((list) => [...list, { role: 'assistant', text: reply.reply }]);
         setActions((list) => [...list, ...reply.actions]);
+        setStatus((previous) => previous && { ...previous, allowance: reply.allowance ?? previous.allowance });
         if (!conversation) void refresh();
       } catch (err) {
         // Put the question back so it can be sent again.
@@ -110,18 +154,30 @@ export function IotaPanel({ token, identity }: IotaPanelProps) {
 
   const openSaved = (id: string) =>
     run(async () => {
-      if (!id) return clear();
       const saved = await api.iotaConversation(token, id);
       setConversation(saved.id);
       setMode(saved.mode);
       setMessages(saved.messages);
       setActions(saved.actions);
+      setView('chat');
+    });
+
+  const remove = (id: string) =>
+    run(async () => {
+      if (id === 'all') await api.iotaDeleteAll(token);
+      else await api.iotaDelete(token, id);
+      if (id === 'all' || id === conversation) {
+        clear();
+        setView('history');
+      }
+      setDeleting('');
+      await refresh();
     });
 
   const decide = (action: IotaAction, choice: 'confirm' | 'cancel') =>
     run(async () => {
       const done = await api.iotaAction(token, action.id, choice);
-      setActions((list) => list.map((item) => (item.id === done.id ? done : item)));
+      setActions((list) => list.map((item) => (item.id === done.id ? { ...item, status: done.status } : item)));
     });
 
   if (!open) {
@@ -130,27 +186,40 @@ export function IotaPanel({ token, identity }: IotaPanelProps) {
         type="button"
         onClick={() => setOpen(true)}
         aria-label="Open Iota assistant"
-        className="fixed bottom-20 right-3 z-40 inline-flex h-11 items-center gap-1.5 whitespace-nowrap rounded-full bg-[#141414] px-4 text-xs font-semibold text-white shadow-lg lg:bottom-6 lg:right-6 dark:bg-white dark:text-[#141414]"
+        className={`fixed bottom-20 right-3 z-40 inline-flex h-11 items-center gap-1.5 whitespace-nowrap rounded-full bg-[var(--maze-accent)] px-4 text-xs font-semibold text-[var(--maze-surface)] shadow-lg lg:bottom-6 lg:right-6 ${focusRing}`}
       >
-        <Sparkles className="h-4 w-4" /> Iota
+        <Sparkles aria-hidden="true" className="h-4 w-4" /> Iota
       </button>
     );
   }
+
+  const { day_percent: day, month_percent: month } = status.allowance;
+  const usedUp = day >= 100 || month >= 100;
 
   return (
     <div
       role="dialog"
       aria-label="Iota assistant"
-      className="fixed inset-0 z-[80] flex flex-col bg-white text-[#141414] sm:inset-auto sm:bottom-6 sm:right-6 sm:h-[34rem] sm:max-h-[calc(100dvh-3rem)] sm:w-96 sm:rounded-2xl sm:border sm:border-[#E2E8F0] sm:shadow-2xl dark:bg-[#141414] dark:text-white sm:dark:border-[#333]"
+      onKeyDown={(event) => event.key === 'Escape' && setOpen(false)}
+      className="fixed inset-0 z-[80] flex flex-col bg-[var(--maze-surface)] text-[var(--maze-text)] sm:inset-auto sm:bottom-6 sm:right-6 sm:h-[36rem] sm:max-h-[calc(100dvh-3rem)] sm:w-[26rem] sm:rounded-2xl sm:border sm:border-[var(--maze-surface-muted)] sm:shadow-2xl"
     >
-      <div className="flex items-center gap-2 border-b border-[#E2E8F0] px-3 py-2 dark:border-[#333]">
-        <Sparkles className="h-4 w-4 shrink-0" />
+      <header className="flex items-center gap-1 border-b border-[var(--maze-surface-muted)] px-2 py-1">
+        {view === 'history' ? (
+          <button type="button" onClick={() => setView('chat')} aria-label="Back to chat" className={iconButton}>
+            <ArrowLeft aria-hidden="true" className="h-4 w-4" />
+          </button>
+        ) : (
+          <span className="grid h-11 w-9 shrink-0 place-items-center">
+            <Sparkles aria-hidden="true" className="h-4 w-4" />
+          </span>
+        )}
         <div className="min-w-0 flex-1">
-          <h2 className="text-sm font-bold">Iota</h2>
-          {status.modes.length > 1 ? (
+          <h2 className="text-sm font-bold">{view === 'history' ? 'Your chats' : 'Iota'}</h2>
+          {view === 'history' ? null : status.modes.length > 1 ? (
             <MazeSelect
               aria-label="Assistant"
               value={current}
+              disabled={busy}
               onChange={(event) => {
                 setMode(event.target.value as IotaMode);
                 clear();
@@ -164,150 +233,219 @@ export function IotaPanel({ token, identity }: IotaPanelProps) {
               ))}
             </MazeSelect>
           ) : (
-            <p className="text-xs">{IOTA_MODE_LABELS[current]}</p>
+            <p className="text-xs text-[var(--maze-text-muted)]">{IOTA_MODE_LABELS[current]}</p>
           )}
         </div>
-        <button type="button" onClick={clear} disabled={busy} aria-label="New chat" className="p-2 disabled:opacity-40">
-          <Plus className="h-4 w-4" />
-        </button>
-        {conversation ? (
+        {view === 'chat' ? (
           <button
             type="button"
-            aria-label="Delete this chat"
-            className="p-2"
-            onClick={() =>
-              void run(async () => {
-                await api.iotaDelete(token, conversation);
-                clear();
-                await refresh();
-              })
-            }
+            onClick={() => {
+              setDeleting('');
+              setView('history');
+              void refresh();
+            }}
+            disabled={busy}
+            aria-label="Your chats"
+            className={iconButton}
           >
-            <Trash2 className="h-4 w-4" />
+            <History aria-hidden="true" className="h-4 w-4" />
           </button>
         ) : null}
-        <button type="button" onClick={() => setOpen(false)} aria-label="Close Iota" className="p-2">
-          <X className="h-4 w-4" />
+        <button type="button" onClick={clear} disabled={busy} aria-label="New chat" className={iconButton}>
+          <Plus aria-hidden="true" className="h-4 w-4" />
         </button>
-      </div>
+        <button type="button" onClick={() => setOpen(false)} aria-label="Close Iota" className={iconButton}>
+          <X aria-hidden="true" className="h-4 w-4" />
+        </button>
+      </header>
 
-      <div className="flex-1 space-y-2 overflow-y-auto px-3 py-3 text-sm" aria-live="polite">
-        {messages.length === 0 ? (
-          <div className="space-y-2">
-            <p>
-              {status.data_access
-                ? 'Ask about your records or how to do something in Maze.'
-                : 'Ask how to do something in Maze. Iota cannot see your records yet.'}
-            </p>
-            <p className="text-xs opacity-70">
-              Messages are processed by Google Gemini. Do not type passwords, PINs or ID numbers.
-            </p>
-            {status.conversations.some((item) => item.mode === current) ? (
-              <MazeSelect
-                aria-label="Earlier chats"
-                value=""
-                onChange={(event) => void openSaved(event.target.value)}
-                className="w-full rounded-lg border border-[#E2E8F0] bg-transparent p-2 text-xs dark:border-[#333]"
-              >
-                <option value="">Earlier chats…</option>
-                {status.conversations
-                  .filter((item) => item.mode === current)
-                  .map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.title}
-                    </option>
-                  ))}
-              </MazeSelect>
-            ) : null}
-          </div>
-        ) : null}
-        {messages.map((item, index) => (
-          <p
-            key={index}
-            className={`w-fit max-w-[85%] whitespace-pre-wrap break-words rounded-2xl px-3 py-2 ${
-              item.role === 'user'
-                ? 'ml-auto bg-[#141414] text-white dark:bg-white dark:text-[#141414]'
-                : 'bg-[#F1F5F9] dark:bg-[#262626]'
-            }`}
-          >
-            {item.text}
+      {view === 'history' ? (
+        <div className="flex-1 space-y-4 overflow-y-auto px-3 py-3 text-sm">
+          <section aria-label="Allowance" className="space-y-3">
+            <Meter label="Today" percent={day} />
+            <Meter label="This month" percent={month} />
+          </section>
+          {status.conversations.length ? (
+            <ul className="divide-y divide-[var(--maze-surface-muted)]">
+              {status.conversations.map((item) => (
+                <li key={item.id} className="py-1">
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void openSaved(item.id)}
+                      className={`min-h-[44px] min-w-0 flex-1 rounded-lg text-left ${focusRing}`}
+                    >
+                      <span className="block truncate font-medium">{item.title}</span>
+                      <span className="block text-xs text-[var(--maze-text-muted)]">
+                        {IOTA_MODE_LABELS[item.mode]}, {when(item.updated)}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => setDeleting(item.id)}
+                      aria-label={`Delete chat: ${item.title}`}
+                      className={iconButton}
+                    >
+                      <Trash2 aria-hidden="true" className="h-4 w-4" />
+                    </button>
+                  </div>
+                  {deleting === item.id ? (
+                    <div className="flex gap-2 pb-2">
+                      <button type="button" disabled={busy} onClick={() => void remove(item.id)} className={primaryButton}>
+                        Delete chat
+                      </button>
+                      <button type="button" onClick={() => setDeleting('')} className={quietButton}>
+                        Keep it
+                      </button>
+                    </div>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p>No saved chats yet.</p>
+          )}
+          <p className="text-xs text-[var(--maze-text-muted)]">
+            Chats are removed {status.keep_days} days after their last message.
           </p>
-        ))}
-        {actions.map((action) => (
-          <div key={action.id} className="space-y-2 rounded-xl border border-[#E2E8F0] p-3 dark:border-[#333]">
-            <p className="font-semibold">{action.summary}</p>
-            {action.status === 'pending' ? (
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void decide(action, 'confirm')}
-                  className="whitespace-nowrap rounded-lg bg-[#141414] px-3 py-2 text-xs font-semibold text-white disabled:opacity-50 dark:bg-white dark:text-[#141414]"
-                >
-                  Confirm
+          {status.conversations.length > 1 ? (
+            deleting === 'all' ? (
+              <div className="flex flex-wrap gap-2">
+                <button type="button" disabled={busy} onClick={() => void remove('all')} className={primaryButton}>
+                  Delete all chats
                 </button>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void decide(action, 'cancel')}
-                  className="whitespace-nowrap rounded-lg border border-[#E2E8F0] px-3 py-2 text-xs font-semibold disabled:opacity-50 dark:border-[#333]"
-                >
-                  Cancel
+                <button type="button" onClick={() => setDeleting('')} className={quietButton}>
+                  Keep them
                 </button>
               </div>
             ) : (
-              <p className="text-xs opacity-70">
-                {action.status === 'done' ? 'Done' : action.status === 'cancelled' ? 'Cancelled' : 'Not done. Ask again.'}
+              <button type="button" onClick={() => setDeleting('all')} className={quietButton}>
+                Delete all
+              </button>
+            )
+          ) : null}
+          {error ? (
+            <p role="alert" className="text-xs text-[var(--maze-danger)]">
+              {error}
+            </p>
+          ) : null}
+        </div>
+      ) : (
+        <div className="flex-1 space-y-2 overflow-y-auto px-3 py-3 text-sm" aria-live="polite">
+          {messages.length === 0 ? (
+            <div className="space-y-2">
+              <p className="text-base font-semibold">
+                {status.data_access ? 'Ask about your records or how Maze works.' : 'Ask how to do something in Maze.'}
               </p>
-            )}
-          </div>
-        ))}
-        {partial ? (
-          <p className="w-fit max-w-[85%] whitespace-pre-wrap break-words rounded-2xl bg-[#F1F5F9] px-3 py-2 dark:bg-[#262626]">
-            {partial}
-          </p>
-        ) : busy ? (
-          <p className="text-xs opacity-70">Working…</p>
-        ) : null}
-        {error ? (
-          <p role="alert" className="text-xs text-[#D92B2B]">
-            {error}
-          </p>
-        ) : null}
-        <div ref={end} />
-      </div>
+              {status.data_access ? null : <p>Iota cannot see your records yet.</p>}
+              <p className="text-xs text-[var(--maze-text-muted)]">
+                Messages are processed by Google Gemini. Do not type passwords, PINs or ID numbers.
+              </p>
+            </div>
+          ) : null}
+          {messages.map((item, index) => (
+            <p
+              key={index}
+              className={`w-fit max-w-[85%] whitespace-pre-wrap break-words rounded-2xl px-3 py-2 ${
+                item.role === 'user'
+                  ? 'ml-auto bg-[var(--maze-msg-sent-bg)] text-[var(--maze-msg-sent-text)]'
+                  : 'bg-[var(--maze-msg-received-bg)] text-[var(--maze-msg-received-text)]'
+              }`}
+            >
+              {item.text}
+            </p>
+          ))}
+          {actions.map((action) => (
+            <section
+              key={action.id}
+              aria-label="Change waiting for you"
+              className="space-y-3 rounded-xl border border-[var(--maze-border)] p-3"
+            >
+              <p className="font-semibold">{action.summary}</p>
+              {action.details?.length ? (
+                <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs">
+                  {action.details.map((detail) => (
+                    <React.Fragment key={detail.label}>
+                      <dt className="text-[var(--maze-text-muted)]">{detail.label}</dt>
+                      <dd className="break-words font-medium">{detail.value}</dd>
+                    </React.Fragment>
+                  ))}
+                </dl>
+              ) : null}
+              {action.status === 'pending' ? (
+                <div className="flex gap-2">
+                  <button type="button" disabled={busy} onClick={() => void decide(action, 'confirm')} className={primaryButton}>
+                    Confirm
+                  </button>
+                  <button type="button" disabled={busy} onClick={() => void decide(action, 'cancel')} className={quietButton}>
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <p className="text-xs text-[var(--maze-text-muted)]">{actionState[action.status]}</p>
+              )}
+            </section>
+          ))}
+          {partial ? (
+            <p className="w-fit max-w-[85%] whitespace-pre-wrap break-words rounded-2xl bg-[var(--maze-msg-received-bg)] px-3 py-2 text-[var(--maze-msg-received-text)]">
+              {partial}
+            </p>
+          ) : busy ? (
+            <p className="text-xs text-[var(--maze-text-muted)]">Working…</p>
+          ) : null}
+          {error ? (
+            <p role="alert" className="text-xs text-[var(--maze-danger)]">
+              {error}
+            </p>
+          ) : null}
+          <div ref={end} />
+        </div>
+      )}
 
-      <form
-        className="flex items-end gap-2 border-t border-[#E2E8F0] p-2 safe-bottom dark:border-[#333]"
-        onSubmit={(event) => {
-          event.preventDefault();
-          send();
-        }}
-      >
-        <textarea
-          aria-label="Message Iota"
-          value={draft}
-          rows={1}
-          maxLength={IOTA_MAX_MESSAGE}
-          placeholder="Ask Iota"
-          onChange={(event) => setDraft(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' && !event.shiftKey) {
+      {view === 'chat' ? (
+        <div className="border-t border-[var(--maze-surface-muted)] p-2 safe-bottom">
+          {day >= 80 || month >= 80 ? (
+            <p role="status" className="mb-2 text-xs text-[var(--maze-warning)]">
+              {usedUp
+                ? `You have used ${day >= 100 ? "today's" : "this month's"} Iota allowance.`
+                : `${Math.max(day, month)}% of your Iota allowance is used.`}
+            </p>
+          ) : null}
+          <form
+            className="flex items-end gap-2"
+            onSubmit={(event) => {
               event.preventDefault();
               send();
-            }
-          }}
-          className="max-h-24 min-h-[40px] flex-1 resize-none rounded-xl border border-[#E2E8F0] bg-transparent px-3 py-2 text-base sm:text-sm dark:border-[#333]"
-        />
-        <button
-          type="submit"
-          disabled={busy || !draft.trim()}
-          aria-label="Send"
-          className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[#141414] text-white disabled:opacity-40 dark:bg-white dark:text-[#141414]"
-        >
-          <Send className="h-4 w-4" />
-        </button>
-      </form>
+            }}
+          >
+            <textarea
+              aria-label="Message Iota"
+              value={draft}
+              rows={1}
+              maxLength={IOTA_MAX_MESSAGE}
+              placeholder="Ask Iota"
+              onChange={(event) => setDraft(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && !event.shiftKey) {
+                  event.preventDefault();
+                  send();
+                }
+              }}
+              className={`max-h-24 min-h-[44px] flex-1 resize-none rounded-xl border border-[var(--maze-border)] bg-transparent px-3 py-2.5 text-base sm:text-sm ${focusRing}`}
+            />
+            <button
+              type="submit"
+              disabled={busy || !draft.trim()}
+              aria-label="Send"
+              className={`grid h-11 w-11 shrink-0 place-items-center rounded-full bg-[var(--maze-accent)] text-[var(--maze-surface)] disabled:opacity-40 ${focusRing}`}
+            >
+              <Send aria-hidden="true" className="h-4 w-4" />
+            </button>
+          </form>
+        </div>
+      ) : null}
     </div>
   );
 }

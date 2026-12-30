@@ -1,5 +1,5 @@
 import type { AdminTaxonomyState, BrandList, BrandRequest, BusinessBrand, ProductCategory, ProductFieldData, StoreAisle, TaxonomyCategoriesResponse } from '../shared/taxonomy/types.ts';
-import type { IotaAction, IotaConversation, IotaMode, IotaReply, IotaStatus } from '../shared/iota.ts';
+import type { IotaAction, IotaConversation, IotaMode, IotaAdminOverview, IotaReply, IotaStatus } from '../shared/iota.ts';
 import { clearRowCopies, type RowPage, type RowPosition, type RowsMarker } from './rowSync.ts';
 import type { MallFacet } from '../shared/taxonomy/mallFacets';
 import type {
@@ -1279,6 +1279,11 @@ export const api = {
   iotaDelete: (token: string | null, id: string) =>
     requestJson<{ ok: boolean }>('DELETE', `/api/iota/conversations/${encodeURIComponent(id)}`, undefined, token),
   iotaChat: streamIotaChat,
+  iotaDeleteAll: (token: string | null) => requestJson<{ ok: boolean }>('DELETE', '/api/iota/conversations', undefined, token),
+  iotaAdmin: (token: string | null, days: number) =>
+    requestJson<IotaAdminOverview>('GET', `/api/iota/usage?days=${days}`, undefined, token),
+  iotaSetLimits: (token: string | null, account: string, limits: { daily_tokens: number | null; monthly_usd: number | null }) =>
+    requestJson<{ ok: boolean }>('PUT', `/api/iota/admin/limits/${encodeURIComponent(account)}`, limits, token),
   iotaAction: (token: string | null, id: string, choice: 'confirm' | 'cancel') =>
     requestJson<IotaAction>('POST', `/api/iota/actions/${encodeURIComponent(id)}/${choice}`, {}, token),
 

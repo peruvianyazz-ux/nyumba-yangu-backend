@@ -1098,3 +1098,7 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 ## Iota: usage log and streaming (30 Dec 2026, branch feat/iota-streaming-logs)
 - Done: per-call log without content (migration 0124), admin totals endpoint, answers streamed to the chat panel.
 - Open: real Gemini stream NOT RUN; real Cloudflare streaming NOT RUN; no admin screen for usage.
+
+## Iota controls and screens (30 Dec 2026, branch feat/iota-controls)
+- Done: one permission rule for tools and actions, provider registry, history limits, action framework, token and spend limits (migration 0125), chat history and allowance views, admin Iota section.
+- Checked with sample data at 360px and 1100px, light theme. Open: dark theme, real Gemini, real D1 NOT RUN.

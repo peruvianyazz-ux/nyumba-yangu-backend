@@ -6,32 +6,21 @@ import { IOTA_MAX_MESSAGE, IOTA_MODE_LABELS, type IotaAction, type IotaMode, typ
 import type { Env } from '../../index.ts';
 import { GuardError, errorResponse, jsonResponse, requireBusiness, requirePlatformAdmin, requireSessionIdentity, type BusinessContext } from '../_shared/guards.ts';
 import type { WorkerModule } from '../registry.ts';
-import { DEFAULT_GEMINI_MODEL, geminiProvider } from './gemini.ts';
-import { iotaHost } from './host.ts';
-import { usageSummary, writeEvents, type IotaEvent } from './log.ts';
-import { AiProviderError, type AiProvider, type AiResult } from './provider.ts';
+import { allowed } from './access.ts';
+import { actionKind } from './actions.ts';
+import { runAssistant, type Turn } from './assistant.ts';
+import { adminUsage, readBudget, setLimits } from './budget.ts';
+import { usageSummary } from './log.ts';
+import { AiProviderError } from './provider.ts';
+import { activeProvider, type ActiveProvider } from './providers.ts';
 import * as store from './store.ts';
 import { toolsFor, type ToolContext } from './tools.ts';
 
-const MAX_TOOL_ROUNDS = 4;
-
 type IotaEnv = Env & {
-  GEMINI_API_KEY?: string;
-  /** Set to 'off' to hide Iota even with a key. */
-  IOTA_ENABLED?: string;
-  IOTA_MODEL?: string;
-  /** 'on' lets Iota send account records to the model. Only for a billed (paid) Gemini project. */
+  /** 'on' lets Iota send account records to the model. Only for a billed (paid) project. */
   IOTA_DATA_ACCESS?: string;
   IOTA_DAILY_LIMIT?: string;
 };
-
-const modelFor = (env: IotaEnv) => String(env.IOTA_MODEL || '').trim() || DEFAULT_GEMINI_MODEL;
-
-function providerFor(env: IotaEnv): AiProvider | null {
-  const key = String(env.GEMINI_API_KEY || '').trim();
-  if (!key || env.IOTA_ENABLED === 'off') return null;
-  return geminiProvider(key, modelFor(env));
-}
 
 interface Caller {
   uid: string;
@@ -88,7 +77,7 @@ function limitsFor(env: IotaEnv, caller: Caller) {
   ];
 }
 
-async function chat(request: Request, env: IotaEnv, provider: AiProvider): Promise<Response> {
+async function chat(request: Request, env: IotaEnv, active: ActiveProvider): Promise<Response> {
   const caller = await callerFor(request, env);
   const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
   const message = typeof body?.message === 'string' ? body.message.trim() : '';
@@ -112,6 +101,10 @@ async function chat(request: Request, env: IotaEnv, provider: AiProvider): Promi
     });
   }
 
+  const budget = await readBudget(env.DB, env, caller.uid);
+  const refusal = budget.refusal();
+  if (refusal) return errorResponse(429, 'BUDGET_REACHED', refusal);
+
   const conversation = existing || `ic_${crypto.randomUUID()}`;
   const actions: IotaAction[] = [];
   const dataAccess = env.IOTA_DATA_ACCESS === 'on';
@@ -122,77 +115,35 @@ async function chat(request: Request, env: IotaEnv, provider: AiProvider): Promi
     mode,
     dataAccess,
     business: mode === 'business' ? caller.business : null,
-    async propose(kind, args, summary) {
-      if (actions.length >= 5) return '';
-      const action = await store.createAction(env.DB, { conversation, uid: caller.uid, owner: caller.owner, kind, args, summary });
-      actions.push(action);
-      return action.id;
+    async propose(kind, parsed) {
+      if (actions.length >= 5) return;
+      actions.push(
+        await store.createAction(env.DB, { conversation, uid: caller.uid, owner: caller.owner, kind: kind.kind, ...parsed })
+      );
     },
   };
   const tools = toolsFor(ctx);
   const history = existing ? await store.recentMessages(env.DB, existing, store.HISTORY_LINES) : [];
-  const session = provider.start({
-    system: systemPrompt(mode, dataAccess),
-    history,
-    message,
-    tools: tools.map(({ name, description, parameters }) => ({ name, description, parameters })),
-  });
 
-  const events: IotaEvent[] = [];
-  const logged = { id: crypto.randomUUID(), uid: caller.uid, mode };
-
-  const modelTurn = async (results?: AiResult[], onText?: (piece: string) => void) => {
-    const started = Date.now();
-    const event: IotaEvent = { kind: 'model', name: modelFor(env), ok: false, latency_ms: 0 };
-    events.push(event);
-    try {
-      const turn = await session.next(results, onText);
-      Object.assign(event, { ok: true, usage: turn.usage });
-      return turn;
-    } catch (err) {
-      event.error = err instanceof AiProviderError ? `http_${err.status}` : 'failed';
-      throw err;
-    } finally {
-      event.latency_ms = Date.now() - started;
-    }
-  };
-
-  const runTool = async (name: string, args: Record<string, unknown>): Promise<unknown> => {
-    const tool = tools.find((candidate) => candidate.name === name);
-    const started = Date.now();
-    // A name the model made up is not recorded as given.
-    const event: IotaEvent = { kind: 'tool', name: tool?.name || 'unknown', ok: false, latency_ms: 0 };
-    events.push(event);
-    try {
-      if (!tool) {
-        event.error = 'not_available';
-        return { error: 'That tool is not available.' };
-      }
-      const result = await tool.run(ctx, args);
-      event.ok = !(result && typeof result === 'object' && 'error' in result);
-      if (!event.ok) event.error = 'refused';
-      return result;
-    } catch (err) {
-      event.error = err instanceof Error ? err.name : 'failed';
-      console.warn(`[iota] tool ${event.name} failed: ${event.error}`);
-      return { error: 'That information could not be read.' };
-    } finally {
-      event.latency_ms = Date.now() - started;
-    }
+  const turn: Turn = {
+    env,
+    active,
+    ctx,
+    tools,
+    budget,
+    log: { id: crypto.randomUUID(), uid: caller.uid, mode },
+    request: {
+      system: systemPrompt(mode, dataAccess),
+      history: history.map((line) => ({ role: line.role, text: line.text.slice(0, IOTA_MAX_MESSAGE) })),
+      message,
+      tools: tools.map(({ name, description, parameters }) => ({ name, description, parameters })),
+    },
   };
 
   const answer = async (onText?: (piece: string) => void): Promise<IotaReply> => {
     let reply = '';
     try {
-      let turn = await modelTurn(undefined, onText);
-      for (let round = 0; turn.calls.length && round < MAX_TOOL_ROUNDS; round += 1) {
-        const results: AiResult[] = [];
-        for (const call of turn.calls) {
-          results.push({ id: call.id, name: call.name, result: await runTool(call.name, call.args) });
-        }
-        turn = await modelTurn(results, onText);
-      }
-      reply = turn.text.trim().slice(0, 8000);
+      reply = await runAssistant(turn, onText);
     } catch (err) {
       if (!(err instanceof AiProviderError)) throw err;
       throw new GuardError(
@@ -200,12 +151,11 @@ async function chat(request: Request, env: IotaEnv, provider: AiProvider): Promi
         'MODEL_UNAVAILABLE',
         err.status === 429 ? 'Iota is busy. Try again in a minute.' : 'Iota could not answer. Try again.'
       );
-    } finally {
-      await writeEvents(env.DB, logged, events);
     }
     reply ||= actions.length ? 'Please check and confirm below.' : 'I could not work out an answer. Try asking another way.';
     await store.saveTurn(env.DB, { id: conversation, uid: caller.uid, owner: caller.owner, mode, message, reply });
-    return { conversation_id: conversation, mode, reply, actions };
+    if (!existing) await store.pruneConversations(env.DB, caller.owner);
+    return { conversation_id: conversation, mode, reply, actions, allowance: budget.allowance() };
   };
 
   if (body?.stream !== true) return jsonResponse(await answer());
@@ -233,33 +183,25 @@ async function chat(request: Request, env: IotaEnv, provider: AiProvider): Promi
   });
 }
 
-/** Runs an approved action through the ordinary route for it, as the person who tapped Confirm. */
+/** Runs an approved action, after checking again that this person may still do it. */
 async function confirm(request: Request, env: IotaEnv, id: string): Promise<Response> {
   const caller = await callerFor(request, env);
-  const action = await store.claimAction(env.DB, caller.owner, id, 'done');
-  if (!action) throw new GuardError(409, 'ACTION_NOT_PENDING', 'This action is no longer waiting. Ask Iota again.');
-  let ok = false;
-  if (action.kind === 'add_shopping_item' && caller.modes.includes('household')) {
-    const args = JSON.parse(action.args) as { product: string; qty: number };
-    const item = {
-      id: `iota_${id.slice(3, 15)}`,
-      product: args.product,
-      qty: args.qty,
-      est_price: 0,
-      trip_id: null,
-      picked: false,
-      by: 'Iota',
-    };
-    const res = await iotaHost().callApi(env, request, 'POST', '/api/sync', {
-      changes: [{ kind: 'shopping_items', key: item.id, base: null, new: item }],
-    });
-    ok = res.ok;
-  }
-  if (!ok) {
+  const gone = () => new GuardError(409, 'ACTION_NOT_PENDING', 'This action is no longer waiting. Ask Iota again.');
+  const pending = await store.pendingAction(env.DB, caller.owner, id);
+  if (!pending) throw gone();
+  const kind = actionKind(pending.kind);
+  const may =
+    kind && kind.modes.some((mode) => caller.modes.includes(mode) && allowed(kind, { mode, business: caller.business }));
+  if (!kind || !may) throw new GuardError(403, 'FORBIDDEN', 'You can no longer do this.');
+  const parsed = kind.parse(JSON.parse(pending.args) as Record<string, unknown>);
+  if ('error' in parsed) throw gone();
+  // Only the tap that claims it goes on, so it cannot run twice.
+  if (!(await store.claimAction(env.DB, caller.owner, id, 'done'))) throw gone();
+  if (!(await kind.execute(env, request, parsed.args, id).catch(() => false))) {
     await store.markActionFailed(env.DB, id);
     throw new GuardError(502, 'ACTION_FAILED', 'That could not be saved.');
   }
-  return jsonResponse({ id, summary: action.summary, status: 'done' });
+  return jsonResponse({ id, summary: pending.summary, status: 'done' });
 }
 
 export const iotaModule: WorkerModule = {
@@ -267,18 +209,55 @@ export const iotaModule: WorkerModule = {
   register(router) {
     router.get('/api/iota', async ({ request, env }) => {
       const caller = await callerFor(request, env);
+      const budget = await readBudget(env.DB, env, caller.uid);
       return jsonResponse({
-        enabled: Boolean(providerFor(env as IotaEnv)),
+        enabled: Boolean(activeProvider(env)),
         data_access: (env as IotaEnv).IOTA_DATA_ACCESS === 'on',
         modes: caller.modes,
         conversations: await store.listConversations(env.DB, caller.owner),
+        allowance: budget.allowance(),
+        keep_days: store.KEEP_DAYS,
       });
     });
 
     router.get('/api/iota/usage', async ({ request, env }) => {
       await requirePlatformAdmin(request, env);
       const days = Math.min(90, Math.max(1, Number.parseInt(new URL(request.url).searchParams.get('days') || '7', 10) || 7));
-      return jsonResponse({ days, usage: await usageSummary(env.DB, days) });
+      const active = activeProvider(env);
+      return jsonResponse({
+        days,
+        usage: await usageSummary(env.DB, days),
+        ...(await adminUsage(env.DB, env)),
+        model: active ? { provider: active.name, name: active.model, price: active.price } : null,
+        data_access: (env as IotaEnv).IOTA_DATA_ACCESS === 'on',
+      });
+    });
+
+    router.put('/api/iota/admin/limits/:account', async ({ request, env, params }) => {
+      const admin = await requirePlatformAdmin(request, env);
+      const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+      const read = (value: unknown, max: number): number | null => {
+        if (value === null) return null;
+        if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > max) {
+          throw new GuardError(400, 'BAD_LIMIT', 'Enter a limit of zero or more.');
+        }
+        return value;
+      };
+      const limits = {
+        daily_tokens: read(body?.daily_tokens, 100_000_000),
+        monthly_usd: read(body?.monthly_usd, 100_000),
+      };
+      if (limits.daily_tokens !== null) limits.daily_tokens = Math.round(limits.daily_tokens);
+      if (!(await setLimits(env.DB, admin.uid, decodeURIComponent(params.account!), limits))) {
+        throw new GuardError(404, 'NOT_FOUND', 'No account with that username or ID.');
+      }
+      return jsonResponse({ ok: true });
+    });
+
+    router.delete('/api/iota/conversations', async ({ request, env }) => {
+      const caller = await callerFor(request, env);
+      await store.deleteAllConversations(env.DB, caller.owner);
+      return jsonResponse({ ok: true });
     });
 
     router.get('/api/iota/conversations/:id', async ({ request, env, params }) => {
@@ -297,12 +276,12 @@ export const iotaModule: WorkerModule = {
     });
 
     router.post('/api/iota/chat', async ({ request, env }) => {
-      const provider = providerFor(env as IotaEnv);
-      if (!provider) {
+      const active = activeProvider(env);
+      if (!active) {
         await requireSessionIdentity(request, env);
         throw new GuardError(503, 'IOTA_NOT_CONFIGURED', 'Iota is not switched on yet.');
       }
-      return chat(request, env as IotaEnv, provider);
+      return chat(request, env as IotaEnv, active);
     });
 
     router.post('/api/iota/actions/:id/confirm', ({ request, env, params }) =>
