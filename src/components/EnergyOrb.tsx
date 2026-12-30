@@ -3,6 +3,7 @@ import React, { useEffect, useMemo, useRef } from 'react';
 interface EnergyOrbProps {
   size?: 'sm' | 'md' | 'lg';
   active?: boolean;
+  activity?: 'idle' | 'listening' | 'processing' | 'generating' | 'action' | 'error';
   className?: string;
 }
 
@@ -31,13 +32,16 @@ interface LatticePoint {
 export const EnergyOrb: React.FC<EnergyOrbProps> = ({
   size = 'lg',
   active = false,
+  activity,
   className = '',
 }) => {
   const cfg = SIZE_CONFIG[size];
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const activeRef = useRef(active);
+  const activityRef = useRef(activity ?? (active ? 'processing' : 'idle'));
   const hoverRef = useRef(false);
   activeRef.current = active;
+  activityRef.current = activity ?? (active ? 'processing' : 'idle');
 
   const lattice = useMemo<LatticePoint[]>(() => {
     const pts: LatticePoint[] = [];
@@ -130,7 +134,8 @@ export const EnergyOrb: React.FC<EnergyOrbProps> = ({
       const cosX = Math.cos(rotX);
       const sinX = Math.sin(rotX);
 
-      const ampBoost = activeRef.current || hoverRef.current ? 1.28 : 1.0;
+      const stage = activityRef.current;
+      const ampBoost = stage === 'generating' || stage === 'action' ? 1.55 : stage === 'processing' ? 1.35 : stage === 'listening' ? 1.18 : stage === 'error' ? 1.08 : hoverRef.current ? 1.12 : 1.0;
 
       for (let i = 0; i < lattice.length; i += 1) {
         const p = lattice[i];
@@ -190,7 +195,8 @@ export const EnergyOrb: React.FC<EnergyOrbProps> = ({
       const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
       lastTs = now;
       if (!document.hidden) {
-        const speed = activeRef.current || hoverRef.current ? 1.55 : 0.85;
+        const stage = activityRef.current;
+        const speed = stage === 'action' ? 3.1 : stage === 'generating' ? 2.5 : stage === 'processing' ? 1.9 : stage === 'listening' ? 1.25 : stage === 'error' ? 0.55 : hoverRef.current ? 1.15 : 0.65;
         phase += dt * speed;
         drawFrame(phase);
       }
@@ -210,6 +216,7 @@ export const EnergyOrb: React.FC<EnergyOrbProps> = ({
   return (
     <div
       aria-hidden="true"
+      data-orb-activity={activity ?? (active ? 'processing' : 'idle')}
       onMouseEnter={() => {
         hoverRef.current = true;
       }}
