@@ -25,14 +25,16 @@ export const PROVIDERS: Record<string, ProviderEntry> = {
 };
 
 const DEFAULT_FALLBACK_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
-const FALLBACK_STATUSES = new Set([408, 425, 500, 502, 503, 504]);
+// 502 is excluded because an SSE error after HTTP 200 is also represented as 502; replaying
+// after streamed deltas could duplicate visible text. HTTP 503/other transient statuses are safe.
+const FALLBACK_STATUSES = new Set([408, 425, 500, 503, 504]);
 
-function withGeminiFallbacks(key: string, primary: string, fallbacks: string[]): AiProvider {
+export function geminiFallbackProvider(\n  key: string,\n  primary: string,\n  fallbacks: string[],\n  fetcher: typeof fetch = fetch,\n  sleep?: (ms: number) => Promise<void>\n): AiProvider {
   return {
     start(request: AiRequest): AiSession {
       const sessions = [primary, ...fallbacks].map((model, index) => ({
         model,
-        session: geminiProvider(key, model, fetch, undefined, index === 0 ? 3 : 1).start(request),
+        session: geminiProvider(key, model, fetcher, sleep, index === 0 ? 3 : 1).start(request),
       }));
       let selected = 0;
       let firstCall = true;
@@ -94,7 +96,7 @@ export function activeProvider(env: object): ActiveProvider | null {
       output: price('IOTA_PRICE_OUTPUT_USD', entry.price.output),
     },
     provider: name === 'gemini' && fallbackModels.length
-      ? withGeminiFallbacks(key, model, fallbackModels)
+      ? geminiFallbackProvider(key, model, fallbackModels)
       : entry.create(key, model),
   };
 }
