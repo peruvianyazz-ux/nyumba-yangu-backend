@@ -2,7 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { geminiProvider, DEFAULT_GEMINI_MODEL } from '../worker/modules/iota/gemini.ts';
 import { AiProviderError } from '../worker/modules/iota/provider.ts';
-import { geminiFallbackProvider } from '../worker/modules/iota/providers.ts';
+import { geminiFallbackProvider, parseFallbackModels } from '../worker/modules/iota/providers.ts';
+
+test('Iota fallback configuration defaults only when unset and accepts an empty disable value', () => {
+  assert.deepEqual(parseFallbackModels(undefined, 'gemini-3.8-flash'), ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']);
+  assert.deepEqual(parseFallbackModels('', 'gemini-3.8-flash'), []);
+  assert.deepEqual(parseFallbackModels(' gemini-3.5-flash-lite, gemini-3.5-flash-lite,gemini-3.8-flash,gemini-3.1-flash-lite', 'gemini-3.8-flash'), ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite']);
+});
 
 test('Iota falls back through low-cost Gemini models after primary 503 exhaustion', async () => {
   const attempted: string[] = [];
@@ -61,7 +67,7 @@ test('Iota does not replay a failed SSE stream into a fallback model', async () 
     ['gemini-3.5-flash-lite'],
     async (_url, init) => {
       attempted.push(JSON.parse(String(init?.body)).model as string);
-      const body = 'data: {"event_type":"error","error":{"status":"SERVICE_UNAVAILABLE"}}\\n\\n';
+      const body = 'data: {"event_type":"error","error":{"status":"SERVICE_UNAVAILABLE"}}\n\n';
       return new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } });
     },
     async () => undefined
