@@ -931,25 +931,11 @@ export const SupportChatModal: React.FC<SupportChatModalProps> = ({
 
           {/* Compact Support Quick-Jump */}
           <div className="pointer-events-none absolute bottom-3.5 right-3.5 z-20 flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                const unreadSupport = isAdmin
-                  ? threads.find((t) => t.kind === 'support' && t.unread > 0)
-                  : undefined;
-                const supportThread = threads.find((t) => t.kind === 'support');
-                handleOpenThread(
-                  unreadSupport?.thread_id ||
-                    supportThread?.thread_id ||
-                    (isAdmin ? ANNOUNCEMENTS_THREAD_ID : myUid)
-                );
-              }}
-              title="Open Maze Support"
-              aria-label="Open Maze Support"
-              className="pointer-events-auto p-1 rounded-full bg-white dark:bg-[#1C1C1E] border border-[var(--maze-border)] hover:scale-105 transition-transform"
-            >
-              <EnergyOrb size="sm" active={sending || loading} />
-            </button>
+            <EnergyOrb
+              size="sm"
+              active={sending || loading}
+              className="pointer-events-auto transition-transform hover:scale-105"
+            />
           </div>
         </aside>
 
