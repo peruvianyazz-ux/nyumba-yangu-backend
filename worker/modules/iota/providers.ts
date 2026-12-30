@@ -29,7 +29,24 @@ const DEFAULT_FALLBACK_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite
 // after streamed deltas could duplicate visible text. HTTP 503/other transient statuses are safe.
 const FALLBACK_STATUSES = new Set([408, 425, 500, 503, 504]);
 
-export function geminiFallbackProvider(\n  key: string,\n  primary: string,\n  fallbacks: string[],\n  fetcher: typeof fetch = fetch,\n  sleep?: (ms: number) => Promise<void>\n): AiProvider {
+export function parseFallbackModels(setting: unknown, primary: string): string[] {
+  const configured = setting === undefined || setting === null
+    ? DEFAULT_FALLBACK_MODELS.join(',')
+    : String(setting);
+  return configured
+    .split(',')
+    .map((value) => value.trim())
+    .filter((value, index, all) => Boolean(value) && value !== primary && all.indexOf(value) === index)
+    .slice(0, 3);
+}
+
+export function geminiFallbackProvider(
+  key: string,
+  primary: string,
+  fallbacks: string[],
+  fetcher: typeof fetch = fetch,
+  sleep?: (ms: number) => Promise<void>
+): AiProvider {
   return {
     start(request: AiRequest): AiSession {
       const sessions = [primary, ...fallbacks].map((model, index) => ({
@@ -83,11 +100,7 @@ export function activeProvider(env: object): ActiveProvider | null {
     const value = Number(read(setting) || NaN);
     return Number.isFinite(value) && value >= 0 ? value : fallback;
   };
-  const fallbackModels = (read('IOTA_FALLBACK_MODELS') || DEFAULT_FALLBACK_MODELS.join(','))
-    .split(',')
-    .map((value) => value.trim())
-    .filter((value, index, all) => Boolean(value) && value !== model && all.indexOf(value) === index)
-    .slice(0, 3);
+  const fallbackModels = parseFallbackModels(vars.IOTA_FALLBACK_MODELS, model);
   return {
     name,
     model,
