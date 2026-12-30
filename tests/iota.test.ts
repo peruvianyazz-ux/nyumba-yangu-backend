@@ -182,3 +182,77 @@ test('requests are rate limited, and Iota stays off without a key', async () => 
     sqlite.close();
   }
 });
+
+test('an answer streams in pieces, keeps tool steps intact, and is logged without its content', async () => {
+  const { sqlite, env } = setup({ IOTA_DATA_ACCESS: 'on' });
+  const real = globalThis.fetch;
+  const requests: any[] = [];
+  const sse = (events: object[]) =>
+    new Response(events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join('') + 'data: [DONE]\n\n');
+  const done = {
+    event_type: 'interaction.completed',
+    interaction: { status: 'completed', usage: { total_input_tokens: 11, total_output_tokens: 5, total_thought_tokens: 2 } },
+  };
+  const script = [
+    sse([
+      { event_type: 'step.start', index: 0, step: { type: 'thought' } },
+      { event_type: 'step.delta', index: 0, delta: { type: 'thought_signature', signature: 'sig' } },
+      { event_type: 'step.stop', index: 0 },
+      { event_type: 'step.start', index: 1, step: { type: 'function_call', id: 'c1', name: 'find_products', arguments: {} } },
+      { event_type: 'step.delta', index: 1, delta: { type: 'arguments_delta', arguments: '{"query":' } },
+      { event_type: 'step.delta', index: 1, delta: { type: 'arguments_delta', arguments: '"secretword"}' } },
+      { event_type: 'step.stop', index: 1 },
+      done,
+    ]),
+    sse([
+      { event_type: 'step.start', index: 0, step: { type: 'model_output' } },
+      { event_type: 'step.delta', index: 0, delta: { type: 'text', text: 'None ' } },
+      { event_type: 'step.delta', index: 0, delta: { type: 'text', text: 'found.' } },
+      { event_type: 'step.stop', index: 0 },
+      done,
+    ]),
+  ];
+  globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+    requests.push(JSON.parse(String(init!.body)));
+    return script.shift() || sse([{ event_type: 'step.start', index: 0, step: { type: 'model_output' } }]);
+  }) as typeof fetch;
+  try {
+    const ask = async (message: string) => {
+      const res = await workerApp.fetch(
+        new Request('https://maze.test/api/iota/chat', {
+          method: 'POST',
+          headers: { Authorization: 'Bearer token_a', 'content-type': 'application/json' },
+          body: JSON.stringify({ message, stream: true }),
+        }),
+        env
+      );
+      assert.match(res.headers.get('content-type')!, /event-stream/);
+      return res.text();
+    };
+    const text = await ask('Do I stock secretword?');
+    assert.match(text, /event: delta\ndata: \{"text":"None "\}[\s\S]*event: done\ndata: .*"reply":"None found\."/);
+    assert.equal(requests[0].stream, true);
+    assert.equal(requests[1].input.find((step: any) => step.type === 'thought').signature, 'sig');
+    assert.deepEqual(requests[1].input.find((step: any) => step.type === 'function_call').arguments, { query: 'secretword' });
+
+    const rows = sqlite.prepare('SELECT * FROM iota_events ORDER BY id').all() as any[];
+    assert.deepEqual(
+      rows.map((row) => [row.kind, row.ok, row.input_tokens]),
+      [['model', 1, 11], ['tool', 1, null], ['model', 1, 11]]
+    );
+    assert.doesNotMatch(JSON.stringify(rows), /secretword|None found/);
+
+    // An answer that stops half way is reported, logged and not saved.
+    assert.match(await ask('again'), /event: error/);
+    assert.equal((sqlite.prepare('SELECT ok, error FROM iota_events ORDER BY id DESC').get() as any).error, 'http_502');
+    assert.equal((sqlite.prepare('SELECT COUNT(*) AS n FROM iota_messages').get() as any).n, 2);
+
+    sqlite.prepare("UPDATE users SET admin = 1 WHERE uid = 'shop_b'").run();
+    assert.equal((await send(env, 'token_a', 'GET', '/api/iota/usage')).status, 403);
+    const usage = (await send(env, 'token_b', 'GET', '/api/iota/usage')).json.usage;
+    assert.equal(usage.find((row: any) => row.name === 'find_products').calls, 1);
+  } finally {
+    globalThis.fetch = real;
+    sqlite.close();
+  }
+});

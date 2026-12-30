@@ -2,12 +2,13 @@
  * Iota: one gateway for every role. The role comes from the session, never from the request; the
  * model sees only the tools that role may use, and can only propose changes.
  */
-import { IOTA_MAX_MESSAGE, IOTA_MODE_LABELS, type IotaAction, type IotaMode } from '../../../src/shared/iota.ts';
+import { IOTA_MAX_MESSAGE, IOTA_MODE_LABELS, type IotaAction, type IotaMode, type IotaReply } from '../../../src/shared/iota.ts';
 import type { Env } from '../../index.ts';
-import { GuardError, errorResponse, jsonResponse, requireBusiness, requireSessionIdentity, type BusinessContext } from '../_shared/guards.ts';
+import { GuardError, errorResponse, jsonResponse, requireBusiness, requirePlatformAdmin, requireSessionIdentity, type BusinessContext } from '../_shared/guards.ts';
 import type { WorkerModule } from '../registry.ts';
 import { DEFAULT_GEMINI_MODEL, geminiProvider } from './gemini.ts';
 import { iotaHost } from './host.ts';
+import { usageSummary, writeEvents, type IotaEvent } from './log.ts';
 import { AiProviderError, type AiProvider, type AiResult } from './provider.ts';
 import * as store from './store.ts';
 import { toolsFor, type ToolContext } from './tools.ts';
@@ -24,10 +25,12 @@ type IotaEnv = Env & {
   IOTA_DAILY_LIMIT?: string;
 };
 
+const modelFor = (env: IotaEnv) => String(env.IOTA_MODEL || '').trim() || DEFAULT_GEMINI_MODEL;
+
 function providerFor(env: IotaEnv): AiProvider | null {
   const key = String(env.GEMINI_API_KEY || '').trim();
   if (!key || env.IOTA_ENABLED === 'off') return null;
-  return geminiProvider(key, String(env.IOTA_MODEL || '').trim() || DEFAULT_GEMINI_MODEL);
+  return geminiProvider(key, modelFor(env));
 }
 
 interface Caller {
@@ -135,39 +138,99 @@ async function chat(request: Request, env: IotaEnv, provider: AiProvider): Promi
     tools: tools.map(({ name, description, parameters }) => ({ name, description, parameters })),
   });
 
-  let reply = '';
-  try {
-    let turn = await session.next();
-    for (let round = 0; turn.calls.length && round < MAX_TOOL_ROUNDS; round += 1) {
-      const results: AiResult[] = [];
-      for (const call of turn.calls) {
-        const tool = tools.find((candidate) => candidate.name === call.name);
-        let result: unknown = { error: 'That tool is not available.' };
-        if (tool) {
-          try {
-            result = await tool.run(ctx, call.args);
-          } catch (err) {
-            console.warn(`[iota] tool ${tool.name} failed: ${err instanceof Error ? err.name : 'error'}`);
-            result = { error: 'That information could not be read.' };
-          }
-        }
-        results.push({ id: call.id, name: call.name, result });
-      }
-      turn = await session.next(results);
-    }
-    reply = turn.text.trim().slice(0, 8000);
-  } catch (err) {
-    if (!(err instanceof AiProviderError)) throw err;
-    throw new GuardError(
-      err.status === 429 ? 429 : 502,
-      'MODEL_UNAVAILABLE',
-      err.status === 429 ? 'Iota is busy. Try again in a minute.' : 'Iota could not answer. Try again.'
-    );
-  }
-  reply ||= actions.length ? 'Please check and confirm below.' : 'I could not work out an answer. Try asking another way.';
+  const events: IotaEvent[] = [];
+  const logged = { id: crypto.randomUUID(), uid: caller.uid, mode };
 
-  await store.saveTurn(env.DB, { id: conversation, uid: caller.uid, owner: caller.owner, mode, message, reply });
-  return jsonResponse({ conversation_id: conversation, mode, reply, actions });
+  const modelTurn = async (results?: AiResult[], onText?: (piece: string) => void) => {
+    const started = Date.now();
+    const event: IotaEvent = { kind: 'model', name: modelFor(env), ok: false, latency_ms: 0 };
+    events.push(event);
+    try {
+      const turn = await session.next(results, onText);
+      Object.assign(event, { ok: true, usage: turn.usage });
+      return turn;
+    } catch (err) {
+      event.error = err instanceof AiProviderError ? `http_${err.status}` : 'failed';
+      throw err;
+    } finally {
+      event.latency_ms = Date.now() - started;
+    }
+  };
+
+  const runTool = async (name: string, args: Record<string, unknown>): Promise<unknown> => {
+    const tool = tools.find((candidate) => candidate.name === name);
+    const started = Date.now();
+    // A name the model made up is not recorded as given.
+    const event: IotaEvent = { kind: 'tool', name: tool?.name || 'unknown', ok: false, latency_ms: 0 };
+    events.push(event);
+    try {
+      if (!tool) {
+        event.error = 'not_available';
+        return { error: 'That tool is not available.' };
+      }
+      const result = await tool.run(ctx, args);
+      event.ok = !(result && typeof result === 'object' && 'error' in result);
+      if (!event.ok) event.error = 'refused';
+      return result;
+    } catch (err) {
+      event.error = err instanceof Error ? err.name : 'failed';
+      console.warn(`[iota] tool ${event.name} failed: ${event.error}`);
+      return { error: 'That information could not be read.' };
+    } finally {
+      event.latency_ms = Date.now() - started;
+    }
+  };
+
+  const answer = async (onText?: (piece: string) => void): Promise<IotaReply> => {
+    let reply = '';
+    try {
+      let turn = await modelTurn(undefined, onText);
+      for (let round = 0; turn.calls.length && round < MAX_TOOL_ROUNDS; round += 1) {
+        const results: AiResult[] = [];
+        for (const call of turn.calls) {
+          results.push({ id: call.id, name: call.name, result: await runTool(call.name, call.args) });
+        }
+        turn = await modelTurn(results, onText);
+      }
+      reply = turn.text.trim().slice(0, 8000);
+    } catch (err) {
+      if (!(err instanceof AiProviderError)) throw err;
+      throw new GuardError(
+        err.status === 429 ? 429 : 502,
+        'MODEL_UNAVAILABLE',
+        err.status === 429 ? 'Iota is busy. Try again in a minute.' : 'Iota could not answer. Try again.'
+      );
+    } finally {
+      await writeEvents(env.DB, logged, events);
+    }
+    reply ||= actions.length ? 'Please check and confirm below.' : 'I could not work out an answer. Try asking another way.';
+    await store.saveTurn(env.DB, { id: conversation, uid: caller.uid, owner: caller.owner, mode, message, reply });
+    return { conversation_id: conversation, mode, reply, actions };
+  };
+
+  if (body?.stream !== true) return jsonResponse(await answer());
+
+  // Everything that can refuse the request has run, so what follows is only the answer.
+  const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+  const writer = writable.getWriter();
+  const encoder = new TextEncoder();
+  const emit = (event: string, data: unknown) => {
+    // Not awaited, and a reader who left must not stop the turn being saved.
+    writer.write(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)).catch(() => undefined);
+  };
+  void (async () => {
+    try {
+      emit('done', await answer((text) => emit('delta', { text })));
+    } catch (err) {
+      if (!(err instanceof GuardError)) console.warn('[iota] streamed answer failed');
+      emit('error', { message: err instanceof GuardError ? err.message : 'Iota could not answer. Try again.' });
+    } finally {
+      await writer.close().catch(() => undefined);
+    }
+  })();
+  return new Response(readable, {
+    headers: { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store' },
+  });
 }
 
 /** Runs an approved action through the ordinary route for it, as the person who tapped Confirm. */
@@ -210,6 +273,12 @@ export const iotaModule: WorkerModule = {
         modes: caller.modes,
         conversations: await store.listConversations(env.DB, caller.owner),
       });
+    });
+
+    router.get('/api/iota/usage', async ({ request, env }) => {
+      await requirePlatformAdmin(request, env);
+      const days = Math.min(90, Math.max(1, Number.parseInt(new URL(request.url).searchParams.get('days') || '7', 10) || 7));
+      return jsonResponse({ days, usage: await usageSummary(env.DB, days) });
     });
 
     router.get('/api/iota/conversations/:id', async ({ request, env, params }) => {

@@ -5919,7 +5919,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         }
         await env.DB.prepare('DELETE FROM sessions WHERE uid = ?').bind(user.uid).run();
         await env.DB.prepare('DELETE FROM household_ledgers WHERE uid = ?').bind(user.uid).run();
-        for (const table of ['iota_messages', 'iota_actions', 'iota_conversations']) {
+        for (const table of ['iota_messages', 'iota_actions', 'iota_conversations', 'iota_events']) {
           await env.DB.prepare(`DELETE FROM ${table} WHERE uid = ?`).bind(user.uid).run();
         }
         if (env.VAULT_R2) {
@@ -16186,6 +16186,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             ['DELETE FROM sessions WHERE uid = ?', targetUid],
             ['DELETE FROM household_ledgers WHERE uid = ?', targetUid],
             ['DELETE FROM iota_messages WHERE uid = ?', targetUid],
+            ['DELETE FROM iota_events WHERE uid = ?', targetUid],
             ['DELETE FROM iota_actions WHERE uid = ?', targetUid],
             ['DELETE FROM iota_conversations WHERE uid = ?', targetUid],
             ['DELETE FROM encrypted_files WHERE user_id = ?', targetUid],

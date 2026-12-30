@@ -306,20 +306,13 @@ function extractApiErrorInfo(
   };
 }
 
-async function requestJson<T>(
-  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
-  path: string,
-  body?: unknown,
-  token?: string | null,
-  extraHeaders?: Record<string, string>,
-  timeoutMs?: number
-): Promise<T> {
+function apiHeaders(hasBody: boolean, token?: string | null, extraHeaders?: Record<string, string>) {
   const headers: Record<string, string> = {
     Accept: 'application/json',
     'X-Requested-With': 'maze-web',
     ...(extraHeaders || {}),
   };
-  if (body !== undefined) {
+  if (hasBody) {
     headers['Content-Type'] = 'application/json';
   }
   const effectiveToken = token || getStoredToken();
@@ -331,6 +324,72 @@ async function requestJson<T>(
     const staffTok = currentStaffToken();
     if (staffTok && !headers['x-staff-token']) headers['x-staff-token'] = staffTok;
   }
+  return headers;
+}
+
+/** Sends a message and hands over the answer as it is written. */
+async function streamIotaChat(
+  token: string | null,
+  body: { message: string; mode: IotaMode; conversation_id?: string },
+  onText: (piece: string) => void
+): Promise<IotaReply> {
+  assertFrontendApiReady();
+  const controller = new AbortController();
+  // Restarted with every piece: only a silent connection is given up on.
+  let timer = setTimeout(() => controller.abort(), 90_000);
+  const offline = () => new ApiHttpError(0, 'The connection was lost. Try again.');
+  try {
+    const response = await fetch(resolveApiUrl('/api/iota/chat'), {
+      method: 'POST',
+      headers: apiHeaders(true, token),
+      credentials: 'include',
+      body: JSON.stringify({ ...body, stream: true }),
+      signal: controller.signal,
+    }).catch(() => {
+      throw offline();
+    });
+    if (!response.ok || !response.body || !response.headers.get('content-type')?.includes('text/event-stream')) {
+      const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+      if (response.ok) return data as unknown as IotaReply;
+      const info = extractApiErrorInfo(data, 'Iota could not answer. Try again.');
+      if (response.status === 401 && isStaffTokenErrorCode(info.code)) reportStaffTokenRejected(info.message);
+      throw new ApiHttpError(response.status, info.message, info.code, info.retryAfter);
+    }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    for (;;) {
+      const { done, value } = await reader.read().catch(() => {
+        throw offline();
+      });
+      if (done) throw offline();
+      clearTimeout(timer);
+      timer = setTimeout(() => controller.abort(), 90_000);
+      buffer += decoder.decode(value, { stream: true });
+      const blocks = buffer.split('\n\n');
+      buffer = blocks.pop() || '';
+      for (const block of blocks) {
+        const event = /^event: (.*)$/m.exec(block)?.[1];
+        const data = JSON.parse(/^data: (.*)$/m.exec(block)?.[1] || 'null');
+        if (event === 'delta') onText(data.text);
+        else if (event === 'error') throw new ApiHttpError(502, data.message);
+        else if (event === 'done') return data as IotaReply;
+      }
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function requestJson<T>(
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
+  path: string,
+  body?: unknown,
+  token?: string | null,
+  extraHeaders?: Record<string, string>,
+  timeoutMs?: number
+): Promise<T> {
+  const headers = apiHeaders(body !== undefined, token, extraHeaders);
 
   assertFrontendApiReady();
   let response: Response;
@@ -1219,9 +1278,7 @@ export const api = {
     requestJson<IotaConversation>('GET', `/api/iota/conversations/${encodeURIComponent(id)}`, undefined, token),
   iotaDelete: (token: string | null, id: string) =>
     requestJson<{ ok: boolean }>('DELETE', `/api/iota/conversations/${encodeURIComponent(id)}`, undefined, token),
-  // A model answer with lookups takes longer than an ordinary request.
-  iotaChat: (token: string | null, body: { message: string; mode: IotaMode; conversation_id?: string }) =>
-    requestJson<IotaReply>('POST', '/api/iota/chat', body, token, undefined, 90_000),
+  iotaChat: streamIotaChat,
   iotaAction: (token: string | null, id: string, choice: 'confirm' | 'cancel') =>
     requestJson<IotaAction>('POST', `/api/iota/actions/${encodeURIComponent(id)}/${choice}`, {}, token),
 

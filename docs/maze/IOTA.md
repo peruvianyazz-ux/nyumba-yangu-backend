@@ -14,7 +14,7 @@ Everyone can ask how to use Maze; answers come from the help articles.
 ## Switch it on
 
 1. Create a Gemini API key in Google AI Studio.
-2. Apply migrations: `npm run migrate:remote` (adds `0123_iota_assistant.sql`).
+2. Apply migrations: `npm run migrate:remote` (adds `0123_iota_assistant.sql` and `0124_iota_events.sql`).
 3. Store the key as a secret: `npx wrangler secret put GEMINI_API_KEY`
 4. Deploy as usual. The Iota button appears once the key is set.
 
@@ -38,6 +38,16 @@ Local run: put `GEMINI_API_KEY=...` in `.dev.vars`, then `npm run migrate:local`
 - History is stored in D1 per person (staff do not see the owner's chats), and is removed with the account.
 - Limits: 8 messages a minute and 80 a day per person, 300 a day per account, plus the platform limit.
 
+## Usage log
+
+Each model call and tool run adds one row to `iota_events`: account id, assistant, name, success, short error code, time taken and token counts. No messages, tool arguments or results. Rows older than 90 days are removed by the scheduled job.
+
+A platform admin can read totals at `GET /api/iota/usage?days=7` (up to 90). There is no screen for it yet.
+
+## Streaming
+
+The chat panel asks for `stream: true`, and the answer arrives as server-sent events (`delta`, then `done` or `error`). Without it, the route returns one JSON reply.
+
 ## Adding a provider or a tool
 
 A provider implements `AiProvider` in `provider.ts` (see `gemini.ts`). A tool goes in `tools.ts` with its modes, whether it reads account data, and the permission it needs.
@@ -45,6 +55,5 @@ A provider implements `AiProvider` in `provider.ts` (see `gemini.ts`). A tool go
 ## Not covered
 
 - Never tried against the real Gemini API: tests use a stand-in that follows Google's published request shape.
-- Replies arrive whole, not word by word.
 - Products and sales carry no branch, so a branch-limited role sees business-wide figures for what it may view, as in the app.
 - For a row-store business, a product lookup reads every product row.
