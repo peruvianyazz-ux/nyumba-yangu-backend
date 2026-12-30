@@ -23,6 +23,85 @@ test('Gemini provider uses the Interactions API with the AI Studio key header an
   assert.equal(JSON.parse(String(captured?.body)).store, false);
 });
 
+test('Gemini retries transient 503 responses with bounded backoff and succeeds', async () => {
+  let calls = 0;
+  const delays: number[] = [];
+  const provider = geminiProvider(
+    'secret',
+    DEFAULT_GEMINI_MODEL,
+    async () => {
+      calls += 1;
+      if (calls < 3) return Response.json({ error: { status: 'SERVICE_UNAVAILABLE' } }, { status: 503 });
+      return Response.json({ steps: [{ type: 'model_output', content: [{ type: 'text', text: 'Recovered.' }] }] });
+    },
+    async (ms) => { delays.push(ms); }
+  );
+  const result = await provider.start(request).next();
+  assert.equal(result.text, 'Recovered.');
+  assert.equal(calls, 3);
+  assert.deepEqual(delays, [250, 750]);
+});
+
+test('Gemini honours a bounded Retry-After header for transient failures', async () => {
+  let calls = 0;
+  const delays: number[] = [];
+  const provider = geminiProvider(
+    'secret',
+    DEFAULT_GEMINI_MODEL,
+    async () => {
+      calls += 1;
+      if (calls === 1) {
+        return new Response('temporarily unavailable', { status: 503, headers: { 'retry-after': '0.5' } });
+      }
+      return Response.json({ steps: [] });
+    },
+    async (ms) => { delays.push(ms); }
+  );
+  await provider.start(request).next();
+  assert.equal(calls, 2);
+  assert.deepEqual(delays, [500]);
+});
+
+test('Gemini stops after three transient failures and preserves the sanitized provider code', async () => {
+  let calls = 0;
+  const provider = geminiProvider(
+    'secret',
+    DEFAULT_GEMINI_MODEL,
+    async () => {
+      calls += 1;
+      return Response.json({ error: { status: 'SERVICE_UNAVAILABLE', message: 'private prompt content' } }, { status: 503 });
+    },
+    async () => undefined
+  );
+  await assert.rejects(
+    provider.start(request).next(),
+    (error: unknown) => {
+      assert.ok(error instanceof AiProviderError);
+      assert.equal(error.status, 503);
+      assert.equal(error.diagnosticCode, 'SERVICE_UNAVAILABLE');
+      assert.equal(error.message, 'The model request failed.');
+      assert.doesNotMatch(JSON.stringify(error), /private prompt content|secret/);
+      return true;
+    }
+  );
+  assert.equal(calls, 3);
+});
+
+test('Gemini does not retry non-transient HTTP failures', async () => {
+  let calls = 0;
+  const provider = geminiProvider('secret', DEFAULT_GEMINI_MODEL, async () => {
+    calls += 1;
+    return Response.json({ error: { status: 'INVALID_ARGUMENT' } }, { status: 400 });
+  }, async () => undefined);
+  await assert.rejects(provider.start(request).next(), (error: unknown) => {
+    assert.ok(error instanceof AiProviderError);
+    assert.equal(error.status, 400);
+    assert.equal(error.diagnosticCode, 'INVALID_ARGUMENT');
+    return true;
+  });
+  assert.equal(calls, 1);
+});
+
 test('Gemini HTTP failures expose only a sanitized provider code', async () => {
   const provider = geminiProvider('secret', DEFAULT_GEMINI_MODEL, async () =>
     Response.json({ error: { code: 400, status: 'INVALID_ARGUMENT', message: 'private prompt content' } }, { status: 400 })
