@@ -30,6 +30,39 @@ interface StreamEvent {
   step?: Step;
   delta?: { type: string; text?: string; signature?: string; arguments?: string };
   interaction?: { status?: string; usage?: Usage };
+  error?: { code?: string | number; status?: string };
+}
+
+/** Keep only provider machine codes; never persist provider messages or request content. */
+function diagnosticCode(value: unknown): string | undefined {
+  if (typeof value !== 'string' && typeof value !== 'number') return undefined;
+  const code = String(value).trim().toUpperCase().replace(/[^A-Z0-9_.-]/g, '').slice(0, 64);
+  return code || undefined;
+}
+
+/** Read a small prefix of a failed response and extract only its machine-readable code. */
+async function httpErrorCode(response: Response): Promise<string | undefined> {
+  if (!response.body) return undefined;
+  const reader = response.clone().body!.getReader();
+  const decoder = new TextDecoder();
+  let raw = '';
+  try {
+    while (raw.length < 4096) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      raw += decoder.decode(value, { stream: true });
+    }
+  } catch {
+    return undefined;
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
+  try {
+    const parsed = JSON.parse(raw) as { error?: { status?: unknown; code?: unknown } };
+    return diagnosticCode(parsed.error?.status) || diagnosticCode(parsed.error?.code);
+  } catch {
+    return undefined;
+  }
 }
 
 /** Rebuilds the same steps a whole response would carry, from the server-sent events. */
@@ -60,7 +93,7 @@ async function readStream(body: ReadableStream<Uint8Array>, onText: (piece: stri
       finished = true;
       usage = event.interaction?.usage;
     } else if (event.event_type === 'error') {
-      throw new AiProviderError(502, 'The model request failed.');
+      throw new AiProviderError(502, 'The model request failed.', diagnosticCode(event.error?.code) || diagnosticCode(event.error?.status));
     }
   };
 
@@ -123,9 +156,11 @@ export function geminiProvider(apiKey: string, model: string, fetcher: typeof fe
             throw new AiProviderError(504, 'The model did not answer in time.');
           }
           if (!response.ok) {
-            // The body can echo the request, so only the status is logged.
-            console.warn(`[iota] model request failed with ${response.status}`);
-            throw new AiProviderError(response.status, 'The model request failed.');
+            // Provider messages can contain submitted content. Persist/log only the status and
+            // a sanitized machine code, never the response body or request data.
+            const code = await httpErrorCode(response);
+            console.warn(`[iota] model request failed: http_${response.status}${code ? ` provider_${code}` : ''}`);
+            throw new AiProviderError(response.status, 'The model request failed.', code);
           }
           let body: { steps?: Step[]; usage?: Usage };
           try {
