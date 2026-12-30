@@ -37,6 +37,7 @@ import { PurchasesView, type PurchasePrefill } from './components/PurchasesView.
 import { resolveProductThumbnailUrl } from './components/ProductThumbnail.tsx';
 import { SummaryView } from './components/SummaryView.tsx';
 import { SupportChatModal } from './components/SupportChatModal.tsx';
+import { IotaPanel } from './components/IotaPanel.tsx';
 import { VaultUnlockModal } from './components/VaultUnlockModal.tsx';
 import { PermissionsHardwareModal } from './components/PermissionsHardwareModal.tsx';
 import { FloatingNav } from './components/ui/FloatingNav.tsx';
@@ -2475,6 +2476,9 @@ export default function App() {
           </main>
         </div>
       )}
+
+      {/* Iota assistant */}
+      <IotaPanel token={session.token} identity={session.uid} />
 
       {/* Direct & Support Chat Modal */}
       <SupportChatModal

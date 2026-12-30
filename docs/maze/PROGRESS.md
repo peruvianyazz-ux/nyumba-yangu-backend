@@ -1089,3 +1089,8 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Cost: each changed product or sale row now writes one extra index row.
 - Files: migrations/0122_row_store_change_tracking.sql, worker/index.ts, worker/modules/rowStore/{move,salesStore}.ts, worker/modules/warehouse/blobStock.ts, worker/modules/entitlements/service.ts, src/lib/{rowSync,api,businessStore}.ts, tests.
 - Open: ROW_STORE_MOVES still unset; browser and IndexedDB check NOT RUN (tests use the in-memory copy); real D1 NOT RUN; marketplace checkout has no rows-mode test.
+
+## Iota assistant, first version (30 Dec 2026, branch feat/iota-assistant)
+- Done: role-aware chat (Business, Household, Platform Admin) on a Gemini gateway in the Worker, help search, read-only lookups, confirm-first shopping-list action, D1 history, rate limits. Setup and limits: docs/maze/IOTA.md.
+- Data access is off unless IOTA_DATA_ACCESS=on.
+- Open: real Gemini call NOT RUN; real D1 NOT RUN.

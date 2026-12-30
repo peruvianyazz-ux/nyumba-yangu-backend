@@ -1,4 +1,5 @@
 import type { AdminTaxonomyState, BrandList, BrandRequest, BusinessBrand, ProductCategory, ProductFieldData, StoreAisle, TaxonomyCategoriesResponse } from '../shared/taxonomy/types.ts';
+import type { IotaAction, IotaConversation, IotaMode, IotaReply, IotaStatus } from '../shared/iota.ts';
 import { clearRowCopies, type RowPage, type RowPosition, type RowsMarker } from './rowSync.ts';
 import type { MallFacet } from '../shared/taxonomy/mallFacets';
 import type {
@@ -1213,6 +1214,17 @@ export const api = {
     ),
 
   // Business / Vendor APIs
+  iotaStatus: (token: string | null) => requestJson<IotaStatus>('GET', '/api/iota', undefined, token),
+  iotaConversation: (token: string | null, id: string) =>
+    requestJson<IotaConversation>('GET', `/api/iota/conversations/${encodeURIComponent(id)}`, undefined, token),
+  iotaDelete: (token: string | null, id: string) =>
+    requestJson<{ ok: boolean }>('DELETE', `/api/iota/conversations/${encodeURIComponent(id)}`, undefined, token),
+  // A model answer with lookups takes longer than an ordinary request.
+  iotaChat: (token: string | null, body: { message: string; mode: IotaMode; conversation_id?: string }) =>
+    requestJson<IotaReply>('POST', '/api/iota/chat', body, token, undefined, 90_000),
+  iotaAction: (token: string | null, id: string, choice: 'confirm' | 'cancel') =>
+    requestJson<IotaAction>('POST', `/api/iota/actions/${encodeURIComponent(id)}/${choice}`, {}, token),
+
   getBusinessRows: (token: string | null, position: RowPosition) => {
     const query = new URLSearchParams({ p: JSON.stringify(position.p), d: JSON.stringify(position.d) });
     if (position.s) query.set('s', JSON.stringify(position.s));

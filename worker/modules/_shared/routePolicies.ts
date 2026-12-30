@@ -26,6 +26,12 @@ export function normalizeRoutePolicyKey(method: string, pathPattern: string): st
 
 export const ROUTE_POLICIES: Record<string, RoutePolicy> = {
   "GET /api/v2/health": {"kind":"public"},
+  "GET /api/iota": {"kind":"session"},
+  "GET /api/iota/conversations/:id": {"kind":"session"},
+  "DELETE /api/iota/conversations/:id": {"kind":"session"},
+  "POST /api/iota/chat": {"kind":"session"},
+  "POST /api/iota/actions/:id/confirm": {"kind":"session"},
+  "POST /api/iota/actions/:id/cancel": {"kind":"session"},
   "GET /api/marketplace/listings/:listingId/reviews": {"kind":"public"},
   "POST /api/marketplace/listings/:listingId/reviews": {"kind":"session"},
   "GET /api/v2/business/:slug/public": {"kind":"public"},
