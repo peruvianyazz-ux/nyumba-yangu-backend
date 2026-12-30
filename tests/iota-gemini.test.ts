@@ -2,6 +2,74 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { geminiProvider, DEFAULT_GEMINI_MODEL } from '../worker/modules/iota/gemini.ts';
 import { AiProviderError } from '../worker/modules/iota/provider.ts';
+import { geminiFallbackProvider } from '../worker/modules/iota/providers.ts';
+
+test('Iota falls back through low-cost Gemini models after primary 503 exhaustion', async () => {
+  const attempted: string[] = [];
+  const provider = geminiFallbackProvider(
+    'secret',
+    'gemini-3.8-flash',
+    ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'],
+    async (_url, init) => {
+      const model = JSON.parse(String(init?.body)).model as string;
+      attempted.push(model);
+      if (model === 'gemini-3.8-flash') {
+        return Response.json({ error: { status: 'SERVICE_UNAVAILABLE' } }, { status: 503 });
+      }
+      if (model === 'gemini-3.5-flash-lite') {
+        return Response.json({ steps: [{ type: 'model_output', content: [{ type: 'text', text: 'Fallback answer.' }] }] });
+      }
+      throw new Error('Should not reach the third model');
+    },
+    async () => undefined
+  );
+  const result = await provider.start(request).next();
+  assert.equal(result.text, 'Fallback answer.');
+  assert.deepEqual(attempted, [
+    'gemini-3.8-flash',
+    'gemini-3.8-flash',
+    'gemini-3.8-flash',
+    'gemini-3.5-flash-lite',
+  ]);
+});
+
+test('Iota does not fall back on non-transient provider errors', async () => {
+  const attempted: string[] = [];
+  const provider = geminiFallbackProvider(
+    'secret',
+    'gemini-3.8-flash',
+    ['gemini-3.5-flash-lite'],
+    async (_url, init) => {
+      attempted.push(JSON.parse(String(init?.body)).model as string);
+      return Response.json({ error: { status: 'INVALID_ARGUMENT' } }, { status: 400 });
+    },
+    async () => undefined
+  );
+  await assert.rejects(provider.start(request).next(), (error: unknown) => {
+    assert.ok(error instanceof AiProviderError);
+    assert.equal(error.status, 400);
+    return true;
+  });
+  assert.deepEqual(attempted, ['gemini-3.8-flash']);
+});
+
+test('Iota does not replay a failed SSE stream into a fallback model', async () => {
+  const attempted: string[] = [];
+  const provider = geminiFallbackProvider(
+    'secret',
+    'gemini-3.8-flash',
+    ['gemini-3.5-flash-lite'],
+    async (_url, init) => {
+      attempted.push(JSON.parse(String(init?.body)).model as string);
+      const body = 'data: {"event_type":"error","error":{"status":"SERVICE_UNAVAILABLE"}}\\n\\n';
+      return new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    },
+    async () => undefined
+  );
+  await assert.rejects(provider.start(request).next(undefined, () => undefined));
+  assert.deepEqual(attempted, ['gemini-3.8-flash']);
+});
+
 
 const request = {
   system: 'You are Iota.',
