@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, History, Plus, Send, Sparkles, Trash2, X } from 'lucide-react';
+import { ArrowLeft, History, Plus, Send, Trash2, X } from 'lucide-react';
+import { EnergyOrb } from './EnergyOrb.tsx';
 import { MazeSelect } from './MazeSelect.tsx';
 import { api } from '../lib/api.ts';
 import {
@@ -71,6 +72,7 @@ export function IotaPanel({ token, identity }: IotaPanelProps) {
   /** The answer so far, while it is still being written. */
   const [partial, setPartial] = useState('');
   const [busy, setBusy] = useState(false);
+  const [activity, setActivity] = useState<'idle' | 'processing' | 'action' | 'error'>('idle');
   const [error, setError] = useState('');
   /** What is waiting for a second tap: a chat id, or 'all'. */
   const [deleting, setDeleting] = useState('');
@@ -112,15 +114,18 @@ export function IotaPanel({ token, identity }: IotaPanelProps) {
       .then(setStatus)
       .catch(() => undefined);
 
-  const run = async (work: () => Promise<void>) => {
+  const run = async (work: () => Promise<void>, stage: 'processing' | 'action' = 'processing') => {
     setBusy(true);
+    setActivity(stage);
     setError('');
     try {
       await work();
     } catch (err) {
       setError(messageOf(err));
+      setActivity('error');
     } finally {
       setBusy(false);
+      setActivity((current) => current === 'error' ? 'error' : 'idle');
     }
   };
 
@@ -178,7 +183,7 @@ export function IotaPanel({ token, identity }: IotaPanelProps) {
     run(async () => {
       const done = await api.iotaAction(token, action.id, choice);
       setActions((list) => list.map((item) => (item.id === done.id ? { ...item, status: done.status } : item)));
-    });
+    }, 'action');
 
   if (!open) {
     return (
@@ -186,9 +191,9 @@ export function IotaPanel({ token, identity }: IotaPanelProps) {
         type="button"
         onClick={() => setOpen(true)}
         aria-label="Open Iota assistant"
-        className={`fixed bottom-20 right-3 z-40 inline-flex h-11 items-center gap-1.5 whitespace-nowrap rounded-full bg-[var(--maze-accent)] px-4 text-xs font-semibold text-[var(--maze-surface)] shadow-lg lg:bottom-6 lg:right-6 ${focusRing}`}
+        className={`fixed bottom-20 right-3 z-40 grid h-16 w-16 place-items-center rounded-full bg-[var(--maze-surface)] shadow-lg ring-1 ring-[var(--maze-border)] lg:bottom-6 lg:right-6 ${focusRing}`}
       >
-        <Sparkles aria-hidden="true" className="h-4 w-4" /> Iota
+        <EnergyOrb size="sm" activity="idle" className="scale-[0.78]" />
       </button>
     );
   }
@@ -210,7 +215,7 @@ export function IotaPanel({ token, identity }: IotaPanelProps) {
           </button>
         ) : (
           <span className="grid h-11 w-9 shrink-0 place-items-center">
-            <Sparkles aria-hidden="true" className="h-4 w-4" />
+            <EnergyOrb size="sm" activity={busy ? partial ? 'generating' : activity : 'idle'} />
           </span>
         )}
         <div className="min-w-0 flex-1">
@@ -388,12 +393,11 @@ export function IotaPanel({ token, identity }: IotaPanelProps) {
               )}
             </section>
           ))}
+          {busy ? <div className="flex items-center gap-2 px-1 py-1" role="status" aria-live="polite"><EnergyOrb size="sm" activity={partial ? 'generating' : activity} /><span className="text-xs text-[var(--maze-text-muted)]">{partial ? 'Responding…' : activity === 'action' ? 'Applying change…' : 'Thinking…'}</span></div> : null}
           {partial ? (
             <p className="w-fit max-w-[85%] whitespace-pre-wrap break-words rounded-2xl bg-[var(--maze-msg-received-bg)] px-3 py-2 text-[var(--maze-msg-received-text)]">
               {partial}
             </p>
-          ) : busy ? (
-            <p className="text-xs text-[var(--maze-text-muted)]">Working…</p>
           ) : null}
           {error ? (
             <p role="alert" className="text-xs text-[var(--maze-danger)]">
