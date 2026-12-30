@@ -22,7 +22,7 @@ Everyone can ask how to use Maze; answers come from the help articles.
 |---|---|---|
 | `GEMINI_API_KEY` (secret) | unset | No key, no Iota. The same secret is used by document scanning. |
 | `IOTA_DATA_ACCESS` | unset (off) | `on` lets Iota send account records to the model. |
-| `IOTA_MODEL` | `gemini-3.8-flash` | Any model the Interactions API accepts. |
+| `IOTA_MODEL` | `gemini-3.8-flash` | Primary model. |\n| `IOTA_FALLBACK_MODELS` | `gemini-3.5-flash-lite,gemini-3.1-flash-lite` | Ordered, comma-separated Gemini fallback models. Used only for transient failures on the initial model request. |
 | `IOTA_DAILY_LIMIT` | `1000` | Messages a day across the whole platform. |
 | `IOTA_ENABLED` | unset | `off` hides Iota without removing the key. |
 
