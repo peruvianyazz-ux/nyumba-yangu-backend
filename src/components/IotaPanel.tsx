@@ -215,7 +215,7 @@ export function IotaPanel({ token, identity }: IotaPanelProps) {
           </button>
         ) : (
           <span className="grid h-11 w-11 shrink-0 place-items-center">
-            <EnergyOrb size="sm" activity={busy ? partial ? 'generating' : activity : 'idle'} />
+            <EnergyOrb size="sm" activity={partial ? 'generating' : activity} />
           </span>
         )}
         <div className="min-w-0 flex-1">
