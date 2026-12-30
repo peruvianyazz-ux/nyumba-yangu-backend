@@ -58,7 +58,7 @@ export async function runAssistant(turn: Turn, onText?: (piece: string) => void)
       return reply;
     } catch (err) {
       billable = !(err instanceof AiProviderError && err.status === 429);
-      event.error = err instanceof AiProviderError ? `http_${err.status}` : 'failed';
+      event.error = err instanceof AiProviderError ? (err.diagnosticCode || `http_${err.status}`) : 'failed';
       throw err;
     } finally {
       event.latency_ms = Date.now() - started;

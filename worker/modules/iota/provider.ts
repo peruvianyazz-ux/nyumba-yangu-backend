@@ -51,8 +51,11 @@ export interface AiProvider {
 
 export class AiProviderError extends Error {
   readonly status: number;
-  constructor(status: number, message: string) {
+  /** A provider-supplied machine code, sanitized before it is persisted. */
+  readonly diagnosticCode?: string;
+  constructor(status: number, message: string, diagnosticCode?: string) {
     super(message);
     this.status = status;
+    this.diagnosticCode = diagnosticCode;
   }
 }
