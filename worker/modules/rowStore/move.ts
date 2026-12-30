@@ -11,6 +11,8 @@ interface MovableState {
   rows_store?: boolean;
   product_count?: number;
   code_seq?: number;
+  row_seq?: number;
+  row_epoch?: string;
   skus: VendorSku[];
   sales: VendorSale[];
 }
@@ -45,9 +47,21 @@ export async function moveToRows<S extends MovableState>(
   assignProductCodes(skus, businessType);
   const pattern = new RegExp(`^${productCodePrefix(businessType)}-(\\d+)$`, 'i');
   const highest = skus.reduce((max, sku) => Math.max(max, Number(pattern.exec(sku.sku_code || '')?.[1] || 0)), 0);
-  const kept: S = { ...state, rows_store: true, product_count: skus.length, code_seq: highest, skus: [], sales: [] };
+  // A new epoch tells every device to drop any copy it kept from an earlier move.
+  const row_epoch = crypto.randomUUID();
+  const kept: S = {
+    ...state,
+    rows_store: true,
+    product_count: skus.length,
+    code_seq: highest,
+    row_seq: 1,
+    row_epoch,
+    skus: [],
+    sales: [],
+  };
   return commitSale(move.db, move.businessId, {
     replace: true,
+    seq: 1,
     stock: [],
     newProducts: skus,
     sales: uniqueIds(state.sales),
@@ -71,6 +85,8 @@ export async function moveToRecord<S extends MovableState>(move: Move<S>): Promi
     rows_store: undefined,
     product_count: undefined,
     code_seq: undefined,
+    row_seq: undefined,
+    row_epoch: undefined,
     skus: (products.results || []).map((row) => ({
       ...(JSON.parse(row.doc) as VendorSku),
       id: row.id,
