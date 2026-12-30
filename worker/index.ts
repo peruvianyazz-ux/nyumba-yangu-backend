@@ -342,6 +342,7 @@ import {
   type RiskTier,
 } from './modules/_shared/sessionPolicy.ts';
 import { getModuleRouter } from './modules/registry.ts';
+import { setIotaHost } from './modules/iota/host.ts';
 import { awardLoyaltyPointsForSale } from './modules/crmSales/routes.ts';
 import { appendAuditEventD1, enforceRules, ensureBusinessRulesSeeded } from './modules/governance/enforce.ts';
 import { runScheduledJobsBatch } from './modules/jobs/scheduled.ts';
@@ -4869,6 +4870,26 @@ function validateSyncChange(change: unknown): SyncChange {
 }
 
 // ---------- Main Edge Router ----------
+setIotaHost({
+  sales: async (env, uid) => (await loadVendorStateForReport(env.DB, uid)).sales,
+  products: (env, uid) => loadCatalogue(env.DB, uid),
+  async household(env, uid) {
+    const row = await env.DB.prepare('SELECT payload FROM household_ledgers WHERE uid = ?')
+      .bind(uid)
+      .first<{ payload: string }>();
+    return row ? withStaticProducts(decodeZ<Partial<HouseholdData>>(row.payload)) : emptyHouseholdData();
+  },
+  callApi(env, caller, method, path, body) {
+    const headers = new Headers(caller.headers);
+    headers.delete('content-length');
+    headers.set('content-type', 'application/json');
+    return handleWorkerRequest(
+      new Request(new URL(path, caller.url), { method, headers, ...(body ? { body: JSON.stringify(body) } : {}) }),
+      env
+    );
+  },
+});
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const resp = withSecurityHeaders(await handleWorkerRequest(request, env));
@@ -5898,6 +5919,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         }
         await env.DB.prepare('DELETE FROM sessions WHERE uid = ?').bind(user.uid).run();
         await env.DB.prepare('DELETE FROM household_ledgers WHERE uid = ?').bind(user.uid).run();
+        for (const table of ['iota_messages', 'iota_actions', 'iota_conversations']) {
+          await env.DB.prepare(`DELETE FROM ${table} WHERE uid = ?`).bind(user.uid).run();
+        }
         if (env.VAULT_R2) {
           const fRows = await env.DB.prepare('SELECT r2_key FROM encrypted_files WHERE user_id = ?')
             .bind(user.uid)
@@ -16161,6 +16185,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           for (const [sql, param] of [
             ['DELETE FROM sessions WHERE uid = ?', targetUid],
             ['DELETE FROM household_ledgers WHERE uid = ?', targetUid],
+            ['DELETE FROM iota_messages WHERE uid = ?', targetUid],
+            ['DELETE FROM iota_actions WHERE uid = ?', targetUid],
+            ['DELETE FROM iota_conversations WHERE uid = ?', targetUid],
             ['DELETE FROM encrypted_files WHERE user_id = ?', targetUid],
             ['DELETE FROM encrypted_vaults WHERE user_id = ?', targetUid],
             ['DELETE FROM vendor_states WHERE uid = ?', targetUid],

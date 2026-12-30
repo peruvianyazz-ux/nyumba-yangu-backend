@@ -14,6 +14,7 @@ import {
 import { ROUTE_POLICIES, type RoutePolicy } from './_shared/routePolicies.ts';
 import { isSchemaNotReadyError } from './_shared/schemaReadiness.ts';
 import { ensureV2Schema } from './_shared/v2SchemaBootstrap.ts';
+import { iotaModule } from './iota/routes.ts';
 import { accountingCoaModule } from './accounting/coa.ts';
 import { accountingPostingModule } from './accounting/posting.ts';
 import { accountingCloseModule } from './accountingClose/routes.ts';
@@ -300,6 +301,7 @@ registerModule(orgRbacModule);
 registerModule(orderCodesModule);
 registerModule(governanceModule);
 registerModule(jobsModule);
+registerModule(iotaModule);
 registerModule(storageModule);
 registerModule(accountingPostingModule);
 registerModule(accountingCoaModule);
