@@ -8121,7 +8121,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   ) : (
                     <User className="w-3.5 h-3.5 shrink-0" />
                   )}
-                  <span className="max-w-[56px] sm:max-w-[96px] truncate">{session.username}</span>
+                  <span className="block max-w-[56px] sm:max-w-[96px] overflow-hidden text-ellipsis whitespace-nowrap">{session.username}</span>
                 </ActionButton>
               </>
             )}
@@ -12475,7 +12475,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                           onClick={() => void handleSaveSingleSku(row.id)}
                                           disabled={saving || savingSkuId === row.id}
                                           title="Save this SKU independently"
-                                          className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-bold transition-colors ${
+                                          className={`inline-flex whitespace-nowrap items-center gap-1 px-2 py-1 rounded-md text-[11px] font-bold transition-colors ${
                                             justSavedSkuId === row.id
                                               ? 'bg-[#15803D] text-white'
                                               : 'bg-[#ECFDF5] hover:bg-[#D1FAE5] text-[#0F5132] border border-[#A7F3D0] disabled:opacity-60'

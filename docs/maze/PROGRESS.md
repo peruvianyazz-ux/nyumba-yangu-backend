@@ -1082,6 +1082,11 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Files: worker/modules/rowStore/{move,salesStore}.ts, worker/index.ts, tests.
 - Open: screens and reports not converted; undo is refused above about 1.9 MB; real D1 limits and timing NOT RUN.
 
+## Button label wrapping (30 Dec 2026, branch fix/button-word-wrap)
+- Cause: global button styles used overflow-wrap: anywhere and overrode whitespace-nowrap and min-w-* utilities, so squeezed labels split inside a word ("Sav/e").
+- Fix: the defaults moved to the base layer, break between words only, and a button in a row keeps its longest word whole. Delete Account and the per-SKU Save stay on one line; the header username is cut with "…".
+- Checked in a local dev run with a synthetic shop at 360px and 1280px: Delete Account, Save, Ctrl+K and About split before; none after. Mall and the 360px Summary screen were not reached.
+
 ## Row storage, step 6: screens and reports (30 Dec 2026, branch feat/rows-screens)
 - Done: a rows_store business's screens now get products and sales through GET /api/business/rows. The device keeps a copy (IndexedDB), reads everything once and then only what changed; nothing is read when nothing changed. The copy is cleared on sign-out. Screens, reports and offline selling work from the full product list, as before. This replaces the earlier plan of loading product pages.
 - Also fixed: saving profile settings would have removed a rows_store business's marketplace listings; Z report, ERP summary, SKU counts and limits read an empty list.

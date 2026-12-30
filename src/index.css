@@ -415,9 +415,18 @@
   }
 
   button > span,
-  [role="button"] > span,
+  [role="button"] > span {
+    overflow-wrap: break-word;
+  }
+
   a {
     overflow-wrap: anywhere;
+  }
+
+  /* Links drawn as buttons keep their words whole too. */
+  a.inline-flex,
+  a.flex {
+    overflow-wrap: break-word;
   }
 
   img,
@@ -436,7 +445,7 @@
     min-width: 0;
     max-width: 100%;
     white-space: normal;
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
     text-align: center;
     line-height: 1.25;
   }
@@ -466,45 +475,29 @@
 }
 
 
-/* At compact widths, action labels must wrap rather than escape their controls. */
-@media (max-width: 1023px) {
+/*
+ * Button labels break between words, not inside them. These stay in the base layer so that
+ * utilities such as whitespace-nowrap and min-w-* still work on a button that asks for them.
+ */
+@layer base {
   button,
   [role="button"] {
-    white-space: normal !important;
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
   }
 
-  button > span,
-  [role="button"] > span {
-    min-width: 0;
-    white-space: normal !important;
-    overflow-wrap: anywhere;
+  /* In a row, a button is never squeezed narrower than its longest word. */
+  :where(.flex, .inline-flex) > button,
+  :where(.flex, .inline-flex) > [role="button"] {
+    min-width: min-content;
   }
 }
 
-
-/* Buttons reflow their labels naturally at every viewport size. */
-button,
-[role="button"] {
-  min-width: 0;
-  max-width: 100%;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-
-button.whitespace-nowrap,
-[role="button"].whitespace-nowrap,
-button .whitespace-nowrap,
-[role="button"] .whitespace-nowrap {
-  white-space: normal !important;
-}
-
+/* A truncated label inside a button is shown in full, on more lines. */
 button .truncate,
 [role="button"] .truncate {
   overflow: visible;
   text-overflow: clip;
-  white-space: normal !important;
-  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 /* Inventory SKU editor: let fields use the actual card width instead of reserving empty grid tracks. */
