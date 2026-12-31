@@ -1100,6 +1100,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const actorRole = activeCashier?.role ?? signedInRole ?? (staffToken ? 'unknown' : 'owner');
   const isRolePending = Boolean(staffToken && !activeCashier && !signedInRole);
   const isItAdmin = actorRole === 'it_admin';
+  const canAccessItAdmin = isItAdmin || (actorRole === 'owner' && can(UI_PERMISSIONS.itAdmin));
   const isReadOnlyFinanceRole = actorRole === 'accountant' || actorRole === 'auditor';
   const can = useCan(session.token, staffToken, Boolean(activeCashier || staffToken));
   const canSummary = can(UI_PERMISSIONS.summary);
@@ -1113,11 +1114,11 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
   useEffect(() => {
     if (isItAdmin && tab !== 'it_admin') setTab('it_admin');
-    else if (!isRolePending && tab === 'it_admin' && !isItAdmin) setTab(fallbackTab || 'more');
+    else if (!isRolePending && tab === 'it_admin' && !canAccessItAdmin) setTab(fallbackTab || 'more');
     else if (!isRolePending && tab !== 'it_admin' && !canOpenBusinessTab(actorRole, true, tab, (permission) => can(permission))) {
       setTab(fallbackTab || 'more');
     }
-  }, [actorRole, can, fallbackTab, isItAdmin, isRolePending, tab]);
+  }, [actorRole, can, canAccessItAdmin, fallbackTab, isItAdmin, isRolePending, tab]);
 
   useEffect(() => {
     onBusinessSearchAccessChange?.(
@@ -7877,6 +7878,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         { id: 'erp', label: 'ERP', icon: <Landmark className="w-4 h-4" /> },
         { id: 'more', label: 'More', icon: <LayoutGrid className="w-4 h-4" /> },
       ];
+  if (!isItAdmin && actorRole === 'owner' && can(UI_PERMISSIONS.itAdmin)) {
+    ALL_DESKTOP_NAV_ITEMS.push({ id: 'it_admin', label: 'IT & Systems', icon: <ShieldCheck className="w-4 h-4" /> });
+  }
 
   const ALL_MOBILE_NAV_ITEMS: Array<{ id: BizTab; label: string; icon: React.ReactNode }> = isItAdmin
     ? [{ id: 'it_admin', label: 'IT', icon: <ShieldCheck className="w-4 h-4" /> }]
@@ -7892,6 +7896,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         { id: 'erp', label: 'ERP', icon: <Landmark className="w-4 h-4" /> },
         { id: 'more', label: 'More', icon: <LayoutGrid className="w-4 h-4" /> },
       ];
+  if (!isItAdmin && actorRole === 'owner' && can(UI_PERMISSIONS.itAdmin)) {
+    ALL_MOBILE_NAV_ITEMS.push({ id: 'it_admin', label: 'IT', icon: <ShieldCheck className="w-4 h-4" /> });
+  }
 
   const isNavAllowed = (id: BizTab) => isTabPermissionAllowed(id);
   const DESKTOP_NAV_ITEMS = ALL_DESKTOP_NAV_ITEMS.filter((item) => isNavAllowed(item.id));
@@ -18254,7 +18261,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
               </div>
             )}
 
-            {tab === 'it_admin' && isItAdmin && isTabPermissionAllowed('it_admin') && (
+            {tab === 'it_admin' && canAccessItAdmin && isTabPermissionAllowed('it_admin') && (
               <ItAdminWorkspace
                 token={session.token}
                 businessName={profile.shop_name || session.username}
