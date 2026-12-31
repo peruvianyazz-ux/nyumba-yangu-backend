@@ -161,6 +161,17 @@ test('04B-9 device list, registration and heartbeat enforce the stored branch sc
     sqlite.prepare('UPDATE sessions SET staff_required = 1 WHERE digest = ?').run(sha256Hex('authz-devices-token'));
     seedDevice(sqlite, businessId, 'device_a', 'branch_a');
     seedDevice(sqlite, businessId, 'device_b', 'branch_b');
+    sqlite.prepare(
+      'UPDATE sessions SET staff_id = ?, staff_role = ?, device_metadata_json = ? WHERE digest = ?'
+    ).run(
+      'authz_it_admin_devices', 'it_admin',
+      JSON.stringify({
+        device_id: '123e4567-e89b-42d3-a456-426614174000', device_type: 'Phone',
+        device_name: 'Pixel 9', os: 'Android', os_version: '16',
+        browser: 'Chrome', browser_version: '131', firmware: '',
+      }),
+      sha256Hex('authz-devices-token')
+    );
 
     const itAdminList = await requestJson(env, {
       token: 'authz-devices-token', method: 'GET', path: '/api/v2/devices', staffId: 'authz_it_admin_devices',
@@ -181,6 +192,15 @@ test('04B-9 device list, registration and heartbeat enforce the stored branch sc
     });
     assert.equal(syncHealth.status, 200, 'IT Admin can inspect aggregate sync health');
     assert.ok(Array.isArray(syncHealth.json.queues));
+
+    const staffSessions = await requestJson(env, {
+      token: 'authz-devices-token', method: 'GET', path: '/api/v2/it-admin/staff-sessions', staffId: 'authz_it_admin_devices',
+    });
+    assert.equal(staffSessions.status, 200);
+    const firstSession = (staffSessions.json.sessions as Array<{ device_name: string; browser: string; staff_role: string }>)[0];
+    assert.equal(firstSession.device_name, 'Pixel 9');
+    assert.equal(firstSession.browser, 'Chrome');
+    assert.equal(firstSession.staff_role, 'it_admin');
 
     sqlite.prepare('UPDATE vendor_states SET payload = ? WHERE uid = ?').run(JSON.stringify({
       etims_config: {}, etims_secrets_enc: 'SECRET_ETIMS', daraja_config: {}, daraja_secrets_enc: 'SECRET_MPESA',
