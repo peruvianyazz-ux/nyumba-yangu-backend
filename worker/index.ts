@@ -1,4 +1,5 @@
 import { canManageRole, isAssignableRole } from '../src/shared/orgRbac/assignableRoles.ts';
+import { canApprove, checkTillApproval, createGrant, isTillAction, listApprovalSettings, saveApprovalSetting } from './modules/approvals/service.ts';
 import { contractEnded, parseContractEnd } from '../src/shared/staffContract.ts';
 import { assignProductCodes, numberFromCounter } from '../src/shared/productCodes.ts';
 import { isLogoDataUrl, parseColors, parseDetails } from '../src/shared/orgRegistry/branding.ts';
@@ -10068,6 +10069,27 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             }
           }
         }
+        if (action === 'delete' || action === 'update') {
+          const before = (await loadVendorStateForRows(env.DB, user.uid, manageRows)).sales.find((row) => row.id === id);
+          if (before) {
+            const nextTotal = action === 'delete'
+              ? 0
+              : Number(body.qty ?? before.qty) * Number(body.unit_price ?? before.unit_price);
+            const removedMinor = kesToMinor(Math.max(0, Number(before.qty) * Number(before.unit_price) - nextTotal) || 0);
+            if (removedMinor > 0) {
+              const refusal = await checkTillApproval(env.DB, {
+                businessId: user.uid,
+                action: 'line_void',
+                staffId: voidStaffActor.staffId,
+                role: voidStaffActor.actorRole,
+                amountMinor: removedMinor,
+                terminalId: body.terminal_id,
+                grantId: body.approval_grant_id,
+              });
+              if (refusal) return json(refusal, 403);
+            }
+          }
+        }
         if (action === 'confirm_bank_clearance' && !['owner', 'manager', 'accountant', 'admin'].includes(voidStaffActor.actorRole)) {
           throw new EdgeApiError(403, 'Only an owner, manager, or accountant can confirm a bank payment.');
         }
@@ -10440,6 +10462,19 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           String(body.recorded_by_name || user.username).trim().slice(0, 60) || user.username;
         const authorizedBy =
           String(body.authorized_by || user.username).trim().slice(0, 60) || undefined;
+        if (mType === 'SAFE_DROP') {
+          const dropActor = await assertNotReadOnlyStaffEdge(env.DB, request, user, env);
+          const refusal = await checkTillApproval(env.DB, {
+            businessId: user.uid,
+            action: 'cash_drop',
+            staffId: dropActor.staffId,
+            role: dropActor.actorRole,
+            amountMinor: kesToMinor(amountKes),
+            terminalId: body.terminal_id,
+            grantId: body.approval_grant_id,
+          });
+          if (refusal) return json(refusal, 403);
+        }
         const stamp = nowUtcIso();
         const { state, result, version } = await mutateVendorStateEdge(env.DB, user.uid, (s) => {
           s.shifts = s.shifts || [];
@@ -11091,6 +11126,74 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           managerCount: nextStaff.filter((s) => s.active !== false && s.role === 'manager').length,
         });
         return json({ staff: nextStaff });
+      }
+
+      // Till approvals: a supervisor approves on the cashier's screen with their own company ID and password.
+      if (pathname === '/api/business/approvals/grant' && request.method === 'POST') {
+        const { user } = await requireSession(request, env, body);
+        const ctx = await requireBusiness(request, env);
+        const action = body.action;
+        const terminalId = typeof body.terminal_id === 'string' ? body.terminal_id.trim().slice(0, 64) : '';
+        const amountMinor = Math.round(Number(body.amount_minor));
+        if (!ctx.staff_id) return json({ error: 'Sign in with your company ID first.', code: 'FORBIDDEN' }, 403);
+        if (!isTillAction(action) || !terminalId || !Number.isFinite(amountMinor) || amountMinor < 0) {
+          return json({ error: 'The approval request is incomplete.', code: 'INVALID_APPROVAL' }, 400);
+        }
+        const companyId = normaliseCompanyId(body.approver_company_id);
+        const password = typeof body.approver_password === 'string' ? body.approver_password : '';
+        const nowSec = Math.floor(Date.now() / 1000);
+        const row = COMPANY_ID_PATTERN.test(companyId)
+          ? await env.DB.prepare(
+              `SELECT id, shop_uid, name, role, active, password_salt, password_hash, contract_end,
+                      lock_stage, failed_attempts, locked_until, permanently_locked
+               FROM shop_staff WHERE shop_uid = ? AND company_id = ? AND active = 1 LIMIT 1`
+            )
+              .bind(user.uid, companyId)
+              .first<CompanyLoginRow>()
+          : null;
+        const state: LockState = row ? lockStateOf(row) : FRESH_LOCK_STATE;
+        if (row && blockReason(state, nowSec)) {
+          return json({ error: 'This account is paused after too many attempts.', code: 'ACCOUNT_PAUSED' }, 423);
+        }
+        const candidate = await hashPasswordWeb(password, row?.password_salt || '00'.repeat(16));
+        if (!row || !row.password_hash || !constantTimeEqualHex(candidate, row.password_hash)) {
+          if (row) await saveLockState(env.DB, user.uid, row.id, afterWrongPassword(state, nowSec));
+          return json({ error: 'Company ID or password is not recognised.' }, 401);
+        }
+        await saveLockState(env.DB, user.uid, row.id, afterCorrectPassword(state));
+        if (contractEnded(row.contract_end)) {
+          return json({ error: 'This contract has ended. Ask HR.', code: 'CONTRACT_ENDED' }, 403);
+        }
+        if (row.id === ctx.staff_id) return json({ error: 'Someone else has to approve this.', code: 'SELF_APPROVAL' }, 403);
+        if (!canApprove(row.role, amountMinor)) {
+          return json({ error: 'This amount is above what that person can approve.', code: 'OVER_LIMIT' }, 403);
+        }
+        const grant = await createGrant(env.DB, {
+          businessId: user.uid,
+          branchId: typeof body.branch_id === 'string' && body.branch_id.trim() ? body.branch_id.trim().slice(0, 48) : 'main',
+          action,
+          terminalId,
+          amountMinor,
+          requesterStaffId: ctx.staff_id,
+          approverStaffId: row.id,
+          approverRole: row.role,
+        });
+        return json({ approval_grant_id: grant.id, expires_at: grant.expires_at });
+      }
+
+      if ((pathname === '/api/business/approvals/settings' && request.method === 'GET') || (pathname === '/api/business/approvals/settings' && request.method === 'PUT')) {
+        const { user } = await requireSession(request, env);
+        const ctx = await requireBusiness(request, env);
+        requirePermission(ctx, 'staff.manage');
+        if (request.method === 'PUT') {
+          const change = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+          const aboveMinor = Math.round(Number(change.above_minor ?? 0));
+          if (!isTillAction(change.action) || typeof change.required !== 'boolean' || !Number.isFinite(aboveMinor) || aboveMinor < 0) {
+            return json({ error: 'Choose an action and whether it needs approval.', code: 'INVALID_APPROVAL' }, 400);
+          }
+          await saveApprovalSetting(env.DB, user.uid, change.action, change.required, aboveMinor);
+        }
+        return json({ settings: await listApprovalSettings(env.DB, user.uid) });
       }
 
       // Company ID and password for staff (step 1). The business device session must already exist.
@@ -14964,6 +15067,17 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             refundRuleRes.status || 409
           );
         }
+
+        const creditRefusal = await checkTillApproval(env.DB, {
+          businessId: user.uid,
+          action: 'credit_note',
+          staffId: refundStaffActor.staffId,
+          role: refundStaffActor.actorRole,
+          amountMinor: refundAmountMinor,
+          terminalId: body.terminal_id,
+          grantId: body.approval_grant_id,
+        });
+        if (creditRefusal) return json(creditRefusal, 403);
 
         let nextInvcNo: number | undefined;
         if (etimsRequired) {

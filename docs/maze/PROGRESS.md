@@ -1112,3 +1112,8 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Done: optional end date in Shop Staff; staff save accepts and validates it; sign-in and live staff tokens are refused after the last day (East Africa Time); owners have none; nobody but the owner changes their own.
 - Fixed: editing a staff member replaced the row, wiping company ID, password and lockout; a staff id from another business could overwrite that row.
 - No migration (column exists since 0095). Real D1 and phone check NOT RUN.
+
+## A-4: supervisor till approvals, server (31 Dec 2026, branch feat/till-approvals)
+- POST /api/business/approvals/grant and GET/PUT /api/business/approvals/settings. Off by default. Enforced on: lowering or deleting a sale (line_void), credit notes, safe drops. Grants: company ID and password, not self, within role limit, one use, 5 minutes, one till; audited with both ids.
+- Migration 0126 (approval_grants.amount_minor, approval_settings).
+- NOT DONE: price override in checkout, receipt cancel and no-sale (no route), blind shift-close variance, screens (A-4ui). Do not switch on until A-4ui ships: tills cannot prompt yet.
