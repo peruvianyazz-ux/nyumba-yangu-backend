@@ -15,7 +15,6 @@ import {
   Search,
   Share2,
   ShoppingBag,
-  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -937,7 +936,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   { id: 'calendar' as const, label: 'Calendar', icon: <CalendarDays className="w-3.5 h-3.5" /> },
                   { id: 'products' as const, label: 'Product', icon: <Package className="w-3.5 h-3.5" /> },
                   { id: 'habits' as const, label: 'Habits', icon: <Check className="w-3.5 h-3.5" /> },
-                  { id: 'events' as const, label: 'Events', icon: <Sparkles className="w-3.5 h-3.5" /> },
+                  { id: 'events' as const, label: 'Events', icon: <CalendarDays className="w-3.5 h-3.5" /> },
                 ] as const
               ).map((btn) => (
                 <button
