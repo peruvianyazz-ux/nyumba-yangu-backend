@@ -169,7 +169,6 @@ export const OWNER_EXCLUDED_KEYS: readonly string[] = [
   'stock.writeoff_request',
   'sell.take_payment',
   'till.blind_close',
-  'people.credential_reset',
   'stock.count_blind',
   // Platform maintenance and Maze billing are not business-owner permissions.
   'migration.read',

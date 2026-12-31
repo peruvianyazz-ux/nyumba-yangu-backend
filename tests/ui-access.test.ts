@@ -19,6 +19,7 @@ test('unknown or empty permissions fail closed', () => {
 
 test('each role sees only its mapped primary workspaces and controls', () => {
   assert.deepEqual(visible('owner', CANONICAL_ROLE_PERMISSIONS.owner), ALL);
+  assert.equal(canUse(CANONICAL_ROLE_PERMISSIONS.owner, 'people.credential_reset'), true, 'owner retains credential reset authority');
   assert.deepEqual(visible('manager', CANONICAL_ROLE_PERMISSIONS.manager), [
     'b2bInbox', 'erp', 'inventory', 'market', 'purchases', 'sales', 'summary',
   ]);
