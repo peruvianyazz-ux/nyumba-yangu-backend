@@ -1616,6 +1616,14 @@ export interface CatalogSearchResponse {
 export interface ActiveSessionInfo {
   id: string;
   device_label: string;
+  device_id?: string;
+  device_type?: string;
+  device_name?: string;
+  os?: string;
+  os_version?: string;
+  browser?: string;
+  browser_version?: string;
+  firmware?: string;
   created: string;
   last_seen: string;
   current: boolean;

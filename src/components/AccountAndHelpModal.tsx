@@ -907,6 +907,11 @@ export const AccountAndHelpModal: React.FC<AccountAndHelpModalProps> = ({
                               Signed in {new Date(s.created).toLocaleDateString()} · Last active{' '}
                               {new Date(s.last_seen).toLocaleString()}
                             </p>
+                            <p className="mt-1 text-[11px] leading-relaxed text-[#77777D] dark:text-[#A7A7AE]">
+                              {[s.device_type, s.os && [s.os, s.os_version].filter(Boolean).join(' '), s.browser && [s.browser, s.browser_version].filter(Boolean).join(' ')].filter(Boolean).join(' · ') || 'Device details unavailable'}
+                              {s.device_name ? ` · ${s.device_name}` : ''}
+                            </p>
+                            {s.firmware && <p className="text-[10px] text-[#88888E] dark:text-[#9999A0]">Firmware: {s.firmware}</p>}
                           </div>
                           {!s.current && (
                             <button
