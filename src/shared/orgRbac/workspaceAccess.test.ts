@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { canOpenBusinessTab } from './workspaceAccess.ts';
+import { canOpenBusinessTab } from './uiAccess.ts';
 const grants = (...keys: string[]) => (key: string) => keys.includes(key);
 
 test('IT Admin is confined to the device operations workspace', () => {
