@@ -1129,3 +1129,7 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 ## A-4: price override approval (31 Dec 2026, branch feat/price-override-approval)
 - Online checkout below list price (shelf, promo, pack or variant price) can require a supervisor. Off by default.
 - Offline sales synced later are not gated (the sale already happened). Receipt cancel and no-sale: no route exists. Shift variance was already restricted by till.variance_view.
+
+## A-8: fair use limits (31 Dec 2026, branch feat/fairness-limits)
+- Bulk product save: up to 5,000 per request, 20,000 per business per UTC day (requests of 50 or more are counted, one upsert each). Sales and payments are never limited. Uses the 0091 table; no migration.
+- Report ranges were already capped. NOT DONE: owner usage card, request meter, v2 sync path (capped per push only).
