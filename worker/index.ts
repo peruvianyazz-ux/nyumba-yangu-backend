@@ -11218,7 +11218,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             if (nextState.stage > state.stage || nextState.permanent) {
               await appendAuditEventD1(env.DB, {
                 businessId: user.uid, branchId: 'main', eventType: 'staff.signin.locked',
-                entityType: 'shop_staff', entityId: row.id, actorUid: row.id, actorRole: row.role,
+                entityType: 'shop_staff', entityId: row.id, actorUid: user.uid, actorRole: 'system',
                 payload: { lock_stage: nextState.stage, permanently_locked: nextState.permanent },
               });
             }

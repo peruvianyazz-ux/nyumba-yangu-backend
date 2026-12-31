@@ -507,7 +507,6 @@ export const devicesSyncModule: WorkerModule = {
       requirePermission(ctx, 'security.monitor', branchId || undefined);
       await ensureGovernanceTables(env.DB, env);
       const branchClause = branchId ? ' AND branch_id = ?' : '';
-      const bindings = branchId ? [businessId, branchId] : [businessId];
       const rows = await env.DB.prepare(
         `SELECT event_type, entity_type, entity_id, actor_role, created_at
          FROM audit_events WHERE business_id = ? AND (event_type LIKE 'staff.%' OR event_type = 'device.revoked')${branchClause}
