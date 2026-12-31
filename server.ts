@@ -646,7 +646,8 @@ app.post(
     const store = getStore();
     const { userKey, ipKey } = await gateRateLimit(req, store, username);
     try {
-      const device = deviceMetadataFromBody(body);\n      const result = await store.signIn(username, password, deviceLabelFromReq(req, device), body.dashboard_only === true, device);
+      const device = deviceMetadataFromBody(body);
+      const result = await store.signIn(username, password, deviceLabelFromReq(req, device), body.dashboard_only === true, device);
       await store.clearFailure(userKey);
       if (body.web_cookie !== false) {
         setSessionCookie(req, res, result.token, body.remember !== false);
@@ -668,7 +669,8 @@ app.post(
     const idToken = requireText(body, 'id_token', 8192);
     const role = body.role === 'vendor' ? 'vendor' : 'consumer';
     const store = getStore();
-    const device = deviceMetadataFromBody(body);\n    const result = await store.authenticateOrCreateFirebaseUser(
+    const device = deviceMetadataFromBody(body);
+    const result = await store.authenticateOrCreateFirebaseUser(
       {
         id_token: idToken,
         role,
@@ -749,7 +751,8 @@ app.post(
     const store = getStore();
     const user = await checkedUser(req, store, body);
     const code = requireText(body, 'code', 20);
-    const device = deviceMetadataFromBody(body);\n    const result = await store.confirmEmailCode(user, code, deviceLabelFromReq(req, device), body.dashboard_only === true, device);
+    const device = deviceMetadataFromBody(body);
+    const result = await store.confirmEmailCode(user, code, deviceLabelFromReq(req, device), body.dashboard_only === true, device);
     if (body.web_cookie !== false) {
       setSessionCookie(req, res, result.token, body.remember !== false);
     }
@@ -2808,7 +2811,9 @@ async function bootstrapLocalServer(): Promise<void> {
       socket.destroy();
       return;
     }
-    socket.end('HTTP/1.1 400 Bad Request\r\n\r\n');
+    socket.end('HTTP/1.1 400 Bad Request\r
+\r
+');
   });
   httpServer.on('error', (err) => {
     console.error('[server] HTTP server error:', err);
