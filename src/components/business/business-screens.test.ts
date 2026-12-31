@@ -28,7 +28,8 @@ describe('company ID input formatting', () => {
     assert.equal(formatCompanyIdInput('casp'), 'CAS-P');
     assert.equal(formatCompanyIdInput('cas-p34'), 'CAS-P34');
     assert.equal(formatCompanyIdInput('CASP34'), 'CAS-P34');
-    assert.equal(formatCompanyIdInput('cas-p0o1i'), 'CAS-P');
+    assert.equal(formatCompanyIdInput('cas-p0o1i'), 'CAS-P0O');
+    assert.equal(formatCompanyIdInput('cas-p0o1i'), 'CAS-P0O1I');
   });
 });
 
@@ -56,9 +57,11 @@ describe('validateCompanyLogin', () => {
     assert.deepEqual(r, { ok: true, body: { company_id: 'SUP-W75', password: ' Secret pass 1 ' } });
   });
 
-  it('accepts the format the IT administrator issues and nothing else', () => {
-    assert.match('CAS-P34', COMPANY_ID_PATTERN);
-    assert.match('SUP-W75', COMPANY_ID_PATTERN);
+  it('accepts all alphanumeric characters in the issued format, including I, O, 0 and 1', () => {
+    for (const id of ['CAS-P34', 'SUP-W75', 'CAS-P0O', 'CAS-101', 'CAS-IO1']) {
+      assert.match(id, COMPANY_ID_PATTERN);
+      assert.equal(validateCompanyLogin({ companyId: id, password: 'x' }).ok, true, id);
+    }
     assert.doesNotMatch('CAS-P3', COMPANY_ID_PATTERN);
     assert.doesNotMatch('CAS_P34', COMPANY_ID_PATTERN);
   });
@@ -162,8 +165,6 @@ describe('staff modal: issue company ID', () => {
 
 describe('StaffDeviceGate', () => {
   it('while the owner setup status is checking, shows only a sign-out control and no business data', () => {
-    // The gate asks the server whether the owner must set the company password first. Until it answers,
-    // neither the setup form nor the sign-in form is shown (static render does not run effects).
     const html = renderToStaticMarkup(h(StaffDeviceGate, {
       session: { uid: 'biz-1', token: 'tok', signin_only: true } as never,
       onSignedIn() {},
@@ -286,7 +287,7 @@ describe('account settings role visibility', () => {
       session: { token: 't', username: 'owner', uid: 'u', admin: false, role: 'vendor', msg_visible: true } as never,
       staffRole: 'owner',
     }));
-    for (const label of ['Visibility', 'Username &amp; Password', 'Signed-in devices', 'Encryption &amp; Sync Mode', 'Delete Account']) {
+    for (const label of ['Visibility', 'Username &amp; Password', 'Signed-in devices', 'Encryption & Sync Mode', 'Delete Account']) {
       assert.ok(html.includes(label), label);
     }
   });
