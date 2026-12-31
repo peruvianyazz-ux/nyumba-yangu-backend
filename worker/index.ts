@@ -2574,20 +2574,15 @@ async function syncTouchedVendorListingsEdge(
   if (includeText) {
     await syncVendorListingsFtsEdge(db, user, skus, touchedIds, skuById).catch(() => undefined);
   } else if (ftsDeleteListingIds.length > 0) {
-    const ftsDeleteStmts = ftsDeleteListingIds.map((listingId) =>
-      db.prepare('DELETE FROM vendor_listings_fts WHERE listing_id = ?').bind(listingId)
-    );
-    if (typeof db.batch === 'function') {
-      for (let i = 0; i < ftsDeleteStmts.length; i += 40) {
-        await db.batch(ftsDeleteStmts.slice(i, i + 40)).catch(() => undefined);
-      }
-    } else {
-      for (const st of ftsDeleteStmts) {
-        await st.run().catch(() => undefined);
-      }
-    }
+    await deleteListingsFtsEdge(db, ftsDeleteListingIds).run().catch(() => undefined);
   }
   return kvBump(db, 'vendor:rev');
+}
+
+function deleteListingsFtsEdge(db: D1Database, listingIds: string[]): D1PreparedStatement {
+  return db
+    .prepare('DELETE FROM vendor_listings_fts WHERE listing_id IN (SELECT value FROM json_each(?))')
+    .bind(JSON.stringify(listingIds));
 }
 
 async function syncVendorListingsFtsEdge(
@@ -2600,11 +2595,13 @@ async function syncVendorListingsFtsEdge(
   if (touchedIds.size === 0) return;
   const profile = parseVendorProfile(user.vendor_profile);
   const skuById = skuByIdArg ?? new Map<string, VendorSku>(skus.map((s) => [s.id, s]));
-  const stmts: D1PreparedStatement[] = [];
+  // listing_id is not indexed in the FTS table, so every DELETE scans all of it: delete once for the whole save.
+  const stmts: D1PreparedStatement[] = [
+    deleteListingsFtsEdge(db, [...touchedIds].map((skuId) => `${user.uid}:${skuId}`)),
+  ];
   for (const skuId of touchedIds) {
     const listingId = `${user.uid}:${skuId}`;
     const sku = skuById.get(skuId);
-    stmts.push(db.prepare('DELETE FROM vendor_listings_fts WHERE listing_id = ?').bind(listingId));
     if (sku && sku.published !== false && profile?.county && profile?.town) {
       stmts.push(
         db

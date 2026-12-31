@@ -99,7 +99,7 @@ export async function readSaleContext(db: Db, businessId: string, lookup: SaleLo
   }
   if (lookup.productCodes?.length) {
     sources.push({
-      sql: 'SELECT id FROM biz_products WHERE business_id = ? AND sku_code COLLATE NOCASE IN (SELECT value FROM json_each(?))',
+      sql: 'SELECT id FROM biz_products INDEXED BY idx_biz_products_code WHERE business_id = ? AND sku_code COLLATE NOCASE IN (SELECT value FROM json_each(?))',
       args: [businessId, list(lookup.productCodes)],
     });
   }
@@ -246,7 +246,7 @@ export async function commitSale(db: Db, businessId: string, commit: SaleCommit)
     db
       .prepare(
         `SELECT CASE WHEN
-           (SELECT COUNT(*) FROM json_each(?1) AS e JOIN biz_products AS p
+           (SELECT COUNT(*) FROM json_each(?1) AS e CROSS JOIN biz_products AS p
               ON p.business_id = ?2 AND p.id = json_extract(e.value, '$[0]') AND p.rev = json_extract(e.value, '$[1]')) = ?3
            AND NOT EXISTS (SELECT 1 FROM biz_sales WHERE business_id = ?2 AND sale_uuid = ?4)
            AND NOT EXISTS (SELECT 1 FROM biz_sales WHERE business_id = ?2 AND receipt_id = ?5)
@@ -269,9 +269,10 @@ export async function commitSale(db: Db, businessId: string, commit: SaleCommit)
           `UPDATE biz_products SET stock = json_extract(e.value, '$[2]'), rev = biz_products.rev + 1, changed = ?,
              doc = json_set(biz_products.doc, '$.updated', coalesce(?, json_extract(biz_products.doc, '$.updated')))
            FROM json_each(?) AS e
-           WHERE biz_products.business_id = ? AND biz_products.id = json_extract(e.value, '$[0]')`
+           WHERE biz_products.business_id = ? AND biz_products.id = json_extract(e.value, '$[0]')
+             AND biz_products.id IN (SELECT json_extract(value, '$[0]') FROM json_each(?))`
         )
-        .bind(seq, commit.stamp ?? null, expected, businessId)
+        .bind(seq, commit.stamp ?? null, expected, businessId, expected)
     );
   }
   if (commit.replace) {
@@ -290,7 +291,9 @@ export async function commitSale(db: Db, businessId: string, commit: SaleCommit)
       tombstones('p', removed.map((line) => line.id))
     );
   }
-  if (updated.length > 0) {
+  // Chunked for D1's value size limit. The IN list makes each row a primary key lookup;
+  // without it SQLite walks every product the business has.
+  for (const chunk of jsonChunks(updated.map((line) => productRow(line.product)))) {
     statements.push(
       db
         .prepare(
@@ -298,9 +301,10 @@ export async function commitSale(db: Db, businessId: string, commit: SaleCommit)
              stock = json_extract(e.value, '$[3]'), doc = json_extract(e.value, '$[4]'), rev = biz_products.rev + 1,
              barcode_key = json_extract(e.value, '$[5]'), prev_code_key = json_extract(e.value, '$[6]'), changed = ?
            FROM json_each(?) AS e
-           WHERE biz_products.business_id = ? AND biz_products.id = json_extract(e.value, '$[0]')`
+           WHERE biz_products.business_id = ? AND biz_products.id = json_extract(e.value, '$[0]')
+             AND biz_products.id IN (SELECT json_extract(value, '$[0]') FROM json_each(?))`
         )
-        .bind(seq, JSON.stringify(updated.map((line) => productRow(line.product))), businessId)
+        .bind(seq, chunk, businessId, chunk)
     );
   }
   for (const chunk of jsonChunks((commit.newProducts || []).map(productRow))) {
