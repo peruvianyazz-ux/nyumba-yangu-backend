@@ -7,6 +7,7 @@ import {
   afterCorrectPassword,
   afterWrongPassword,
   blockReason,
+  COMPANY_ID_ALPHABET,
   COMPANY_ID_PATTERN,
   FRESH_LOCK_STATE,
   generateCompanyId,
