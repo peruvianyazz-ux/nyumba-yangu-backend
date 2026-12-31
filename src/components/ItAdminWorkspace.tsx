@@ -44,6 +44,12 @@ export const ItAdminWorkspace: React.FC<ItAdminWorkspaceProps> = ({ token, busin
   }>>([]);
   const [integrations, setIntegrations] = useState<{ etims: string; mpesa: string; card: string } | null>(null);
   const [confirmDeviceId, setConfirmDeviceId] = useState<string | null>(null);
+  const [registerOpen, setRegisterOpen] = useState(false);
+  const [registerDeviceId, setRegisterDeviceId] = useState('');
+  const [registerDeviceLabel, setRegisterDeviceLabel] = useState('');
+  const [registerDevicePlatform, setRegisterDevicePlatform] = useState('web');
+  const [registerBranchId, setRegisterBranchId] = useState('');
+  const [registering, setRegistering] = useState(false);
   const [confirmStaffId, setConfirmStaffId] = useState<string | null>(null);
   const [actionBusy, setActionBusy] = useState<string | null>(null);
   const loadDevices = useCallback(async (quiet = false) => {
@@ -75,6 +81,25 @@ export const ItAdminWorkspace: React.FC<ItAdminWorkspaceProps> = ({ token, busin
     catch (err) { onNotify(err instanceof Error ? err.message : 'Could not revoke device.', 'err'); }
     finally { setActionBusy(null); }
   };
+  const registerDevice = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const deviceId = registerDeviceId.trim();
+    const label = registerDeviceLabel.trim();
+    if (!deviceId || !label) { onNotify('Enter the device ID and a display name.', 'err'); return; }
+    setRegistering(true);
+    try {
+      await api.registerPosDevice(token, {
+        device_id: deviceId, label, platform: registerDevicePlatform,
+        ...(registerBranchId.trim() ? { branch_id: registerBranchId.trim() } : {}),
+      });
+      onNotify('Device registered.', 'ok');
+      setRegisterDeviceId(''); setRegisterDeviceLabel(''); setRegisterBranchId('');
+      setRegisterOpen(false);
+      await loadDevices(true);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Could not register device.', 'err');
+    } finally { setRegistering(false); }
+  };
   const revokeStaffSessions = async (staffId: string) => {
     setActionBusy(staffId);
     try { await api.revokeStaffSessions(token, staffId); onNotify('All staff sessions revoked.', 'ok'); setConfirmStaffId(null); await loadOperations(); }
@@ -105,8 +130,31 @@ export const ItAdminWorkspace: React.FC<ItAdminWorkspaceProps> = ({ token, busin
       <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 p-4">
           <div><h2 className="text-sm font-semibold text-slate-900">Device inventory & sync freshness</h2><p className="mt-1 text-xs text-slate-500">Stable app/device IDs, platform labels and server-reported activity.</p></div>
-          <button type="button" onClick={() => void loadDevices(true)} disabled={refreshing || !online} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-slate-300 px-3 text-xs font-semibold text-slate-700 disabled:opacity-50"><RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} /> Refresh</button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" onClick={() => setRegisterOpen((open) => !open)} disabled={!online} className="inline-flex min-h-10 items-center rounded-lg bg-slate-900 px-3 text-xs font-semibold text-white disabled:opacity-50">{registerOpen ? 'Close registration' : 'Register device'}</button>
+            <button type="button" onClick={() => void loadDevices(true)} disabled={refreshing || !online} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-slate-300 px-3 text-xs font-semibold text-slate-700 disabled:opacity-50"><RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} /> Refresh</button>
+          </div>
         </div>
+        {registerOpen && <form onSubmit={(event) => void registerDevice(event)} className="grid grid-cols-1 gap-3 border-b border-slate-200 bg-slate-50 p-4 sm:grid-cols-2">
+          <label className="text-xs font-medium text-slate-700">Stable Maze device ID
+            <input value={registerDeviceId} onChange={(event) => setRegisterDeviceId(event.target.value)} required maxLength={96} autoComplete="off" className="mt-1 min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm" placeholder="Device ID from the target device" />
+          </label>
+          <label className="text-xs font-medium text-slate-700">Device display name
+            <input value={registerDeviceLabel} onChange={(event) => setRegisterDeviceLabel(event.target.value)} required maxLength={120} className="mt-1 min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm" placeholder="e.g. Front counter tablet" />
+          </label>
+          <label className="text-xs font-medium text-slate-700">Platform
+            <select value={registerDevicePlatform} onChange={(event) => setRegisterDevicePlatform(event.target.value)} className="mt-1 min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm">
+              <option value="web">Web browser</option><option value="android">Android</option><option value="ios">iOS</option><option value="windows">Windows</option><option value="macos">macOS</option><option value="linux">Linux</option>
+            </select>
+          </label>
+          <label className="text-xs font-medium text-slate-700">Branch ID (optional)
+            <input value={registerBranchId} onChange={(event) => setRegisterBranchId(event.target.value)} maxLength={96} className="mt-1 min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm" placeholder="Default branch if blank" />
+          </label>
+          <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-3">
+            <p className="max-w-xl text-[11px] leading-5 text-slate-500">Use the stable app-generated ID shown on the target device. A different ID will register a separate device, not identify the physical hardware.</p>
+            <button type="submit" disabled={registering || !online} className="min-h-10 rounded-lg bg-slate-900 px-4 text-xs font-semibold text-white disabled:opacity-50">{registering ? 'Registering…' : 'Confirm registration'}</button>
+          </div>
+        </form>}
         {loading ? <div className="p-6 text-sm text-slate-500">Loading registered devices…</div> : error ? <div className="p-6 text-sm text-rose-700">{error}</div> : devices.length === 0 ? <div className="p-6 text-sm text-slate-500">No registered devices yet. Devices appear after the app completes its first online registration.</div> : (
           <div className="divide-y divide-slate-100">
             {devices.map((device) => {
