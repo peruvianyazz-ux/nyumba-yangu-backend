@@ -406,7 +406,7 @@ import { VISUAL_BANNERS } from '../lib/visualAssets.ts';
 import { clearStaffToken, setStaffToken, STAFF_TOKEN_INVALID_EVENT, loadStaffToken } from '../lib/staffSession.ts';
 import { useCan } from '../hooks/useCan.ts';
 import { Allow, PermissionContext } from './Allow.tsx';
-import { QUICK_ACTION_PERMISSIONS, UI_PERMISSIONS } from '../shared/orgRbac/uiAccess.ts';
+import { QUICK_ACTION_PERMISSIONS, UI_PERMISSIONS, canOpenBusinessTab } from '../shared/orgRbac/uiAccess.ts';
 import { ItAdminWorkspace } from './ItAdminWorkspace.tsx';
 
 type BizTab = 'purchases' | 'inventory' | 'sales' | 'market' | 'b2b_inbox' | 'summary' | 'erp' | 'more' | 'it_admin';
@@ -1104,28 +1104,12 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const can = useCan(session.token, staffToken, Boolean(activeCashier || staffToken));
   const canSummary = can(UI_PERMISSIONS.summary);
   const canMarket = can(UI_PERMISSIONS.market);
-  const TAB_PERMISSION: Partial<Record<BizTab, keyof typeof UI_PERMISSIONS>> = {
-    sales: 'sales',
-    purchases: 'purchases',
-    inventory: 'inventory',
-    market: 'market',
-    b2b_inbox: 'b2bInbox',
-    summary: 'summary',
-    erp: 'erp',
-    it_admin: 'itAdmin',
-  };
   // First workspace this person may open; undefined while permissions are still loading.
   const fallbackTab = isReadOnlyFinanceRole
     ? (can(UI_PERMISSIONS.erp) ? 'erp' : can(UI_PERMISSIONS.summary) ? 'summary' : undefined)
     : (['sales', 'purchases', 'inventory', 'erp', 'summary'] as const).find((id) => can(UI_PERMISSIONS[id]));
-  const isTabPermissionAllowed = (id: BizTab) => {
-    if (isRolePending) return false;
-    if (isItAdmin) return id === 'it_admin' && can(UI_PERMISSIONS.itAdmin);
-    if (id === 'it_admin') return false;
-    if (id === 'more') return true;
-    const permission = TAB_PERMISSION[id];
-    return !permission || can(UI_PERMISSIONS[permission]);
-  };
+  const isTabPermissionAllowed = (id: BizTab) =>
+    canOpenBusinessTab(actorRole, !isRolePending, id, (permission) => can(permission));
 
   useEffect(() => {
     if (isItAdmin && tab !== 'it_admin') setTab('it_admin');
