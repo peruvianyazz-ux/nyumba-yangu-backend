@@ -765,6 +765,14 @@ export interface StoredTokenRecord {
   user: string;
   expires: number;
   device_label: string;
+  device_id?: string;
+  device_type?: string;
+  device_name?: string;
+  os?: string;
+  os_version?: string;
+  browser?: string;
+  browser_version?: string;
+  firmware?: string;
   created: string;
   last_seen: string;
 }
@@ -2161,7 +2169,7 @@ export class HouseholdStore {
     return { user, error: null };
   }
 
-  async createToken(username: string, deviceLabel = 'Web Browser', knownUid?: string, scope: 'full' | 'signin' = 'full'): Promise<string> {
+  async createToken(username: string, deviceLabel = 'Web Browser', knownUid?: string, scope: 'full' | 'signin' = 'full', device?: Partial<StoredTokenRecord>): Promise<string> {
     await this.ensureShardedAuth();
     const token = crypto.randomBytes(32).toString('base64url');
     const nowSec = Math.floor(Date.now() / 1000);
@@ -2178,6 +2186,14 @@ export class HouseholdStore {
       user: username,
       expires,
       device_label: cleanDevice,
+      ...(device?.device_id ? { device_id: String(device.device_id).slice(0, 64) } : {}),
+      ...(device?.device_type ? { device_type: String(device.device_type).slice(0, 24) } : {}),
+      ...(device?.device_name ? { device_name: String(device.device_name).slice(0, 80) } : {}),
+      ...(device?.os ? { os: String(device.os).slice(0, 40) } : {}),
+      ...(device?.os_version ? { os_version: String(device.os_version).slice(0, 32) } : {}),
+      ...(device?.browser ? { browser: String(device.browser).slice(0, 40) } : {}),
+      ...(device?.browser_version ? { browser_version: String(device.browser_version).slice(0, 32) } : {}),
+      ...(device?.firmware ? { firmware: String(device.firmware).slice(0, 64) } : {}),
       created: stamp,
       last_seen: stamp,
       scope,
@@ -2323,6 +2339,14 @@ export class HouseholdStore {
           list.push({
             id: rec.id || ref.digest.slice(0, 12),
             device_label: rec.device_label || 'Maze Device',
+            ...(rec.device_id ? { device_id: rec.device_id } : {}),
+            ...(rec.device_type ? { device_type: rec.device_type } : {}),
+            ...(rec.device_name ? { device_name: rec.device_name } : {}),
+            ...(rec.os ? { os: rec.os } : {}),
+            ...(rec.os_version ? { os_version: rec.os_version } : {}),
+            ...(rec.browser ? { browser: rec.browser } : {}),
+            ...(rec.browser_version ? { browser_version: rec.browser_version } : {}),
+            ...(rec.firmware ? { firmware: rec.firmware } : {}),
             created: rec.created || '',
             last_seen: rec.last_seen || rec.created || '',
             current: ref.digest === currentDigest,
@@ -2399,7 +2423,7 @@ export class HouseholdStore {
     };
   }
 
-  async signIn(username: string, password: string, deviceLabel = 'Web Browser', dashboardOnly = false) {
+  async signIn(username: string, password: string, deviceLabel = 'Web Browser', dashboardOnly = false, device?: Partial<StoredTokenRecord>) {
     const { user, error } = await this.verifyCredentials(username, password, false);
     if (!user) {
       if (error === UNVERIFIED_MSG) {
@@ -2411,7 +2435,7 @@ export class HouseholdStore {
       throw new ApiError(403, 'Add and verify your email to continue.', 'email_required');
     }
     const signinOnly = !user.admin && (user.role === 'vendor' || dashboardOnly);
-    const token = await this.createToken(user.username, deviceLabel, user.uid, signinOnly ? 'signin' : 'full');
+    const token = await this.createToken(user.username, deviceLabel, user.uid, signinOnly ? 'signin' : 'full', device);
     return this.sessionReply(user, token, signinOnly);
   }
 
@@ -2820,7 +2844,7 @@ export class HouseholdStore {
     return { pending: true, email: maskEmail(fresh.pending_email), cooldown: RESEND_COOLDOWN };
   }
 
-  async confirmEmailCode(user: StoredUserRecord, code: string, deviceLabel = 'Web Browser', dashboardOnly = false) {
+  async confirmEmailCode(user: StoredUserRecord, code: string, deviceLabel = 'Web Browser', dashboardOnly = false, device?: Partial<StoredTokenRecord>) {
     assertTestAccountEnabledForAuth(user?.uid);
     await this.assertProductionDevAccountsActivated(user?.uid);
     const fresh = await this.userByUid(user.uid);
@@ -2853,7 +2877,7 @@ export class HouseholdStore {
       return { changed: true, result: { ...target } };
     });
     const signinOnly = !confirmed.admin && (confirmed.role === 'vendor' || dashboardOnly);
-    const token = await this.createToken(confirmed.username, deviceLabel, confirmed.uid, signinOnly ? 'signin' : 'full');
+    const token = await this.createToken(confirmed.username, deviceLabel, confirmed.uid, signinOnly ? 'signin' : 'full', device);
     return this.sessionReply(confirmed, token, signinOnly);
   }
 
