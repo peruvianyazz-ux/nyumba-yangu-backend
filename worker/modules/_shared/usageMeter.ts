@@ -7,10 +7,16 @@ export const MAX_DAILY_IMPORT_ROWS = 20_000;
 /** Smaller requests are ordinary editing and are not counted. */
 export const METERED_FROM_ROWS = 50;
 
+/** kv_store key set by a platform admin: this Enterprise business has no daily limit. */
+export const importWaiverKey = (businessId: string) => `import_waiver:${businessId}`;
+
 export type Allowance = { ok: true } | { ok: false; status: 413 | 429; error: string; code: 'BATCH_TOO_LARGE' | 'DAILY_IMPORT_LIMIT' };
 
 /** Reserves the rows in one statement, so two imports at once cannot both take the last of the allowance. */
-export async function reserveImportRows(db: Env['DB'], businessId: string, rows: number, now = new Date()): Promise<Allowance> {
+export async function reserveImportRows(db: Env['DB'], businessId: string, rows: number, now = new Date(),
+  // Asked only when the day's allowance is used up, so ordinary imports pay nothing for it.
+  isWaived: () => Promise<boolean> = async () => false
+): Promise<Allowance> {
   if (rows > MAX_BATCH_ROWS) {
     return { ok: false, status: 413, code: 'BATCH_TOO_LARGE', error: `Upload up to ${MAX_BATCH_ROWS.toLocaleString('en-KE')} products at a time. Split the file and try again.` };
   }
@@ -30,6 +36,6 @@ export async function reserveImportRows(db: Env['DB'], businessId: string, rows:
     ).run();
     result = await run();
   }
-  if (Number(result.meta?.changes) > 0) return { ok: true };
+  if (Number(result.meta?.changes) > 0 || (await isWaived())) return { ok: true };
   return { ok: false, status: 429, code: 'DAILY_IMPORT_LIMIT', error: `Today's import limit of ${MAX_DAILY_IMPORT_ROWS.toLocaleString('en-KE')} products is used up. Import the rest tomorrow (the day resets at 3 a.m.).` };
 }

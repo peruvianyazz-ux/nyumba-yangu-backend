@@ -1,5 +1,5 @@
 import { canManageRole, canIssueCredentials, isAssignableRole } from '../src/shared/orgRbac/assignableRoles.ts';
-import { reserveImportRows } from './modules/_shared/usageMeter.ts';
+import { importWaiverKey, reserveImportRows } from './modules/_shared/usageMeter.ts';
 import { belowListMinor, canApprove, checkTillApproval, createGrant, isTillAction, listApprovalSettings, saveApprovalSetting } from './modules/approvals/service.ts';
 import { contractEnded, parseContractEnd } from '../src/shared/staffContract.ts';
 import { assignProductCodes, numberFromCounter } from '../src/shared/productCodes.ts';
@@ -4101,6 +4101,26 @@ async function reconcileStaffForEntitlementsEdge(
   );
 }
 
+/** The plan a business is on right now, overrides and lapsed payments included. */
+async function effectiveTierEdge(env: Env, user: DbUserRow): Promise<string> {
+  const [state, policies, override] = await Promise.all([
+    loadVendorStateForRows(env.DB, user.uid, { lookup: { productIds: [] } }),
+    getPolicies(env.DB),
+    loadVendorOverrideEdge(env.DB, user.uid),
+  ]);
+  return resolveEffectiveBusinessEntitlements({
+    uid: user.uid,
+    username: user.username,
+    admin: Boolean(user.admin),
+    businessType: parseVendorProfile(user.vendor_profile)?.business_type,
+    storedTier: state.subscription_tier,
+    billing: state.subscription_billing,
+    paidUntil: resolveVendorPaidUntilEdge(user as never, state),
+    pricing: normalizePlatformPricing(policies.pricing, policies.updated),
+    override: override || state.subscription_override || null,
+  }).effective_tier;
+}
+
 async function loadVendorOverrideEdge(
   db: D1Database,
   uid: string
@@ -7560,7 +7580,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           const id = String(r.id || '').trim() || randomHex(5);
           preparedRows.push({ id, raw: r, name });
         }
-        const allowance = await reserveImportRows(env.DB, user.uid, preparedRows.length + deleteIds.size);
+        const allowance = await reserveImportRows(env.DB, user.uid, preparedRows.length + deleteIds.size, new Date(), async () =>
+          Boolean(await kvGet(env.DB, importWaiverKey(user.uid))) && (await effectiveTierEdge(env, user)) === 'enterprise'
+        );
         if (allowance.ok === false) return json({ error: allowance.error, code: allowance.code }, allowance.status);
         const [policies, overrideRec, staffRows] = await Promise.all([
           getPolicies(env.DB),
@@ -17463,6 +17485,24 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         return json({ ok: true, moved: action === 'move' });
       }
 
+      // Lifts the daily product upload limit for one Enterprise business (say, one with its own database).
+      if (pathname === '/api/admin/import-waiver' && request.method === 'POST') {
+        const { user } = await requireSession(request, env, body);
+        if (!user.admin) return json({ error: 'Not allowed' }, 403);
+        const uid = String(body.uid || '').trim();
+        const target = uid ? await env.DB.prepare('SELECT * FROM users WHERE uid = ?').bind(uid).first<DbUserRow>() : null;
+        if (!target) return json({ error: 'Business account not found' }, 404);
+        if (body.waived === true) {
+          if ((await effectiveTierEdge(env, target)) !== 'enterprise') {
+            return json({ error: 'Only an Enterprise business can have the upload limit lifted.' }, 400);
+          }
+          await kvSet(env.DB, importWaiverKey(uid), user.username);
+        } else {
+          await env.DB.prepare('DELETE FROM kv_store WHERE k = ?').bind(importWaiverKey(uid)).run();
+        }
+        return json({ ok: true, import_limit_waived: body.waived === true });
+      }
+
       if (pathname === '/api/admin/vendor-override' && request.method === 'POST') {
         await ensureExtendedTables(env.DB);
         const { user } = await requireSession(request, env, body);
@@ -17916,6 +17956,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           pricing,
           nowIso: nowUtcIso(),
         });
+        const waivers = await env.DB.prepare("SELECT k FROM kv_store WHERE k LIKE 'import_waiver:%'").all<{ k: string }>();
+        const waived = new Set(waivers.results.map((row) => row.k));
+        for (const vendor of summary.vendors) vendor.import_limit_waived = waived.has(importWaiverKey(vendor.uid));
         return json(summary);
       }
 

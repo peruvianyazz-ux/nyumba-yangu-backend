@@ -1133,3 +1133,6 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 ## A-8: fair use limits (31 Dec 2026, branch feat/fairness-limits)
 - Bulk product save: up to 5,000 per request, 20,000 per business per UTC day (requests of 50 or more are counted, one upsert each). Sales and payments are never limited. Uses the 0091 table; no migration.
 - Report ranges were already capped. NOT DONE: owner usage card, request meter, v2 sync path (capped per push only).
+
+## A-8: upload limit waiver (31 Dec 2026, branch feat/upload-limit-waiver)
+- Platform admin can lift the 20,000 daily limit for an Enterprise business (Admin console, business override panel). Applies only while the plan is Enterprise. The 5,000 per-request cap stays.
