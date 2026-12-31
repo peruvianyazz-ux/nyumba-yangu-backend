@@ -535,6 +535,7 @@ export const devicesSyncModule: WorkerModule = {
          FROM sessions s
          LEFT JOIN shop_staff st ON st.shop_uid = s.uid AND st.id = s.staff_id
          WHERE s.uid = ? AND s.staff_id IS NOT NULL AND s.expires > ?
+           AND COALESCE(st.role, s.staff_role, '') NOT IN ('owner', 'admin')
          ORDER BY s.last_seen DESC LIMIT 100`
       ).bind(businessId, nowSec).all<{
         session_id: string; staff_id: string; staff_role: string | null; device_label: string;

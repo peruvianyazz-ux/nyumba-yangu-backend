@@ -203,6 +203,13 @@ test('04B-9 device list, registration and heartbeat enforce the stored branch sc
     assert.equal(syncHealth.status, 200, 'IT Admin can inspect aggregate sync health');
     assert.ok(Array.isArray(syncHealth.json.queues));
 
+    const sessionNow = Math.floor(Date.now() / 1000);
+    const sessionStamp = new Date().toISOString();
+    for (const [id, role] of [['owner_session', 'owner'], ['admin_session', 'admin']]) {
+      sqlite.prepare(
+        'INSERT INTO sessions (digest, id, uid, expires, device_label, created, last_seen, staff_id, staff_role) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      ).run(createHash('sha256').update(id).digest('hex'), id, businessId, sessionNow + 3600, 'privileged-device', sessionStamp, sessionStamp, id, role);
+    }
     const staffSessions = await requestJson(env, {
       token: 'authz-devices-token', method: 'GET', path: '/api/v2/it-admin/staff-sessions', staffId: 'authz_it_admin_devices',
     });
@@ -211,6 +218,9 @@ test('04B-9 device list, registration and heartbeat enforce the stored branch sc
     assert.equal(firstSession.device_name, 'Pixel 9');
     assert.equal(firstSession.browser, 'Chrome');
     assert.equal(firstSession.staff_role, 'it_admin');
+    const visibleSessionRoles = (staffSessions.json.sessions as Array<{ staff_role: string }>).map((session) => session.staff_role);
+    assert.ok(!visibleSessionRoles.includes('owner'), 'owner account sessions are not exposed');
+    assert.ok(!visibleSessionRoles.includes('admin'), 'admin account sessions are not exposed');
 
     sqlite.prepare('UPDATE vendor_states SET payload = ? WHERE uid = ?').run(JSON.stringify({
       etims_config: {}, etims_secrets_enc: 'SECRET_ETIMS', daraja_config: {}, daraja_secrets_enc: 'SECRET_MPESA',
