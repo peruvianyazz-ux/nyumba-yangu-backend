@@ -1,4 +1,5 @@
 import { canManageRole, isAssignableRole } from '../src/shared/orgRbac/assignableRoles.ts';
+import { contractEnded, parseContractEnd } from '../src/shared/staffContract.ts';
 import { assignProductCodes, numberFromCounter } from '../src/shared/productCodes.ts';
 import { isLogoDataUrl, parseColors, parseDetails } from '../src/shared/orgRegistry/branding.ts';
 import { firstWithSessionScope, staffTokenState } from './modules/_shared/sessionScope.ts';
@@ -4685,9 +4686,9 @@ async function upsertExtendedAdEdge(db: D1Database, ad: SponsoredAd): Promise<vo
 async function listShopStaffEdge(db: D1Database, shopUid: string): Promise<VendorStaffMember[]> {
   await ensureExtendedTables(db);
   const rows = await db
-    .prepare('SELECT id, shop_uid, name, role, active, status, created FROM shop_staff WHERE shop_uid = ? ORDER BY created ASC')
+    .prepare('SELECT id, shop_uid, name, role, active, status, created, contract_end FROM shop_staff WHERE shop_uid = ? ORDER BY created ASC')
     .bind(shopUid)
-    .all<{ id: string; shop_uid: string; name: string; role: 'owner' | 'manager' | 'cashier'; active: number; status?: string | null; created: string }>();
+    .all<{ id: string; shop_uid: string; name: string; role: 'owner' | 'manager' | 'cashier'; active: number; status?: string | null; created: string; contract_end?: string | null }>();
   return rows.results.map((r) => ({
     id: r.id,
     shop_uid: r.shop_uid,
@@ -4696,6 +4697,7 @@ async function listShopStaffEdge(db: D1Database, shopUid: string): Promise<Vendo
     active: Boolean(r.active),
     status: r.status === 'paused_by_downgrade' ? 'paused_by_downgrade' : 'active',
     created: r.created,
+    contract_end: r.contract_end || null,
   }));
 }
 
@@ -10968,6 +10970,10 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const existing = await env.DB.prepare('SELECT * FROM shop_staff WHERE id = ? AND shop_uid = ?')
           .bind(id, user.uid)
           .first<ShopStaffRow>();
+        // Ids are unique across all businesses, so never write over another business's row.
+        if (!existing && (await env.DB.prepare('SELECT 1 AS taken FROM shop_staff WHERE id = ?').bind(id).first())) {
+          return json({ error: 'Staff member not found.' }, 404);
+        }
         // Nobody changes their own role, or touches someone at or above their own.
         const isSelf = id === staffActor.staffId;
         const keepsOwnRole = isSelf && existing?.role === role;
@@ -10985,6 +10991,16 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           return json({ error: 'Till PINs are no longer set. Save the staff member, then issue their company ID and password.' }, 400);
         }
         const active = body.active === undefined ? 1 : body.active ? 1 : 0;
+        const previousEnd = (existing as { contract_end?: string | null } | null)?.contract_end || null;
+        const requestedEnd = body.contract_end === undefined ? previousEnd : parseContractEnd(body.contract_end);
+        if (requestedEnd === undefined) {
+          return json({ error: 'Enter the contract end date as a real date.', code: 'INVALID_CONTRACT_END' }, 400);
+        }
+        // The owner has no contract: an end date would lock the business out of its own account.
+        const contractEnd = role === 'owner' ? null : requestedEnd;
+        if (contractEnd !== previousEnd && isSelf && staffActor.actorRole !== 'owner') {
+          return json({ error: 'You cannot change your own contract end date.', code: 'ROLE_ABOVE_CLEARANCE' }, 403);
+        }
         const currentStaff = await listShopStaffEdge(env.DB, user.uid);
         const entitlements = await computeVendorEntitlementsEdge(env.DB, user, undefined, undefined, currentStaff);
         try {
@@ -11004,7 +11020,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const pinHash = existing ? existing.pin_hash : await hashStaffPinEdge(randomHex(16), pinSalt);
         const credentialsChanged =
           Boolean(existing) &&
-          (existing!.role !== role || Boolean(existing!.active) !== Boolean(active));
+          (existing!.role !== role || Boolean(existing!.active) !== Boolean(active) || contractEnded(contractEnd));
         const existingVersion = Number((existing as { credentials_version?: number | null } | null)?.credentials_version ?? 1) || 1;
         // New rows start at an epoch-based version so a re-created id can never revive an old token.
         const nextVersion = existing
@@ -11013,7 +11029,13 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             : existingVersion
           : Math.max(2, Math.floor(Date.now() / 1000));
         await env.DB.prepare(
-          'INSERT OR REPLACE INTO shop_staff (id, shop_uid, name, role, pin_salt, pin_hash, active, status, created, credentials_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+          // An update, not a replace: a replace would wipe the company ID, password and lockout columns.
+          `INSERT INTO shop_staff (id, shop_uid, name, role, pin_salt, pin_hash, active, status, created, credentials_version, contract_end)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET name = excluded.name, role = excluded.role, pin_salt = excluded.pin_salt,
+             pin_hash = excluded.pin_hash, active = excluded.active, status = excluded.status,
+             credentials_version = excluded.credentials_version, contract_end = excluded.contract_end
+           WHERE shop_staff.shop_uid = excluded.shop_uid`
         )
           .bind(
             id,
@@ -11025,7 +11047,8 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             active,
             active ? 'active' : 'inactive',
             existing?.created || stamp,
-            nextVersion
+            nextVersion,
+            contractEnd
           )
           .run();
         if (active) {
@@ -11108,8 +11131,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           if (row) await saveLockState(env.DB, user.uid, row.id, afterWrongPassword(state, nowSec));
           return json({ error: 'Company ID or password is not recognised.' }, 401);
         }
-        const today = new Date().toISOString().slice(0, 10);
-        if (row.contract_end && row.contract_end < today) {
+        if (contractEnded(row.contract_end)) {
           return json({ error: 'This contract has ended. Ask HR.', code: 'CONTRACT_ENDED' }, 403);
         }
         await saveLockState(env.DB, user.uid, row.id, afterCorrectPassword(state));

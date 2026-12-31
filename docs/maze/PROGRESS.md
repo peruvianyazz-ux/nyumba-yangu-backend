@@ -1107,3 +1107,8 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 ## Iota controls and screens (30 Dec 2026, branch feat/iota-controls)
 - Done: one permission rule for tools and actions, provider registry, history limits, action framework, token and spend limits (migration 0125), chat history and allowance views, admin Iota section.
 - Checked with sample data at 360px and 1100px, light theme. Open: dark theme, real Gemini, real D1 NOT RUN.
+
+## SIGNUP-3: staff contract end date (31 Dec 2026, branch feat/staff-contract-end)
+- Done: optional end date in Shop Staff; staff save accepts and validates it; sign-in and live staff tokens are refused after the last day (East Africa Time); owners have none; nobody but the owner changes their own.
+- Fixed: editing a staff member replaced the row, wiping company ID, password and lockout; a staff id from another business could overwrite that row.
+- No migration (column exists since 0095). Real D1 and phone check NOT RUN.

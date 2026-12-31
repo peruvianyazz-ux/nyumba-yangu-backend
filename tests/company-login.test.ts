@@ -131,13 +131,14 @@ function seedStaff(sqlite: DatabaseSync, businessId: string, staffId: string, ro
     .run(`ra_${businessId}_${staffId}`, businessId, staffId, staffId, role, businessId, businessId, nowIso, nowIso);
 }
 
-async function call(env: Parameters<typeof workerApp.fetch>[1], method: 'GET' | 'POST', path: string, token: string, body?: Record<string, unknown>) {
+async function call(env: Parameters<typeof workerApp.fetch>[1], method: 'GET' | 'POST', path: string, token: string, body?: Record<string, unknown>, staffToken?: string) {
   const req = new Request(`https://company-login.test${path}`, {
     method,
     headers: {
       Accept: 'application/json',
       'X-Requested-With': 'maze-web',
       Authorization: `Bearer ${token}`,
+      ...(staffToken ? { 'x-staff-token': staffToken } : {}),
       ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
     },
     body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -256,4 +257,43 @@ test('an IT admin account can only be reopened by the owner', async () => {
   assert.equal(owner.status, 200);
   const row = sqlite.prepare("SELECT permanently_locked FROM shop_staff WHERE id = 'stf_it_1'").get() as { permanently_locked: number };
   assert.equal(row.permanently_locked, 0);
+});
+
+test('contract end date: saving keeps the sign-in, an ended contract refuses it, and it stays inside one business', async () => {
+  const { sqlite, env } = createEnv();
+  seedBusiness(sqlite, 'biz_a', 'tok_a_owner');
+  seedBusiness(sqlite, 'biz_b', 'tok_b_owner');
+  seedStaff(sqlite, 'biz_a', 'stf_cash_1', 'cashier');
+  const issued = await call(env, 'POST', '/api/business/staff/credentials', 'tok_a_owner', { staff_id: 'stf_cash_1' });
+  const login = () => call(env, 'POST', '/api/business/staff/company-login', 'tok_a_owner', {
+    company_id: String(issued.json.company_id), password: String(issued.json.password),
+  });
+  const save = (token: string, extra: Record<string, unknown>) =>
+    call(env, 'POST', '/api/business/staff/save', token, { id: 'stf_cash_1', name: 'Faith', role: 'cashier', ...extra });
+  const end = () => (sqlite.prepare("SELECT contract_end FROM shop_staff WHERE id = 'stf_cash_1'").get() as { contract_end: string | null }).contract_end;
+
+  assert.equal((await save('tok_a_owner', { contract_end: '2999-12-31' })).status, 200);
+  assert.equal((await save('tok_a_owner', {})).status, 200);
+  assert.equal(end(), '2999-12-31', 'an edit without the field keeps the date');
+  const signedIn = await login();
+  assert.equal(signedIn.status, 200, 'the company ID and password survive an edit');
+
+  // A contract that runs out while the person is signed in stops their token too.
+  sqlite.prepare("UPDATE shop_staff SET contract_end = '2000-01-01' WHERE id = 'stf_cash_1'").run();
+  const stale = await call(env, 'POST', '/api/business/staff/unlock', 'tok_a_owner', { staff_id: 'stf_cash_1' }, String(signedIn.json.staff_token));
+  assert.equal(stale.json.code, 'CONTRACT_ENDED');
+
+  assert.equal((await save('tok_a_owner', { contract_end: '2027-02-30' })).status, 400);
+  assert.equal((await save('tok_a_owner', { contract_end: '2000-01-01' })).status, 200);
+  assert.equal((await login()).json.code, 'CONTRACT_ENDED');
+
+  // Another business cannot take over or change this row by sending its id.
+  assert.equal((await save('tok_b_owner', { contract_end: null })).status, 404);
+  const row = sqlite.prepare("SELECT shop_uid FROM shop_staff WHERE id = 'stf_cash_1'").get() as { shop_uid: string };
+  assert.equal(row.shop_uid, 'biz_a');
+  assert.equal(end(), '2000-01-01');
+
+  assert.equal((await save('tok_a_owner', { contract_end: '' })).status, 200);
+  assert.equal(end(), null);
+  assert.equal((await login()).status, 200);
 });

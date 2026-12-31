@@ -6781,6 +6781,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     role?: VendorStaffRole;
     pin?: string;
     active?: boolean;
+    contract_end?: string | null;
   }) => {
     setSaving(true);
     try {

@@ -1926,6 +1926,7 @@ export const api = {
       role?: VendorStaffRole;
       pin?: string;
       active?: boolean;
+      contract_end?: string | null;
     }
   ) =>
     requestJson<{ staff: VendorStaffMember[]; state_version?: string | null }>(

@@ -1,4 +1,5 @@
 import { liveReason } from '../../../src/shared/orgRegistry/multiRole.ts';
+import { contractEnded } from '../../../src/shared/staffContract.ts';
 import { SESSION_IDLE_CLAUSE, touchSessionActivity } from './sessionPolicy.ts';
 import { firstWithSessionScope, staffTokenState } from './sessionScope.ts';
 import { ASSIGNABLE_ROLES, isBranchBoundRole } from '../../../src/shared/orgRbac/assignableRoles.ts';
@@ -287,6 +288,7 @@ interface ShopStaffRow {
   active: number;
   status: string | null;
   credentials_version?: number | null;
+  contract_end?: string | null;
 }
 
 /**
@@ -301,12 +303,18 @@ export async function selectShopStaffRow(
   try {
     return await db
       .prepare(
-        'SELECT id, shop_uid, role, active, status, credentials_version FROM shop_staff WHERE shop_uid = ? AND id = ? LIMIT 1'
+        'SELECT id, shop_uid, role, active, status, credentials_version, contract_end FROM shop_staff WHERE shop_uid = ? AND id = ? LIMIT 1'
       )
       .bind(shopUid, staffId)
       .first<ShopStaffRow>();
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err || '');
+    if (/no such column/i.test(msg) && /contract_end/i.test(msg)) {
+      return db
+        .prepare('SELECT id, shop_uid, role, active, status, credentials_version FROM shop_staff WHERE shop_uid = ? AND id = ? LIMIT 1')
+        .bind(shopUid, staffId)
+        .first<ShopStaffRow>();
+    }
     if (/no such column/i.test(msg) && /credentials_version/i.test(msg)) {
       return db
         .prepare('SELECT id, shop_uid, role, active, status FROM shop_staff WHERE shop_uid = ? AND id = ? LIMIT 1')
@@ -517,6 +525,9 @@ export async function resolveStaffActorForBusiness(
       (shopStaffRow.status && shopStaffRow.status.toLowerCase() !== 'active')
     ) {
       throw new GuardError(403, 'MEMBERSHIP_REVOKED', 'Staff membership is inactive or revoked.');
+    }
+    if (contractEnded(shopStaffRow.contract_end)) {
+      throw new GuardError(403, 'CONTRACT_ENDED', 'This contract has ended. Ask HR.');
     }
     assertStaffTokenCredentialsFresh(shopStaffRow, inputs.tokenCv, inputs.viaToken);
 
@@ -803,6 +814,9 @@ async function resolveBusinessContext(
         (shopStaffRow.status && shopStaffRow.status.toLowerCase() !== 'active')
       ) {
         throw new GuardError(403, 'MEMBERSHIP_REVOKED', 'Staff membership is inactive or revoked.');
+      }
+      if (contractEnded(shopStaffRow.contract_end)) {
+        throw new GuardError(403, 'CONTRACT_ENDED', 'This contract has ended. Ask HR.');
       }
       assertStaffTokenCredentialsFresh(shopStaffRow, staffInputs.tokenCv, staffInputs.viaToken);
 
