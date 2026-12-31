@@ -2680,6 +2680,9 @@ export const api = {
       entitlements?: BusinessEntitlementSummary;
     }>('POST', '/api/admin/subscription-payments/resolve', payload, token),
 
+  adminSetImportWaiver: (token: string | null, uid: string, waived: boolean) =>
+    requestJson<{ ok: boolean; import_limit_waived: boolean }>('POST', '/api/admin/import-waiver', { uid, waived }, token),
+
   adminSetVendorOverride: (
     token: string | null,
     payload: {

@@ -1743,6 +1743,8 @@ export interface AdminVendorDirectoryRow {
   etims_override_reason?: string | null;
   override: VendorSubscriptionOverride | null;
   created: string;
+  /** No daily product upload limit (Enterprise only). */
+  import_limit_waived?: boolean;
 }
 
 export interface AdminDeepSummaryResponse {

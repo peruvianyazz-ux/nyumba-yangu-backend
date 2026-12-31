@@ -648,6 +648,17 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
     }
   };
 
+  const handleImportWaiver = async (uid: string, waived: boolean) => {
+    setFeedback(null);
+    try {
+      await api.adminSetImportWaiver(session.token, uid, waived);
+      await loadAllConsoleData();
+      setFeedback({ type: 'ok', text: waived ? 'Daily upload limit lifted.' : 'Daily upload limit restored.' });
+    } catch (err) {
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Could not change the upload limit.' });
+    }
+  };
+
   const openVendorOverrideEditor = (v: AdminVendorDirectoryRow) => {
     setEditingOverrideUid(v.uid);
     setOverrideTier(v.override?.comp_free_tier || 'none');
@@ -3422,6 +3433,18 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
                                 {overrideBusy ? 'Applying...' : 'Apply Override'}
                               </button>
                             </div>
+
+                            {(v.effective_tier === 'enterprise' || v.import_limit_waived) && (
+                              <label className="flex min-h-[44px] items-center justify-between gap-3 text-[11px] font-semibold text-slate-700">
+                                No daily product upload limit
+                                <input
+                                  type="checkbox"
+                                  className="h-5 w-5"
+                                  checked={Boolean(v.import_limit_waived)}
+                                  onChange={(e) => void handleImportWaiver(v.uid, e.target.checked)}
+                                />
+                              </label>
+                            )}
 
                             {/* Admin KRA eTIMS Access Override */}
                             <div className="pt-3 mt-2 border-t border-indigo-200/80 space-y-2.5">
