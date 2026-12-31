@@ -21,7 +21,9 @@ test('SKU intelligence preserves exact and partial market benchmark matching', (
   );
 
   assert.equal(result.exact.marketAvgPrice, 110);
-  assert.equal(result.prefix.marketAvgPrice, 110);
+  // Preserve the prior bidirectional substring fallback: the shorter "Rice"
+  // listing also matches "Pishori Rice", so all three samples are averaged.
+  assert.equal(result.prefix.marketAvgPrice, 93.33);
   assert.equal(result.contains.marketAvgPrice, 60);
   assert.equal(result.none.marketAvgPrice, null);
 });
