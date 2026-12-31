@@ -700,6 +700,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   }>({ open: false, target: 'sku' });
   const [deletedSkuIds, setDeletedSkuIds] = useState<string[]>([]);
   const [skuFilter, setSkuFilter] = useState('');
+  const [skuDisplayLimit, setSkuDisplayLimit] = useState(100);
   const [lowStockOnly, setLowStockOnly] = useState(false);
   const [expandedDesktopSkuIds, setExpandedDesktopSkuIds] = useState<Record<string, boolean>>({});
   const [expandedMobileSkuIds, setExpandedMobileSkuIds] = useState<Record<string, boolean>>({});
@@ -2752,12 +2753,20 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         return;
       }
 
+      // Build lookup indexes once. Calling skus.find() for every imported row made
+      // large CSV imports O(existing SKUs × imported rows).
+      const existingBySkuCode = new Map<string, VendorSku>();
+      const existingByName = new Map<string, VendorSku>();
+      for (const sku of skus) {
+        const code = String(sku.sku_code || '').trim().toLowerCase();
+        const name = String(sku.name || '').trim().toLowerCase();
+        if (code && !existingBySkuCode.has(code)) existingBySkuCode.set(code, sku);
+        if (name && !existingByName.has(name)) existingByName.set(name, sku);
+      }
       const imported: Partial<VendorSku>[] = parsed.rows.map((row) => {
-        const existing = skus.find(
-          (s) =>
-            (row.sku_code && s.sku_code.toLowerCase() === row.sku_code.toLowerCase()) ||
-            s.name.toLowerCase() === row.name.toLowerCase()
-        );
+        const existing =
+          (row.sku_code ? existingBySkuCode.get(row.sku_code.trim().toLowerCase()) : undefined) ||
+          existingByName.get(row.name.trim().toLowerCase());
         const impCanon = suggestCanonicalTitle(
           row.name,
           row.brand || existing?.brand || '',
@@ -7455,6 +7464,15 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     });
   }, [lowStockOnly, skuDrafts, skuFilter, categoryBySku, stockDepartment, stockCategory]);
 
+  useEffect(() => {
+    setSkuDisplayLimit(100);
+  }, [skuFilter, lowStockOnly, stockDepartment, stockCategory]);
+
+  const visibleSkus = useMemo(
+    () => filteredSkus.slice(0, skuDisplayLimit),
+    [filteredSkus, skuDisplayLimit]
+  );
+
   const filteredListings = useMemo(() => {
     const q = marketSearch.trim().toLowerCase();
     return b2bScopedListings.filter((v) => {
@@ -11439,7 +11457,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     <>
                       {/* Mobile Stacked Inventory Cards (< 768px) */}
                       <div className="md:hidden space-y-3">
-                        {filteredSkus.map((row) => {
+                        {visibleSkus.map((row) => {
                           const liveUnits = Math.max(0, Number(row.units_remaining || 0));
                           const low = liveUnits <= Number(row.reorder_level || 0);
                           const intel = skuIntelligence[row.id];
@@ -12154,7 +12172,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-slate-100">
-                            {filteredSkus.map((row) => {
+                            {visibleSkus.map((row) => {
                               const low =
                                 Number(row.units_remaining || 0) <= Number(row.reorder_level || 0);
                               const intel = skuIntelligence[row.id];
@@ -12915,6 +12933,20 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           </tbody>
                         </table>
                       </div>
+                      {filteredSkus.length > visibleSkus.length && (
+                        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--maze-border)] pt-3 text-sm">
+                          <span className="text-[var(--maze-text-muted)]">
+                            Showing {visibleSkus.length.toLocaleString()} of {filteredSkus.length.toLocaleString()} products
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setSkuDisplayLimit((current) => Math.min(current + 100, filteredSkus.length))}
+                            className="min-h-10 rounded-lg border border-[var(--maze-border)] px-4 font-semibold text-[var(--maze-text)] hover:bg-[var(--maze-surface-muted)]"
+                          >
+                            Load 100 more
+                          </button>
+                        </div>
+                      )}
                     </>
                   )}
                 </section>

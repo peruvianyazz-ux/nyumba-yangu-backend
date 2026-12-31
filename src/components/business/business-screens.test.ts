@@ -30,6 +30,9 @@ describe('company ID input formatting', () => {
     assert.equal(formatCompanyIdInput('CASP34'), 'CAS-P34');
     assert.equal(formatCompanyIdInput('cas-p0o1i'), 'CAS-P0O');
     assert.equal(formatCompanyIdInput('cas-io1'), 'CAS-IO1');
+    assert.match('CAS-IO1', COMPANY_ID_PATTERN);
+    assert.match('OWN-001', COMPANY_ID_PATTERN);
+    assert.match('OWN-IO0', COMPANY_ID_PATTERN);
   });
 });
 
