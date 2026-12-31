@@ -28,7 +28,6 @@ describe('company ID input formatting', () => {
     assert.equal(formatCompanyIdInput('casp'), 'CAS-P');
     assert.equal(formatCompanyIdInput('cas-p34'), 'CAS-P34');
     assert.equal(formatCompanyIdInput('CASP34'), 'CAS-P34');
-    assert.equal(formatCompanyIdInput('cas-p0o1i'), 'CAS-P0O');
     assert.equal(formatCompanyIdInput('cas-p0o1i'), 'CAS-P0O1I');
   });
 });
