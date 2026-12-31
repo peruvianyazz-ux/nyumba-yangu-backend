@@ -2531,7 +2531,7 @@ export class HouseholdStore {
         return { changed, result: { ...target } };
       });
       const signinOnly = !updatedUser.admin && (updatedUser.role === 'vendor' || payload.dashboard_only === true);
-      const token = await this.createToken(updatedUser.username, deviceLabel, updatedUser.uid, signinOnly ? 'signin' : 'full');
+      const token = await this.createToken(updatedUser.username, deviceLabel, updatedUser.uid, signinOnly ? 'signin' : 'full', device);
       return this.sessionReply(updatedUser, token, signinOnly);
     }
 
@@ -2621,7 +2621,7 @@ export class HouseholdStore {
     await this.saveNewUser(newUser);
 
     const signinOnly = !newUser.admin && (newUser.role === 'vendor' || payload.dashboard_only === true);
-    const token = await this.createToken(newUser.username, deviceLabel, newUser.uid, signinOnly ? 'signin' : 'full');
+    const token = await this.createToken(newUser.username, deviceLabel, newUser.uid, signinOnly ? 'signin' : 'full', device);
     return this.sessionReply(newUser, token, signinOnly);
   }
 
