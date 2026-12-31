@@ -2180,6 +2180,24 @@ export class HouseholdStore {
     const expires = nowSec + ttlSeconds;
     const uid = knownUid || (await this.findUserRecord(username))?.uid || '';
 
+    // A stable device ID represents one browser profile/app installation. Replace its prior
+    // session token on sign-in so returning on the same device does not create duplicate devices.
+    if (uid && device?.device_id) {
+      const refsKey = USER_TOKENS_PREFIX + uid;
+      const refsRaw = await this.kv.get(refsKey);
+      if (refsRaw) {
+        let refs: UserTokenRef[] = [];
+        try { refs = (JSON.parse(refsRaw) as UserTokenRef[]).filter((ref) => ref.expires > nowSec); } catch { refs = []; }
+        const priorRaw = await this.kv.getMany(refs.map((ref) => TOKEN_KEY_PREFIX + ref.digest));
+        const replaced = refs.filter((ref, index) => {
+          try { return (JSON.parse(priorRaw[index] || 'null') as StoredTokenRecord | null)?.device_id !== device.device_id; } catch { return true; }
+        });
+        const removed = refs.filter((ref) => !replaced.some((keep) => keep.digest === ref.digest));
+        await Promise.all(removed.map((ref) => this.kv.delete(TOKEN_KEY_PREFIX + ref.digest).catch(() => undefined)));
+        if (removed.length) await this.kv.saveIfUnchanged(refsKey, fingerprint(refsRaw), JSON.stringify(replaced)).catch(() => undefined);
+      }
+    }
+
     const rec: StoredTokenRecord = {
       id: digest.slice(0, 12),
       ...(uid ? { uid } : {}),
