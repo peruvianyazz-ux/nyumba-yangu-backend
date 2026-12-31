@@ -433,6 +433,9 @@ export interface VendorStaffMember {
   contract_end?: string | null;
   /** Incremented whenever the PIN, role or active state changes; invalidates old staff tokens. */
   credentials_version?: number;
+  failed_attempts?: number;
+  locked_until?: number | null;
+  permanently_locked?: boolean;
 }
 
 export type SalePaymentMethod =
