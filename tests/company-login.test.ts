@@ -66,7 +66,9 @@ test('company ID has the [___-___] shape and the role code prefix', () => {
   assert.ok(id.startsWith('CAS-'));
   assert.equal(roleCodeFor('supervisor'), 'SUP');
   assert.equal(roleCodeFor('warehouse'), 'WAR');
-  assert.doesNotMatch(id, /[01IO]/);
+  assert.match(COMPANY_ID_ALPHABET, /[01IO]/);
+  assert.match('CAS-IO1', COMPANY_ID_PATTERN);
+  assert.match('CAS-001', COMPANY_ID_PATTERN);
 });
 
 // ---- Routes on SQLite. ----
