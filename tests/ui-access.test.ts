@@ -28,6 +28,11 @@ test('each role sees only its mapped primary workspaces and controls', () => {
   assert.deepEqual(visible('it_admin', IT_ADMIN_PERMISSIONS), ['itAdmin']);
 });
 
+test('finance-only roles do not receive device inventory access', () => {
+  assert.equal(canUse(CANONICAL_ROLE_PERMISSIONS.accountant, 'devices.read'), false);
+  assert.equal(canUse(CANONICAL_ROLE_PERMISSIONS.auditor, 'devices.read'), false);
+});
+
 test('permission keys must match exactly', () => {
   assert.equal(canUse(['sales.read'], 'settings.api_credentials'), false);
   assert.equal(canUse(['settings.api_credentials'], 'settings.api_credentials'), true);

@@ -204,9 +204,8 @@ export const CANONICAL_ROLE_PERMISSIONS: Record<CanonicalRoleCode, readonly stri
     'ledger.post',
     'reports.view',
     'sync.read',
-    'devices.read',
   ],
-  auditor: ['sales.read', 'reports.view', 'sync.read', 'devices.read'],
+  auditor: ['sales.read', 'reports.view', 'sync.read'],
 };
 
 const PERMISSION_ALIASES: Record<string, string> = {
