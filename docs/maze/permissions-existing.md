@@ -6,6 +6,8 @@ Counts of `requirePermission(ctx, key)` calls under worker/ and route policies i
 |---|---|---|
 | admin.catalog | 5 | 0 |
 | branches.manage | 73 | 77 |
+| devices.read | 1 | 1 |
+| devices.register | 3 | 2 |
 | group.consolidation_manage | 2 | 2 |
 | inventory.adjust | 154 | 141 |
 | ledger.post | 231 | 195 |
@@ -22,8 +24,8 @@ Counts of `requirePermission(ctx, key)` calls under worker/ and route policies i
 | settings.subscription | 0 | 0 |
 | shifts.manage | 3 | 4 |
 | staff.manage | 26 | 19 |
-| sync.read | 7 | 7 |
-| sync.write | 6 | 7 |
+| sync.read | 7 | 6 |
+| sync.write | 6 | 5 |
 | devices.read | 1 | 0 |
 | devices.register | 3 | 0 |
 | till.variance_view | 1 | 0 |
