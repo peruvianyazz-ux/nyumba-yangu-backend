@@ -342,12 +342,12 @@ export const devicesSyncModule: WorkerModule = {
       )
         .bind(businessId, deviceId)
          .first<{ branch_id: string; revoked_at: string | null }>();
-      if (existingDevice?.revoked_at) {
-        throw new GuardError(410, 'DEVICE_REVOKED', 'This device has been revoked. Contact the business owner or IT administrator.');
-      }
       if (existingDevice) {
         const existingBranchId = resolveTenantBranchId(ctx, existingDevice.branch_id);
         requirePermission(ctx, 'devices.register', existingBranchId);
+        if (existingDevice.revoked_at) {
+          throw new GuardError(410, 'DEVICE_REVOKED', 'This device has been revoked. Contact the business owner or IT administrator.');
+        }
       }
 
       const scopedIdempotencyKey = idempotencyKey ? `${branchId}:${idempotencyKey}` : null;
@@ -427,11 +427,11 @@ export const devicesSyncModule: WorkerModule = {
       if (!existingDevice) {
         throw new GuardError(404, 'DEVICE_NOT_FOUND', 'Device not found for this business.');
       }
+      const branchId = resolveTenantBranchId(ctx, existingDevice.branch_id);
+      requirePermission(ctx, 'devices.register', branchId);
       if (existingDevice.revoked_at) {
         throw new GuardError(410, 'DEVICE_REVOKED', 'This device has been revoked.');
       }
-      const branchId = resolveTenantBranchId(ctx, existingDevice.branch_id);
-      requirePermission(ctx, 'devices.register', branchId);
 
       const nowIso = new Date().toISOString();
       const lastSyncAt =
