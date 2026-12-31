@@ -104,7 +104,7 @@ export const ADMIN_ROLES: readonly CoreRole[] = [
   { id: 'hr_manager', title: 'HR Director / Manager', parent: 'owner', scope: 'business', legacyRole: 'manager',
     allowedScopes: ['business', 'branch'],
     permissions: ['staff.manage', 'people.roster', 'people.add_employee', 'people.add_contractor', 'people.assign_roles', 'people.terminate',
-      'contracts.manage', 'scope.manage'],
+      'contracts.manage', 'scope.manage', 'people.credential_reset'],
     restrictions: ['no till or sales access', 'no cost prices or margins', 'no ledger writes', 'no payment settlement',
       'may issue company IDs and passwords (owner decision, 31 Dec 2026)', 'cannot grant owner-level authority', 'branch scope sees only the assigned branch'],
     approvalLimitMinor: null, auth: 'password', qualification: 'none', delegationAllowed: false,

@@ -71,7 +71,7 @@ export const PERMISSION_REGISTRY: readonly PermissionDef[] = [
   P('finance.period_close', 'finance', 'Close or reopen accounting periods'),
   P('finance.capex_approve', 'approvals', 'Approve capital expenditure and write-offs'),
   P('people.roster', 'people', 'Manage shift rosters'),
-  P('people.credential_reset', 'people', 'Reset staff passwords and credentials'),
+  E('people.credential_reset', 'people', 'Reset staff passwords and credentials'),
   P('devices.terminal_register', 'devices', 'Register terminals and bind fiscal units'),
   P('devices.pin_reset', 'devices', 'Reset PINs and device bindings'),
   E('settings.api_credentials', 'settings', 'Manage integration credentials'),

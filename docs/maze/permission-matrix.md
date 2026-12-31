@@ -59,7 +59,7 @@ Planned keys are not enforced by any route yet. This is a design record, not cur
 | finance.period_close | finance | planned | x |  | x |  |  |  |  |  |  |  |  |  |
 | finance.capex_approve | approvals | planned | x |  |  |  |  |  |  |  |  |  |  |  |
 | people.roster | people | planned | x |  |  |  |  |  |  |  |  |  |  |  |
-| people.credential_reset | people | planned |  | x |  |  |  |  |  |  |  |  |  |  |
+| people.credential_reset | people | yes | x | x |  |  |  |  |  |  |  |  |  |  |
 | devices.terminal_register | devices | planned | x |  |  |  |  |  |  |  |  |  |  |  |
 | devices.pin_reset | devices | planned |  |  |  |  |  |  |  |  |  |  |  |  |
 | settings.api_credentials | settings | yes | x |  |  |  |  |  |  |  |  |  |  |  |

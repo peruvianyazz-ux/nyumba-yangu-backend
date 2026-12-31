@@ -15,6 +15,7 @@ Counts of `requirePermission(ctx, key)` calls under worker/ and route policies i
 | ledger.post | 231 | 195 |
 | migration.read | 0 | 1 |
 | migration.write | 1 | 3 |
+| people.credential_reset | 2 | 0 |
 | purchases.approve | 15 | 14 |
 | purchases.create | 32 | 28 |
 | reports.view | 219 | 220 |

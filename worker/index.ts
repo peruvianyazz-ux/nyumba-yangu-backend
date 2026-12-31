@@ -11348,6 +11348,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       if (pathname === '/api/business/staff/credentials' && request.method === 'POST') {
         // Not staff.manage: the IT admin issues sign-ins without being able to add, edit or remove people.
         const ctx = await requireBusiness(request, env);
+        requirePermission(ctx, 'people.credential_reset');
         const staffId = String(body.staff_id || '').trim().slice(0, 96);
         const member = staffId
           ? await env.DB.prepare('SELECT id, role FROM shop_staff WHERE shop_uid = ? AND id = ? AND active = 1 LIMIT 1')
@@ -11397,6 +11398,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
       if (pathname === '/api/business/staff/sessions/revoke' && request.method === 'POST') {
         const ctx = await requireBusiness(request, env);
+        requirePermission(ctx, 'people.credential_reset');
         const staffId = String(body.staff_id || '').trim().slice(0, 96);
         if (!staffId) return json({ error: 'staff_id is required.' }, 400);
         const member = await env.DB.prepare(
