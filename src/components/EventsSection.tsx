@@ -760,7 +760,7 @@ export const EventsSection: React.FC<EventsSectionProps> = ({
             aria-modal="true"
             aria-labelledby="log-tickets-modal-title"
           >
-            <div className="bento-glass w-full max-w-md overflow-hidden shadow-2xl border border-white/90 bg-[var(--maze-surface)]">
+            <div className="bento-glass w-full max-w-md overflow-hidden shadow-2xl border border-white/60 bg-[var(--maze-surface)]/95 backdrop-blur-xl">
               <div className="px-5 py-4 border-b border-[var(--maze-border)]/80 flex items-center justify-between bg-[var(--maze-surface)]">
                 <div>
                   <h3 id="log-tickets-modal-title" className="text-base font-bold text-[var(--maze-text)]">
@@ -884,12 +884,10 @@ export const EventsSection: React.FC<EventsSectionProps> = ({
               className="bento-glass w-full max-w-lg max-h-[90vh] flex flex-col overflow-hidden shadow-2xl border border-white/90 bg-[var(--maze-surface)]"
               onClick={(e) => e.stopPropagation()}
             >
-              <div
-                className="relative p-5 text-white shrink-0"
-                style={{
-                  background: '#141414',
-                }}
-              >
+              <div className="relative p-5 text-white shrink-0 overflow-hidden border-b border-white/25">
+                <img src="/assets/event-backdrop.webp" alt="" aria-hidden="true" className="absolute inset-0 h-full w-full object-cover object-center" />
+                <div aria-hidden="true" className="absolute inset-0 bg-slate-950/65 backdrop-blur-[2px]" />
+                <div className="relative z-10">
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex flex-wrap items-center gap-1.5">
                     {ev.is_featured && (
@@ -921,9 +919,10 @@ export const EventsSection: React.FC<EventsSectionProps> = ({
                   <Users className="w-3.5 h-3.5 text-sky-300 shrink-0" />
                   <span>Hosted by {ev.organizer_name}</span>
                 </p>
+                </div>
               </div>
 
-              <div className="p-5 overflow-y-auto space-y-4 text-xs text-[var(--maze-text)]">
+              <div className="p-5 overflow-y-auto overscroll-contain space-y-4 text-xs text-[var(--maze-text)]">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <div className="rounded-xl border border-[var(--maze-border)] bg-[var(--maze-surface-muted)] px-3 py-2.5 flex items-start gap-2">
                     <CalendarDays className="w-4 h-4 text-[#1F5FCF] shrink-0 mt-0.5" />
