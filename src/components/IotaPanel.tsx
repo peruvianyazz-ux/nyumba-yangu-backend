@@ -87,6 +87,15 @@ export function IotaPanel({ token, identity }: IotaPanelProps) {
   };
 
   useEffect(() => {
+    const openIota = () => {
+      setView('chat');
+      setOpen(true);
+    };
+    window.addEventListener('maze:open-iota', openIota);
+    return () => window.removeEventListener('maze:open-iota', openIota);
+  }, []);
+
+  useEffect(() => {
     let live = true;
     setStatus(null);
     setOpen(false);
@@ -187,14 +196,11 @@ export function IotaPanel({ token, identity }: IotaPanelProps) {
 
   if (!open) {
     return (
-      <button
-        type="button"
-        onClick={() => setOpen(true)}
-        aria-label="Open Iota assistant"
-        className={`fixed bottom-20 right-3 z-40 grid h-16 w-16 place-items-center rounded-full bg-[var(--maze-surface)] shadow-lg ring-1 ring-[var(--maze-border)] lg:bottom-6 lg:right-6 ${focusRing}`}
-      >
-        <EnergyOrb size="sm" activity="idle" className="scale-[0.78]" />
-      </button>
+      <EnergyOrb
+        size="sm"
+        activity="idle"
+        className="fixed bottom-20 right-3 z-40 scale-125 lg:bottom-6 lg:right-6"
+      />
     );
   }
 

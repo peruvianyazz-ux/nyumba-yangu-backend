@@ -211,9 +211,26 @@ export const EnergyOrb: React.FC<EnergyOrbProps> = ({
     };
   }, [cfg.dotScale, cfg.px, lattice]);
 
+  const openIota = (event: React.MouseEvent<HTMLDivElement>) => {
+    event.stopPropagation();
+    window.dispatchEvent(new Event('maze:open-iota'));
+  };
+
+  const handleOrbKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      event.stopPropagation();
+      window.dispatchEvent(new Event('maze:open-iota'));
+    }
+  };
+
   return (
     <div
-      aria-hidden="true"
+      role="button"
+      tabIndex={0}
+      aria-label="Open Iota assistant"
+      onClick={openIota}
+      onKeyDown={handleOrbKeyDown}
       data-orb-activity={activity ?? (active ? 'processing' : 'idle')}
       onMouseEnter={() => {
         hoverRef.current = true;
@@ -227,7 +244,7 @@ export const EnergyOrb: React.FC<EnergyOrbProps> = ({
           size === 'sm'
             ? '0 0 14px rgba(56, 189, 248, 0.36), inset 0 0 8px rgba(168, 85, 247, 0.24)'
             : '0 0 36px rgba(56, 189, 248, 0.28), 0 12px 32px rgba(124, 58, 237, 0.26), inset 0 0 18px rgba(56, 189, 248, 0.14)',
-        border: '1px solid rgba(125, 211, 252, 0.26)',
+        border: 'none',
       }}
     >
       {/* Subtle outer cyan/sky atmospheric halo */}
