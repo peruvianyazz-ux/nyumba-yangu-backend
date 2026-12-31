@@ -1581,12 +1581,29 @@ async function gateLoginLimit(req: Request, db: D1Database, identifier: string) 
 }
 
 // ---------- Auth, Session & OTP Helpers ----------
+type SessionDeviceMetadata = {
+  device_id?: string; device_type?: string; device_name?: string; os?: string;
+  os_version?: string; browser?: string; browser_version?: string; firmware?: string;
+};
+function sessionDeviceMetadata(body: Record<string, unknown>): SessionDeviceMetadata {
+  const clean = (key: keyof SessionDeviceMetadata, max: number) =>
+    typeof body[key] === 'string' ? String(body[key]).trim().slice(0, max) : undefined;
+  const id = clean('device_id', 64);
+  return {
+    ...(id && /^[a-f0-9-]{36}$/i.test(id) ? { device_id: id } : {}),
+    device_type: clean('device_type', 24), device_name: clean('device_name', 80),
+    os: clean('os', 40), os_version: clean('os_version', 32),
+    browser: clean('browser', 40), browser_version: clean('browser_version', 32),
+    firmware: clean('firmware', 64),
+  };
+}
 async function createSession(
   req: Request,
   db: D1Database,
   uid: string,
   scope: 'full' | 'signin' = 'full',
-  policy?: { deviceHours?: number; tier?: RiskTier }
+  policy?: { deviceHours?: number; tier?: RiskTier },
+  body: Record<string, unknown> = {}
 ): Promise<string> {
   const token = randomHex(24);
   const digest = await sha256Hex(token);
@@ -1611,6 +1628,14 @@ async function createSession(
       )
       .bind(digest, digest.slice(0, 12), uid, expires, deviceLabelFromReq(req), stamp, stamp, scope, nowSec, policy?.tier ?? 'normal')
       .run();
+    const metadata = sessionDeviceMetadata(body);
+    if (metadata.device_id) {
+      await db.prepare('UPDATE sessions SET device_metadata_json = ? WHERE digest = ?')
+        .bind(JSON.stringify(metadata), digest).run().catch((err) => {
+          const message = err instanceof Error ? err.message : String(err || '');
+          if (!/no such column|no column named/i.test(message) || !/device_metadata_json/i.test(message)) throw err;
+        });
+    }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err || '');
     if (!/(?:no such column|no column named)/i.test(message) || !/scope/i.test(message)) throw err;
@@ -5204,7 +5229,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const token = await createSession(request, env.DB, user.uid, signinOnly ? 'signin' : 'full', {
           deviceHours: isBusinessAccount ? await deviceSessionHoursFor(env.DB, user.uid) : undefined,
           tier: isBusinessAccount ? 'high' : 'normal',
-        });
+        }, body);
         const headers: Record<string, string> = {};
         if (body.web_cookie !== false) {
           headers['Set-Cookie'] = sessionCookieHeader(request, token, body.remember !== false);
@@ -5276,7 +5301,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             (await env.DB.prepare('SELECT * FROM users WHERE uid = ?').bind(existing.uid).first<DbUserRow>()) ||
             existing;
           const signinOnly = !refreshed.admin && (refreshed.role === 'vendor' || body.dashboard_only === true);
-          const token = await createSession(request, env.DB, refreshed.uid, signinOnly ? 'signin' : 'full');
+          const token = await createSession(request, env.DB, refreshed.uid, signinOnly ? 'signin' : 'full', undefined, body);
           const headers: Record<string, string> = {};
           if (body.web_cookie !== false) {
             headers['Set-Cookie'] = sessionCookieHeader(request, token, body.remember !== false);
@@ -5380,7 +5405,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           .bind(uid)
           .first<DbUserRow>();
         const signinOnly = Boolean(created && !created.admin && (created.role === 'vendor' || body.dashboard_only === true));
-        const token = await createSession(request, env.DB, uid, signinOnly ? 'signin' : 'full');
+        const token = await createSession(request, env.DB, uid, signinOnly ? 'signin' : 'full', undefined, body);
         const headers: Record<string, string> = {};
         if (body.web_cookie !== false) {
           headers['Set-Cookie'] = sessionCookieHeader(request, token, body.remember !== false);
@@ -5578,7 +5603,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         }
         const finalUser = refreshed || user;
         const signinOnly = !finalUser.admin && (finalUser.role === 'vendor' || body.dashboard_only === true);
-        const token = await createSession(request, env.DB, user.uid, signinOnly ? 'signin' : 'full');
+        const token = await createSession(request, env.DB, user.uid, signinOnly ? 'signin' : 'full', undefined, body);
         const headers: Record<string, string> = {};
         if (body.web_cookie !== false) {
           headers['Set-Cookie'] = sessionCookieHeader(request, token, body.remember !== false);
@@ -5746,7 +5771,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const oldDigest = await sha256Hex(extractToken(request).token || '');
         const claims = await verifyStaffToken(oldDigest, String(request.headers.get('x-staff-token') || '').trim(), user.uid);
         await env.DB.prepare('DELETE FROM sessions WHERE uid = ?').bind(user.uid).run();
-        const newToken = await createSession(request, env.DB, user.uid);
+        const newToken = await createSession(request, env.DB, user.uid, 'full', undefined, body);
         let staffToken: string | null = null;
         if (claims) {
           const newDigest = await sha256Hex(newToken);
@@ -11303,8 +11328,8 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           return json({ error: 'This contract has ended. Ask HR.', code: 'CONTRACT_ENDED' }, 403);
         }
         await saveLockState(env.DB, user.uid, row.id, afterCorrectPassword(state));
-        await env.DB.prepare('UPDATE sessions SET risk_tier = ? WHERE digest = ?')
-          .bind(riskTierForRole(row.role), await sha256Hex(token))
+        await env.DB.prepare('UPDATE sessions SET risk_tier = ?, staff_id = ?, staff_role = ? WHERE digest = ?')
+          .bind(riskTierForRole(row.role), row.id, row.role, await sha256Hex(token))
           .run();
         await env.DB.prepare("UPDATE sessions SET scope = 'full', staff_required = 1, expires = MAX(expires, ?) WHERE digest = ? AND scope = 'signin'")
           .bind(nowSec + 12 * 3600, await sha256Hex(token))
@@ -11339,7 +11364,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       // signs in with their own company ID and password. The owner account session is covered the same way.
       if (pathname === '/api/business/staff/checkout' && request.method === 'POST') {
         const { token } = await requireSession(request, env, body, { allowSignin: true });
-        await env.DB.prepare("UPDATE sessions SET scope = 'signin' WHERE digest = ?").bind(await sha256Hex(token)).run();
+        await env.DB.prepare("UPDATE sessions SET scope = 'signin', staff_id = NULL, staff_role = NULL WHERE digest = ?").bind(await sha256Hex(token)).run();
         return json({ ok: true, signed_out: true });
       }
 
@@ -11387,6 +11412,8 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const version = await env.DB.prepare('SELECT credentials_version FROM shop_staff WHERE shop_uid = ? AND id = ?')
           .bind(ctx.business_id, member.id)
           .first<{ credentials_version: number }>();
+        await env.DB.prepare('DELETE FROM sessions WHERE uid = ? AND staff_id = ?')
+          .bind(ctx.business_id, member.id).run();
         await appendAuditEventD1(env.DB, {
           businessId: ctx.business_id, branchId: ctx.branch_ids[0] || 'main',
           eventType: 'staff.credentials.issued', entityType: 'shop_staff', entityId: member.id,
@@ -11411,6 +11438,8 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         await env.DB.prepare(
           'UPDATE shop_staff SET credentials_version = COALESCE(credentials_version, 1) + 1 WHERE shop_uid = ? AND id = ?'
         ).bind(ctx.business_id, member.id).run();
+        await env.DB.prepare('DELETE FROM sessions WHERE uid = ? AND staff_id = ?')
+          .bind(ctx.business_id, member.id).run();
         const nextVersion = Number(member.credentials_version || 1) + 1;
         await appendAuditEventD1(env.DB, {
           businessId: ctx.business_id, branchId: ctx.branch_ids[0] || 'main',
