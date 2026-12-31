@@ -448,6 +448,37 @@ async function requestJson<T>(
   return data as T;
 }
 
+type MazeDeviceMetadata = { device_id: string; device_type: string; device_name: string; os: string; os_version: string; browser: string; browser_version: string; firmware: string };
+
+function getMazeDeviceMetadata(): MazeDeviceMetadata {
+  const storageKey = 'maze_device_identity_v1';
+  let deviceId = '';
+  try {
+    deviceId = window.localStorage.getItem(storageKey) || '';
+    if (!/^[a-f0-9-]{36}$/i.test(deviceId)) {
+      deviceId = typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const r = Math.random()*16|0; return (c==='x'?r:(r&3|8)).toString(16); });
+      window.localStorage.setItem(storageKey, deviceId);
+    }
+  } catch { deviceId = ''; }
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+  const platform = typeof navigator !== 'undefined' ? navigator.platform || '' : '';
+  const android = /Android\s([\d.]+)/i.exec(ua);
+  const ios = /(?:iPhone OS|CPU OS)\s([\d_]+)/i.exec(ua);
+  const windows = /Windows NT\s([\d.]+)/i.exec(ua);
+  const mac = /Mac OS X\s([\d_]+)/i.exec(ua);
+  const chrome = /(?:Chrome|CriOS)\/([\d.]+)/i.exec(ua);
+  const firefox = /(?:Firefox|FxiOS)\/([\d.]+)/i.exec(ua);
+  const edge = /Edg(?:A|iOS)?\/([\d.]+)/i.exec(ua);
+  const safari = /Version\/([\d.]+).*Safari/i.exec(ua);
+  const browser = edge ? 'Microsoft Edge' : /SamsungBrowser/i.test(ua) ? 'Samsung Internet' : chrome ? 'Chrome' : firefox ? 'Firefox' : safari ? 'Safari' : 'Unknown browser';
+  const browserVersion = edge?.[1] || chrome?.[1] || firefox?.[1] || safari?.[1] || '';
+  const deviceType = /iPad|Tablet/i.test(ua) || (/Android/i.test(ua) && !/Mobile/i.test(ua)) ? 'Tablet' : /Mobile|Android|iPhone/i.test(ua) ? 'Phone' : 'Computer';
+  const model = /;\s*([^;)]+)\s+Build\//i.exec(ua)?.[1] || (/\((?:Linux;\s*)?Android[^;]*;\s*([^;)]+)/i.exec(ua)?.[1] ?? '');
+  const os = android ? 'Android' : ios ? 'iOS' : windows ? 'Windows' : mac ? 'macOS' : /Linux/i.test(ua) ? 'Linux' : platform || 'Unknown';
+  const osVersion = (android?.[1] || ios?.[1]?.replace(/_/g,'.') || windows?.[1] || mac?.[1]?.replace(/_/g,'.') || '');
+  return { device_id: deviceId, device_type: deviceType, device_name: model.trim().slice(0,80) || (deviceType === 'Phone' ? 'Android / iOS phone' : deviceType), os, os_version: osVersion, browser, browser_version: browserVersion, firmware: '' };
+}
+
 function makeClientIdemKey(prefix: string): string {
   const rand =
     typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
@@ -546,6 +577,7 @@ export const api = {
       password,
       remember,
       web_cookie: !isNativeShell(),
+      ...getMazeDeviceMetadata(),
       // Staff sign-in on this device: a sign-in-only session until a staff member signs in with company ID and password.
       ...(dashboardOnly ? { dashboard_only: true } : {}),
     });
@@ -598,6 +630,7 @@ export const api = {
       remember,
       ...(dashboardOnly ? { dashboard_only: true } : {}),
       web_cookie: !isNativeShell(),
+      ...getMazeDeviceMetadata(),
     });
     if (res.token) setStoredToken(res.token);
     return res;
@@ -615,6 +648,7 @@ export const api = {
       ...payload,
       vendor_profile: payload.vendor_profile || undefined,
       web_cookie: !isNativeShell(),
+      ...getMazeDeviceMetadata(),
     });
     if (res.token) setStoredToken(res.token);
     return res;
