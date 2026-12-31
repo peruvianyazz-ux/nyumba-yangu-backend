@@ -461,9 +461,9 @@ function getMazeDeviceMetadata(): MazeDeviceMetadata {
   const firefox = /(?:Firefox|FxiOS)\/([\d.]+)/i.exec(ua);
   const edge = /Edg(?:A|iOS)?\/([\d.]+)/i.exec(ua);
   const safari = /Version\/([\d.]+).*Safari/i.exec(ua);
-  const browser = edge ? 'Microsoft Edge' : chrome ? 'Chrome' : firefox ? 'Firefox' : safari ? 'Safari' : /SamsungBrowser/i.test(ua) ? 'Samsung Internet' : 'Unknown browser';
+  const browser = edge ? 'Microsoft Edge' : /SamsungBrowser/i.test(ua) ? 'Samsung Internet' : chrome ? 'Chrome' : firefox ? 'Firefox' : safari ? 'Safari' : 'Unknown browser';
   const browserVersion = edge?.[1] || chrome?.[1] || firefox?.[1] || safari?.[1] || '';
-  const deviceType = /iPad|Tablet/i.test(ua) ? 'Tablet' : /Mobile|Android|iPhone/i.test(ua) ? 'Phone' : 'Computer';
+  const deviceType = /iPad|Tablet/i.test(ua) || (/Android/i.test(ua) && !/Mobile/i.test(ua)) ? 'Tablet' : /Mobile|Android|iPhone/i.test(ua) ? 'Phone' : 'Computer';
   const model = /;\s*([^;)]+)\s+Build\//i.exec(ua)?.[1] || (/\((?:Linux;\s*)?Android[^;]*;\s*([^;)]+)/i.exec(ua)?.[1] ?? '');
   const os = android ? 'Android' : ios ? 'iOS' : windows ? 'Windows' : mac ? 'macOS' : /Linux/i.test(ua) ? 'Linux' : platform || 'Unknown';
   const osVersion = (android?.[1] || ios?.[1]?.replace(/_/g,'.') || windows?.[1] || mac?.[1]?.replace(/_/g,'.') || '');
