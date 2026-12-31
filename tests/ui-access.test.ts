@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { CANONICAL_ROLE_PERMISSIONS } from '../src/shared/orgRbac/permissions.ts';
+import { ASSIGNABLE_ROLES } from '../src/shared/orgRbac/assignableRoles.ts';
 import { QUICK_ACTION_PERMISSIONS, UI_PERMISSIONS, canOpenBusinessTab, canUse, type UiSurface } from '../src/shared/orgRbac/uiAccess.ts';
 
 const visible = (role: string, perms: readonly string[] | null) =>
@@ -9,6 +10,7 @@ const visible = (role: string, perms: readonly string[] | null) =>
     (s !== 'itAdmin' || canOpenBusinessTab(role, true, 'it_admin', (key) => canUse(perms, key)))
   ).sort();
 const ALL = (Object.keys(UI_PERMISSIONS) as UiSurface[]).sort();
+const IT_ADMIN_PERMISSIONS = ASSIGNABLE_ROLES.find((role) => role.id === 'it_admin')?.permissions || [];
 
 test('unknown or empty permissions fail closed', () => {
   assert.deepEqual(visible('unknown', null), []);
@@ -23,7 +25,7 @@ test('each role sees only its mapped primary workspaces and controls', () => {
   assert.deepEqual(visible('cashier', CANONICAL_ROLE_PERMISSIONS.cashier), ['sales']);
   assert.deepEqual(visible('accountant', CANONICAL_ROLE_PERMISSIONS.accountant), ['erp', 'purchases', 'sales', 'summary']);
   assert.deepEqual(visible('auditor', CANONICAL_ROLE_PERMISSIONS.auditor), ['erp', 'sales', 'summary']);
-  assert.deepEqual(visible('it_admin', CANONICAL_ROLE_PERMISSIONS.it_admin), ['itAdmin']);
+  assert.deepEqual(visible('it_admin', IT_ADMIN_PERMISSIONS), ['itAdmin']);
 });
 
 test('permission keys must match exactly', () => {
