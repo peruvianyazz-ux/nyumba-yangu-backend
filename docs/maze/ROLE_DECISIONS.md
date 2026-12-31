@@ -169,8 +169,9 @@ Multiple roles, hidden features, the employee workspaces and contractor accounti
 
 ## 8. IT Admin technical boundary (31 Dec 2026)
 
-- Implemented device permissions: `devices.read` and `devices.register`. IT Admin can view the business device inventory and register/heartbeat devices within its business scope.
-- IT Admin no longer receives `sync.read` or `sync.write`; it cannot inspect broad sync jobs or enqueue/retry business sync work.
-- The role-specific IT workspace shows registered devices, last-seen time, last successful sync time, and staff sign-in provisioning. It does not expose owner account sessions, finance, integration secrets, or employment/role administration.
-- Reissuing an eligible staff member's Company ID/password invalidates the prior staff token through the credential-version mechanism. Owner and HR retain employee lifecycle and role assignment authority.
-- Device deactivation/revocation, staff security-event review, integration-health diagnostics, and scoped sync-queue diagnostics remain separate follow-up capabilities; they must be added with dedicated permissions and audit events, not by restoring broad sync permissions.
+- Implemented permissions: `devices.read`, `devices.register`, `devices.revoke`, `sync.diagnostics`, `security.monitor`, and `integrations.health`. IT Admin can view/register/revoke devices within business scope, inspect aggregate queue counts, view staff/device security events, and see integration configuration readiness.
+- IT Admin no longer receives `sync.read` or `sync.write`; it cannot inspect job payloads, enqueue/retry business sync work, or mutate business data.
+- The role-specific IT workspace exposes registered device metadata, last-seen/last-sync times, staff lockout counters, session revocation, aggregate sync status, security events and integration configuration presence. Secret values and integration live-connection tests are not exposed.
+- Credential reissue and explicit staff-session revocation increment `credentials_version`, immediately invalidating prior staff tokens. Lockout-stage transitions and high-impact IT actions are recorded in the chained business audit log.
+- Owner and HR retain employee lifecycle and role assignment authority. IT Admin cannot revoke owner/admin/IT Admin sessions or view owner account sessions.
+- Physical device identity remains an app-generated ID plus coarse client metadata, not hardware proof. Queue retries and integration connection tests remain outside this role until separate, auditable permissions/workflows exist.

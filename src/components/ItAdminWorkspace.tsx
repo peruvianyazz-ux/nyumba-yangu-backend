@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Activity, Clock3, Laptop, RefreshCw, ShieldCheck, Smartphone, Tablet, Users, Wifi, WifiOff } from 'lucide-react';
 import { api } from '../lib/api.ts';
-import type { VendorStaffMember } from '../../src/shared/types.ts';
+import type { VendorStaffMember } from '../shared/types.ts';
 
 type Device = { device_id: string; branch_id: string; label: string; platform: string; last_seen: string; last_sync_at: string | null; revoked_at: string | null };
 function dateLabel(value: string | null | undefined): string {

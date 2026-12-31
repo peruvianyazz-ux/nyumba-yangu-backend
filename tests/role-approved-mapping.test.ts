@@ -34,6 +34,10 @@ test('the approved corrections hold', () => {
   assert.equal(core('it_admin').permissions.includes('sync.read'), false, 'IT cannot inspect broad sync jobs');
   assert.equal(core('it_admin').permissions.includes('devices.read'), true, 'IT can inspect registered devices');
   assert.equal(core('it_admin').permissions.includes('devices.register'), true, 'IT can register approved devices');
+  assert.equal(core('it_admin').permissions.includes('devices.revoke'), true, 'IT can revoke a compromised device');
+  assert.equal(core('it_admin').permissions.includes('sync.diagnostics'), true, 'IT can inspect aggregate sync health');
+  assert.equal(core('it_admin').permissions.includes('security.monitor'), true, 'IT can inspect staff security events');
+  assert.equal(core('it_admin').permissions.includes('integrations.health'), true, 'IT can inspect integration readiness without secrets');
   assert.equal(core('owner').permissions.includes('migration.write'), false, 'owner has no platform administration');
   assert.equal(core('owner').permissions.includes('admin.catalog'), false, 'owner has no platform administration');
 });
@@ -41,7 +45,7 @@ test('the approved corrections hold', () => {
 test('every key in every bundle is in the registry, and the approved new keys exist', () => {
   for (const r of [...CORE_ROLES, ...ADMIN_ROLES]) for (const k of r.permissions) assert.ok(PERMISSION_KEYS.has(k), `${r.id}: ${k}`);
   for (const k of ['people.add_employee', 'people.add_contractor', 'people.assign_roles', 'people.terminate', 'contracts.manage', 'payables.settle',
-    'approvals.authorize', 'customers.manage', 'agrovet.dispense', 'vet.service', 'compliance.certify', 'scope.manage', 'devices.read', 'devices.register']) {
+    'approvals.authorize', 'customers.manage', 'agrovet.dispense', 'vet.service', 'compliance.certify', 'scope.manage', 'devices.read', 'devices.register', 'devices.revoke', 'sync.diagnostics', 'security.monitor', 'integrations.health']) {
     assert.ok(PERMISSION_KEYS.has(k), k);
   }
   assert.equal(PERMISSION_KEYS.has('approvals.override_pin'), false, 'renamed to approvals.authorize');
