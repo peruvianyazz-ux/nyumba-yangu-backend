@@ -196,11 +196,9 @@ export function IotaPanel({ token, identity }: IotaPanelProps) {
 
   if (!open) {
     return (
-      <EnergyOrb
-        size="sm"
-        activity="idle"
-        className="fixed bottom-20 right-3 z-40 scale-125 lg:bottom-6 lg:right-6"
-      />
+      <div className="fixed bottom-20 right-3 z-40 scale-125 lg:bottom-6 lg:right-6">
+        <EnergyOrb size="sm" activity="idle" />
+      </div>
     );
   }
 
