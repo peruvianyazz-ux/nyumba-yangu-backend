@@ -675,7 +675,8 @@ app.post(
         vendor_profile: 'vendor_profile' in body ? body.vendor_profile : undefined,
         dashboard_only: body.dashboard_only === true,
       },
-      deviceLabelFromReq(req)
+      deviceLabelFromReq(req, device),
+      device
     );
     if (body.web_cookie !== false) {
       setSessionCookie(req, res, result.token, body.remember !== false);
