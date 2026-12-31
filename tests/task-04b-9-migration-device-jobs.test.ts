@@ -158,6 +158,8 @@ test('04B-9 device list, registration and heartbeat enforce the stored branch sc
     seedBranchManager(sqlite, businessId, 'authz_manager_devices', 'branch_a');
     seedTestStaff(sqlite, { businessId, staffId: 'authz_it_admin_devices', role: 'it_admin' });
     seedTestStaff(sqlite, { businessId, staffId: 'authz_cashier_sessions', role: 'cashier' });
+    seedTestStaff(sqlite, { businessId, staffId: 'authz_accountant_devices', role: 'accountant' });
+    seedTestStaff(sqlite, { businessId, staffId: 'authz_auditor_devices', role: 'auditor' });
     sqlite.prepare('UPDATE sessions SET staff_required = 1 WHERE digest = ?').run(sha256Hex('authz-devices-token'));
     seedDevice(sqlite, businessId, 'device_a', 'branch_a');
     seedDevice(sqlite, businessId, 'device_b', 'branch_b');
@@ -177,6 +179,14 @@ test('04B-9 device list, registration and heartbeat enforce the stored branch sc
       token: 'authz-devices-token', method: 'GET', path: '/api/v2/devices', staffId: 'authz_it_admin_devices',
     });
     assert.equal(itAdminList.status, 200, 'IT Admin can view the device inventory');
+    const accountantDevices = await requestJson(env, {
+      token: 'authz-devices-token', method: 'GET', path: '/api/v2/devices', staffId: 'authz_accountant_devices',
+    });
+    const auditorDevices = await requestJson(env, {
+      token: 'authz-devices-token', method: 'GET', path: '/api/v2/devices', staffId: 'authz_auditor_devices',
+    });
+    assert.equal(accountantDevices.status, 403, 'Accountant remains finance-only');
+    assert.equal(auditorDevices.status, 403, 'Auditor remains finance-only');
     const itAdminJobs = await requestJson(env, {
       token: 'authz-devices-token', method: 'GET', path: '/api/v2/jobs', staffId: 'authz_it_admin_devices',
     });

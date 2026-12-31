@@ -8,5 +8,4 @@ INSERT OR IGNORE INTO role_permissions (role_id, permission_key, created_at) VAL
   ('owner', 'devices.register', '2026-12-31T00:00:00Z'),
   ('manager', 'devices.read', '2026-12-31T00:00:00Z'),
   ('manager', 'devices.register', '2026-12-31T00:00:00Z'),
-  ('cashier', 'devices.register', '2026-12-31T00:00:00Z'),
   ('cashier', 'devices.register', '2026-12-31T00:00:00Z');
