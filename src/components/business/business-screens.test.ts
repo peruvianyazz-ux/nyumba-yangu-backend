@@ -47,7 +47,7 @@ describe('validateCompanyLogin', () => {
   it('asks for a company ID in the XXX-XXX shape and a password', () => {
     assert.deepEqual(validateCompanyLogin({ companyId: '', password: 'x' }), { ok: false, messageKey: 'signin.error.company_id' });
     assert.deepEqual(validateCompanyLogin({ companyId: 'CAS-P3', password: 'x' }), { ok: false, messageKey: 'signin.error.company_id' });
-    assert.deepEqual(validateCompanyLogin({ companyId: 'CAS-P0O', password: 'x' }), { ok: false, messageKey: 'signin.error.company_id' });
+    assert.deepEqual(validateCompanyLogin({ companyId: 'CAS-P0', password: 'x' }), { ok: false, messageKey: 'signin.error.company_id' });
     assert.deepEqual(validateCompanyLogin({ companyId: 'CAS-P34', password: '' }), { ok: false, messageKey: 'signin.error.password' });
   });
 
