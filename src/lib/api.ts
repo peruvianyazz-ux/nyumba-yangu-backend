@@ -259,7 +259,7 @@ export function resolveApiUrl(path: string): string {
   return `${base}${path.startsWith('/') ? path : `/${path}`}`;
 }
 
-export type TillApprovalSetting = { action: 'line_void' | 'credit_note' | 'cash_drop'; required: boolean; above_minor: number };
+export type TillApprovalSetting = { action: 'line_void' | 'credit_note' | 'cash_drop' | 'price_override'; required: boolean; above_minor: number };
 
 export class ApiHttpError extends Error {
   status: number;
@@ -1584,7 +1584,17 @@ export const api = {
     extraHeaders?: Record<string, string>,
     loyaltyCustomerId?: string
   ) =>
-    requestJson<{
+    sendWithApproval(token, {
+        items,
+        date,
+        ...(auditEvents && auditEvents.length > 0 ? { audit_events: auditEvents } : {}),
+        ...(redeemCode && redeemCode.trim() ? { redeem_code: redeemCode.trim().toUpperCase() } : {}),
+        ...(b2bOrderId && b2bOrderId.trim() ? { b2b_order_id: b2bOrderId.trim() } : {}),
+        ...(approvalId ? { approval_id: approvalId } : {}),
+        ...(loyaltyCustomerId && loyaltyCustomerId.trim()
+          ? { loyalty_customer_id: loyaltyCustomerId.trim() }
+          : {}),
+      }, (body) => requestJson<{
       /** Set when skus and sales hold only what this sale changed. */
       delta?: boolean;
       skus: VendorSku[];
@@ -1600,23 +1610,7 @@ export const api = {
       loyalty_earned_points?: number;
       loyalty_points_balance?: number;
     }>(
-      'POST',
-      '/api/business/sales',
-      {
-        items,
-        date,
-        ...(auditEvents && auditEvents.length > 0 ? { audit_events: auditEvents } : {}),
-        ...(redeemCode && redeemCode.trim() ? { redeem_code: redeemCode.trim().toUpperCase() } : {}),
-        ...(b2bOrderId && b2bOrderId.trim() ? { b2b_order_id: b2bOrderId.trim() } : {}),
-        ...(approvalId ? { approval_id: approvalId } : {}),
-        ...(loyaltyCustomerId && loyaltyCustomerId.trim()
-          ? { loyalty_customer_id: loyaltyCustomerId.trim() }
-          : {}),
-      },
-      token,
-      extraHeaders,
-      timeoutMs
-    ),
+      'POST', '/api/business/sales', body, token, extraHeaders, timeoutMs)),
 
   manageVendorSale: (
     token: string | null,

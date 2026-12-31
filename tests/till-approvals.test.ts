@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import workerApp from '../worker/index.ts';
+import { belowListMinor } from '../worker/modules/approvals/service.ts';
 import { applySqliteMigrations } from './helpers/sqliteMigrations.ts';
 import { createSqliteD1Adapter } from './helpers/testDb.ts';
 
@@ -136,4 +137,18 @@ test('till approval: off until turned on, then needs a supervisor once, per term
   const events = sqlite.prepare("SELECT payload_json FROM audit_events WHERE event_type = 'approval.used'").all() as { payload_json: string }[];
   assert.equal(events.length, 1);
   assert.match(events[0].payload_json, /"approver_staff_id":"stf_sup","cashier_staff_id":"stf_cash_1"/);
+});
+
+test('below list price: shelf, promo and pack prices are all list prices', async () => {
+  const { sqlite } = createEnv();
+  const db = createSqliteD1Adapter(sqlite) as unknown as Parameters<typeof belowListMinor>[0];
+  sqlite.prepare(
+    `INSERT INTO item_unit_conversions (id, business_id, sku_id, unit_code, unit_label, to_base_factor, sell_price_minor, created_at, updated_at)
+     VALUES ('c1', 'biz_a', 'sku_1', 'BOX', 'Box', 10, 90000, 'x', 'x')`
+  ).run();
+  const line = (unitPrice: number, skuId = 'sku_1') => [{ skuId, qty: 10, unitPrice, sellPrice: 100, promoPrice: 95 }];
+  assert.equal(await belowListMinor(db, 'biz_a', line(100)), 0);
+  assert.equal(await belowListMinor(db, 'biz_a', line(90)), 0, 'the box price is a list price');
+  assert.equal(await belowListMinor(db, 'biz_a', line(80)), 10_000);
+  assert.equal(await belowListMinor(db, 'biz_b', line(90)), 5_000, 'another business\'s pack price does not count');
 });

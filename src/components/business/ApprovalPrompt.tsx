@@ -6,6 +6,7 @@ export const TILL_ACTION_LABELS: Record<ApprovalNeed['action'], string> = {
   line_void: 'Reduce or delete a sale',
   credit_note: 'Credit note (refund)',
   cash_drop: 'Safe drop',
+  price_override: 'Sell below list price',
 };
 
 const field = 'w-full min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900';

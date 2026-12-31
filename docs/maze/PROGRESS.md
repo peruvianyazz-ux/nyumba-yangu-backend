@@ -1125,3 +1125,7 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Approval prompt (supervisor company ID and password) opens on a refused sale change, credit note or safe drop, then retries once. Settings for the three actions are in Shop Staff (owner, admin, manager, HR).
 - Fixed: a wrong password at company sign-in was treated as an expired session.
 - Phone check NOT RUN. Blind shift close and price override not built.
+
+## A-4: price override approval (31 Dec 2026, branch feat/price-override-approval)
+- Online checkout below list price (shelf, promo, pack or variant price) can require a supervisor. Off by default.
+- Offline sales synced later are not gated (the sale already happened). Receipt cancel and no-sale: no route exists. Shift variance was already restricted by till.variance_view.
