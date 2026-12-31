@@ -1136,3 +1136,6 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 
 ## A-8: upload limit waiver (31 Dec 2026, branch feat/upload-limit-waiver)
 - Platform admin can lift the 20,000 daily limit for an Enterprise business (Admin console, business override panel). Applies only while the plan is Enterprise. The 5,000 per-request cap stays.
+
+## SIGNUP-2: owner unlock code (31 Dec 2026, branch feat/owner-unlock-code)
+- A paused owner sign-in can be reopened with a six-digit code sent to the verified account email (15 minutes, one use, rate limited). Owner row only. No migration.

@@ -1992,6 +1992,12 @@ export const api = {
       roles?: string[];
     }>('POST', '/api/business/staff/verify-pin', payload, token),
 
+  requestOwnerUnlock: (token: string | null, company_id: string) =>
+    requestJson<{ ok: boolean; email: string }>('POST', '/api/business/staff/owner-unlock/request', { company_id }, token),
+
+  confirmOwnerUnlock: (token: string | null, company_id: string, code: string) =>
+    requestJson<{ ok: boolean }>('POST', '/api/business/staff/owner-unlock/confirm', { company_id, code }, token),
+
   companyLogin: (token: string | null, payload: { company_id: string; password: string }) =>
     requestJson<{
       ok: boolean;

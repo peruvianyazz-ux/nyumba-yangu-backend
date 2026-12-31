@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { OwnerUnlock } from './OwnerUnlock.tsx';
 import { PasswordInput } from '../ui/PasswordInput.tsx';
 import { api, ApiHttpError } from '../../lib/api.ts';
 import { t } from '../../lib/i18n.ts';
@@ -99,10 +100,12 @@ export const RoleSignInPanel: React.FC<RoleSignInPanelProps> = ({ uid, token, on
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [pausedId, setPausedId] = useState('');
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    setPausedId('');
     const checked = validateCompanyLogin({ companyId, password });
     if (!checked.ok) {
       setError(t(checked.messageKey));
@@ -124,6 +127,7 @@ export const RoleSignInPanel: React.FC<RoleSignInPanelProps> = ({ uid, token, on
     } catch (err) {
       setPassword('');
       const status = err instanceof ApiHttpError ? err.status : 0;
+      if (status === 423 || status === 429) setPausedId(checked.body.company_id);
       setError(status === 0 ? t('signin.error.other') : t(companyLoginMessageKey(status)));
     } finally {
       setBusy(false);
@@ -131,7 +135,8 @@ export const RoleSignInPanel: React.FC<RoleSignInPanelProps> = ({ uid, token, on
   };
 
   return (
-    <RoleSignInForm
+    <>
+      <RoleSignInForm
       busy={busy}
       error={error}
       companyId={companyId}
@@ -140,5 +145,7 @@ export const RoleSignInPanel: React.FC<RoleSignInPanelProps> = ({ uid, token, on
       onPasswordChange={setPassword}
       onSubmit={handleSubmit}
     />
+      {pausedId && <OwnerUnlock token={token} companyId={pausedId} onUnlocked={() => { setPausedId(''); setError(t('signin.unlock.done')); }} />}
+    </>
   );
 };
