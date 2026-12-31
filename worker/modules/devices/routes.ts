@@ -510,9 +510,9 @@ export const devicesSyncModule: WorkerModule = {
       const bindings = branchId ? [businessId, branchId] : [businessId];
       const rows = await env.DB.prepare(
         `SELECT event_type, entity_type, entity_id, actor_role, created_at
-         FROM audit_events WHERE business_id = ? AND event_type LIKE 'staff.%' OR business_id = ? AND event_type = 'device.revoked'${branchClause}
+         FROM audit_events WHERE business_id = ? AND (event_type LIKE 'staff.%' OR event_type = 'device.revoked')${branchClause}
          ORDER BY seq DESC LIMIT 50`
-      ).bind(...(branchId ? [businessId, businessId, branchId] : [businessId, businessId])).all<{
+      ).bind(...(branchId ? [businessId, branchId] : [businessId])).all<{
         event_type: string; entity_type: string; entity_id: string; actor_role: string | null; created_at: string;
       }>();
       return jsonResponse({ ok: true, business_id: businessId, events: rows.results || [] });
