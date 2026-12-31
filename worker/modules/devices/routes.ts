@@ -535,7 +535,7 @@ export const devicesSyncModule: WorkerModule = {
         }
         const configured = (config: unknown, secret: unknown) => Boolean(config && typeof config === 'object' && secret);
         return jsonResponse({ ok: true, business_id: businessId, integrations: {
-          etims: configured(doc.etims_config, doc.etims_cmc_enc) ? 'configured' : 'not_configured',
+          etims: configured(doc.etims_config, doc.etims_secrets_enc) ? 'configured' : 'not_configured',
           mpesa: configured(doc.daraja_config, doc.daraja_secrets_enc) ? 'configured' : 'not_configured',
           card: configured(doc.card_ecr_config, doc.card_secrets_enc) ? 'configured' : 'not_configured',
         } });

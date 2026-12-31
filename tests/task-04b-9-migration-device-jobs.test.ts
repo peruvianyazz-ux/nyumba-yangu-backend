@@ -183,7 +183,7 @@ test('04B-9 device list, registration and heartbeat enforce the stored branch sc
     assert.ok(Array.isArray(syncHealth.json.queues));
 
     sqlite.prepare('UPDATE vendor_states SET payload = ? WHERE uid = ?').run(JSON.stringify({
-      etims_config: {}, etims_cmc_enc: 'SECRET_ETIMS', daraja_config: {}, daraja_secrets_enc: 'SECRET_MPESA',
+      etims_config: {}, etims_secrets_enc: 'SECRET_ETIMS', daraja_config: {}, daraja_secrets_enc: 'SECRET_MPESA',
       card_ecr_config: {}, card_secrets_enc: 'SECRET_CARD',
     }), businessId);
     const integrations = await requestJson(env, {
