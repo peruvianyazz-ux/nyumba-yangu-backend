@@ -8,7 +8,7 @@
 // Assumption to confirm: a correct password resets the ladder to the start.
 
 /** Characters without look-alikes (no 0, O, 1, I). */
-export const COMPANY_ID_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+export const COMPANY_ID_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
 export const PASSWORD_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
 export const PASSWORD_LENGTH = 12;
 
@@ -46,7 +46,7 @@ export function generatePassword(randomIndex: (max: number) => number): string {
   return out;
 }
 
-export const COMPANY_ID_PATTERN = /^[A-Z]{3}-[A-Z2-9]{3}$/;
+export const COMPANY_ID_PATTERN = /^[A-Z]{3}-[A-Z0-9]{3}$/;
 
 /** Uniform random index below max, without modulo bias (rejection sampling). */
 export function secureRandomIndex(max: number): number {
