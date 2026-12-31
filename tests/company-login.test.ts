@@ -333,10 +333,10 @@ test('owner, HR and the IT admin can issue sign-ins; a manager or cashier cannot
   const cashier = await signIn('stf_cash_1');
 
   assert.equal((await issue('stf_cash_1', hr.staffToken, hr.sessionToken)).status, 200);
+  assert.equal((await issue('stf_cash_1', mgr.staffToken, mgr.sessionToken)).status, 403, 'manager cannot issue credentials');
   assert.equal((await issue('stf_mgr', it.staffToken, it.sessionToken)).status, 200);
   assert.equal((await issue('stf_it', hr.staffToken, hr.sessionToken)).status, 403, 'only the owner handles the IT admin');
   assert.equal((await issue('stf_it', it.staffToken, it.sessionToken)).status, 403);
-  assert.equal((await issue('stf_cash_1', mgr.staffToken, mgr.sessionToken)).status, 403);
   assert.equal((await issue('stf_hr', cashier.staffToken, cashier.sessionToken)).status, 403);
   assert.equal((await call(env, 'GET', '/api/business/staff', it.sessionToken, undefined, it.staffToken)).status, 200);
   assert.equal((await call(env, 'POST', '/api/business/staff/save', it.sessionToken, { id: 'stf_cash_1', name: 'x', role: 'cashier' }, it.staffToken)).status, 403);

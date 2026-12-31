@@ -63,7 +63,7 @@ export function canOpenBusinessTab(
 ): boolean {
   if (!roleResolved) return false;
   if (role === 'it_admin') return tab === 'it_admin' && hasPermission('devices.read');
-  if (tab === 'it_admin') return false;
+  if (tab === 'it_admin') return role === 'owner' && hasPermission('devices.read');
   if (role === 'accountant' || role === 'auditor') {
     return (tab === 'erp' || tab === 'summary') && hasPermission('reports.view');
   }

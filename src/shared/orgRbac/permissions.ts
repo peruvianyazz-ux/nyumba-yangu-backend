@@ -29,6 +29,7 @@ export const CANONICAL_PERMISSION_KEYS = [
   'sync.diagnostics',
   'security.monitor',
   'integrations.health',
+  'people.credential_reset',
   'migration.read',
   'migration.write',
   'settings.api_credentials',
