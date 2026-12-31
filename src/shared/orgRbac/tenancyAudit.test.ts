@@ -75,8 +75,8 @@ function queryHasTenantFilter(sql: string): boolean {
     return /\bshop_uid\b/.test(lower);
   }
   // sessions.uid is the business owner UID / business ID for staff sessions.
-  if (/\\bfrom\\s+sessions\\b/.test(lower)) {
-    return /\\b(?:[a-z_][a-z0-9_]*\\.)?uid\\s*=\\s*\\?/.test(lower);
+  if (/\bfrom\s+sessions\b/.test(lower)) {
+    return /\b(?:[a-z_][a-z0-9_]*\.)?uid\s*=\s*\?/.test(lower);
   }
   // businesses table uses id = business_id (1:1 to owner_uid)
   if (/\bfrom\s+businesses\b/.test(lower)) {
