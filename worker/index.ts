@@ -1,4 +1,5 @@
 import { canManageRole, canIssueCredentials, isAssignableRole } from '../src/shared/orgRbac/assignableRoles.ts';
+import { reserveImportRows } from './modules/_shared/usageMeter.ts';
 import { belowListMinor, canApprove, checkTillApproval, createGrant, isTillAction, listApprovalSettings, saveApprovalSetting } from './modules/approvals/service.ts';
 import { contractEnded, parseContractEnd } from '../src/shared/staffContract.ts';
 import { assignProductCodes, numberFromCounter } from '../src/shared/productCodes.ts';
@@ -7559,6 +7560,8 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           const id = String(r.id || '').trim() || randomHex(5);
           preparedRows.push({ id, raw: r, name });
         }
+        const allowance = await reserveImportRows(env.DB, user.uid, preparedRows.length + deleteIds.size);
+        if (allowance.ok === false) return json({ error: allowance.error, code: allowance.code }, allowance.status);
         const [policies, overrideRec, staffRows] = await Promise.all([
           getPolicies(env.DB),
           loadVendorOverrideEdge(env.DB, user.uid),
