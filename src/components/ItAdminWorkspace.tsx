@@ -1,14 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Activity, Clock3, Laptop, RefreshCw, ShieldCheck, Smartphone, Tablet, Users, Wifi, WifiOff } from 'lucide-react';
 import { api } from '../lib/api.ts';
+import type { VendorStaffMember } from '../../src/shared/types.ts';
 
-type Device = { device_id: string; branch_id: string; label: string; platform: string; last_seen: string; last_sync_at: string | null };
+type Device = { device_id: string; branch_id: string; label: string; platform: string; last_seen: string; last_sync_at: string | null; revoked_at: string | null };
 function dateLabel(value: string | null | undefined): string {
   if (!value) return 'No successful sync recorded';
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? 'Unknown' : date.toLocaleString();
 }
-function deviceState(value: string): { label: string; tone: string } {
+function deviceState(value: string, revokedAt?: string | null): { label: string; tone: string } {
+  if (revokedAt) return { label: 'Revoked', tone: 'text-rose-800 bg-rose-100' };
   const timestamp = Date.parse(value);
   if (!Number.isFinite(timestamp)) return { label: 'Unknown', tone: 'text-slate-500 bg-slate-100' };
   const age = Date.now() - timestamp;
@@ -31,6 +33,13 @@ export const ItAdminWorkspace: React.FC<ItAdminWorkspaceProps> = ({ token, busin
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
+  const [staff, setStaff] = useState<VendorStaffMember[]>([]);
+  const [syncQueues, setSyncQueues] = useState<Array<{ branch_id: string; status: string; count: number; latest_update: string | null }>>([]);
+  const [securityEvents, setSecurityEvents] = useState<Array<{ event_type: string; entity_type: string; entity_id: string; actor_role: string | null; created_at: string }>>([]);
+  const [integrations, setIntegrations] = useState<{ etims: string; mpesa: string; card: string } | null>(null);
+  const [confirmDeviceId, setConfirmDeviceId] = useState<string | null>(null);
+  const [confirmStaffId, setConfirmStaffId] = useState<string | null>(null);
+  const [actionBusy, setActionBusy] = useState<string | null>(null);
   const loadDevices = useCallback(async (quiet = false) => {
     if (quiet) setRefreshing(true); else setLoading(true);
     setError('');
@@ -40,7 +49,30 @@ export const ItAdminWorkspace: React.FC<ItAdminWorkspaceProps> = ({ token, busin
       setError(message); if (quiet) onNotify(message, 'err');
     } finally { setLoading(false); setRefreshing(false); }
   }, [token, onNotify]);
-  useEffect(() => { void loadDevices(); }, [loadDevices]);
+  const loadOperations = useCallback(async () => {
+    const results = await Promise.allSettled([
+      api.listStaff(token), api.getItAdminSyncHealth(token), api.getItAdminSecurityEvents(token), api.getItAdminIntegrations(token),
+    ]);
+    if (results[0].status === 'fulfilled') setStaff(results[0].value.staff || []);
+    if (results[1].status === 'fulfilled') setSyncQueues(results[1].value.queues || []);
+    if (results[2].status === 'fulfilled') setSecurityEvents(results[2].value.events || []);
+    if (results[3].status === 'fulfilled') setIntegrations(results[3].value.integrations || null);
+    if (results.some((result) => result.status === 'rejected')) onNotify('Some IT diagnostics could not be loaded. Check your connection and refresh.', 'err');
+  }, [token, onNotify]);
+  useEffect(() => { void loadDevices(); void loadOperations(); }, [loadDevices, loadOperations]);
+
+  const revokeDevice = async (deviceId: string) => {
+    setActionBusy(deviceId);
+    try { await api.revokePosDevice(token, { device_id: deviceId, reason: 'Revoked by IT administrator' }); onNotify('Device access revoked.', 'ok'); setConfirmDeviceId(null); await loadDevices(true); }
+    catch (err) { onNotify(err instanceof Error ? err.message : 'Could not revoke device.', 'err'); }
+    finally { setActionBusy(null); }
+  };
+  const revokeStaffSessions = async (staffId: string) => {
+    setActionBusy(staffId);
+    try { await api.revokeStaffSessions(token, staffId); onNotify('All staff sessions revoked.', 'ok'); setConfirmStaffId(null); await loadOperations(); }
+    catch (err) { onNotify(err instanceof Error ? err.message : 'Could not revoke staff sessions.', 'err'); }
+    finally { setActionBusy(null); }
+  };
   const recentlyActive = useMemo(() => devices.filter((device) => Date.now() - Date.parse(device.last_seen) <= 5 * 60_000).length, [devices]);
   const neverSynced = useMemo(() => devices.filter((device) => !device.last_sync_at).length, [devices]);
   return (
@@ -70,15 +102,29 @@ export const ItAdminWorkspace: React.FC<ItAdminWorkspaceProps> = ({ token, busin
         {loading ? <div className="p-6 text-sm text-slate-500">Loading registered devices…</div> : error ? <div className="p-6 text-sm text-rose-700">{error}</div> : devices.length === 0 ? <div className="p-6 text-sm text-slate-500">No registered devices yet. Devices appear after the app completes its first online registration.</div> : (
           <div className="divide-y divide-slate-100">
             {devices.map((device) => {
-              const state = deviceState(device.last_seen);
+              const state = deviceState(device.last_seen, device.revoked_at);
               return <article key={device.device_id} className="flex flex-wrap items-start justify-between gap-3 p-4">
                 <div className="flex min-w-0 items-start gap-3"><span className="mt-0.5 rounded-lg bg-slate-100 p-2 text-slate-600"><DeviceGlyph platform={device.platform || ''} /></span><div className="min-w-0"><h3 className="truncate text-sm font-semibold text-slate-900">{device.label || 'Maze device'}</h3><p className="mt-0.5 break-all font-mono text-[11px] text-slate-500">{device.device_id}</p><p className="mt-1 text-xs text-slate-600">{device.platform || 'Unknown platform'} · Branch {device.branch_id || '—'}</p><p className="mt-1 text-xs text-slate-500">Last sync: {dateLabel(device.last_sync_at)}</p></div></div>
-                <div className="text-left sm:text-right"><span className={`inline-flex rounded-full px-2 py-1 text-[11px] font-semibold ${state.tone}`}>{state.label}</span><p className="mt-1 text-xs text-slate-500">Seen: {dateLabel(device.last_seen)}</p></div>
+                <div className="text-left sm:text-right"><span className={`inline-flex rounded-full px-2 py-1 text-[11px] font-semibold ${state.tone}`}>{state.label}</span><p className="mt-1 text-xs text-slate-500">Seen: {dateLabel(device.last_seen)}</p>{!device.revoked_at && <div className="mt-2">{confirmDeviceId === device.device_id ? <div className="flex gap-2 sm:justify-end"><button type="button" onClick={() => setConfirmDeviceId(null)} className="text-xs text-slate-500">Cancel</button><button type="button" disabled={actionBusy === device.device_id} onClick={() => void revokeDevice(device.device_id)} className="text-xs font-semibold text-rose-700 disabled:opacity-50">Confirm revoke</button></div> : <button type="button" onClick={() => setConfirmDeviceId(device.device_id)} className="text-xs font-semibold text-rose-700">Revoke device</button>}</div>}</div>
               </article>;
             })}
           </div>
         )}
       </section>
+
+      <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+        <div className="border-b border-slate-200 p-4"><h2 className="text-sm font-semibold text-slate-900">Staff account security</h2><p className="mt-1 text-xs text-slate-500">Lockout state and failed-attempt counters only; passwords and credential hashes are never exposed.</p></div>
+        {staff.length === 0 ? <p className="p-4 text-sm text-slate-500">No staff accounts found.</p> : <div className="divide-y divide-slate-100">{staff.map((member) => {
+          const locked = Boolean(member.permanently_locked || (member.locked_until && member.locked_until > Date.now() / 1000));
+          const canRevoke = !['owner', 'admin', 'it_admin'].includes(member.role);
+          return <div key={member.id} className="flex flex-wrap items-center justify-between gap-3 p-4"><div className="min-w-0"><p className="text-sm font-semibold text-slate-900">{member.name}</p><p className="mt-0.5 text-xs text-slate-500">{member.role} · {member.active ? 'Active' : 'Inactive'} · {member.failed_attempts || 0} failed attempts</p><p className={locked ? 'mt-1 text-xs font-semibold text-rose-700' : 'mt-1 text-xs text-slate-500'}>{member.permanently_locked ? 'Permanently locked' : locked ? 'Temporary lockout' : 'No active lockout'}</p></div>{canRevoke && member.active && <div>{confirmStaffId === member.id ? <div className="flex gap-2"><button type="button" onClick={() => setConfirmStaffId(null)} className="text-xs text-slate-500">Cancel</button><button type="button" disabled={actionBusy === member.id} onClick={() => void revokeStaffSessions(member.id)} className="text-xs font-semibold text-rose-700 disabled:opacity-50">Confirm revoke</button></div> : <button type="button" onClick={() => setConfirmStaffId(member.id)} className="text-xs font-semibold text-rose-700">Revoke sessions</button>}</div>}</div>;
+        })}</div>}
+      </section>
+      <section className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+        <article className="rounded-xl border border-slate-200 bg-white p-4"><h2 className="text-sm font-semibold text-slate-900">Sync queue diagnostics</h2><p className="mt-1 text-xs text-slate-500">Aggregate counts only. Job payloads and retry controls are not exposed.</p>{syncQueues.length ? <div className="mt-3 space-y-2">{syncQueues.map((queue, index) => <div key={queue.branch_id + '-' + queue.status + '-' + index} className="flex items-center justify-between gap-3 text-xs"><span className="text-slate-600">{queue.branch_id} · {queue.status}</span><strong className="tabular-nums text-slate-900">{queue.count}</strong></div>)}</div> : <p className="mt-3 text-xs text-slate-500">No queued jobs or diagnostics unavailable.</p>}</article>
+        <article className="rounded-xl border border-slate-200 bg-white p-4"><h2 className="text-sm font-semibold text-slate-900">Integration configuration</h2><p className="mt-1 text-xs text-slate-500">Configuration presence only; no credentials or live connection tests are exposed.</p><div className="mt-3 space-y-2">{(['etims', 'mpesa', 'card'] as const).map((key) => <div key={key} className="flex items-center justify-between text-xs"><span className="uppercase text-slate-600">{key === 'mpesa' ? 'M-Pesa' : key === 'etims' ? 'KRA eTIMS' : 'Card terminal'}</span><strong className="text-slate-900">{integrations?.[key] || 'unknown'}</strong></div>)}</div></article>
+      </section>
+      <section className="rounded-xl border border-slate-200 bg-white p-4"><h2 className="text-sm font-semibold text-slate-900">Recent security activity</h2>{securityEvents.length ? <div className="mt-3 divide-y divide-slate-100">{securityEvents.map((event, index) => <div key={event.event_type + '-' + event.entity_id + '-' + index} className="flex flex-wrap justify-between gap-2 py-2 text-xs"><span className="text-slate-700">{event.event_type} · {event.entity_id}</span><span className="text-slate-500">{event.actor_role || 'system'} · {dateLabel(event.created_at)}</span></div>)}</div> : <p className="mt-2 text-xs text-slate-500">No recorded staff or device security events.</p>}</section>
       <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-3"><div className="flex items-start gap-3"><span className="rounded-lg bg-slate-100 p-2 text-slate-700"><Users className="h-4 w-4" /></span><div><h2 className="text-sm font-semibold text-slate-900">Staff sign-in support</h2><p className="mt-1 max-w-2xl text-xs leading-5 text-slate-600">Issue or reissue Company IDs and passwords for eligible staff. Reissuing credentials invalidates their previous staff sign-in token. Employment records, role assignment and termination remain with the owner and HR.</p></div></div><button type="button" onClick={onOpenStaff} className="min-h-10 rounded-lg bg-slate-900 px-4 text-xs font-semibold text-white hover:bg-slate-700">Manage staff sign-ins</button></div>
       </section>
