@@ -7642,6 +7642,12 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           if (deleteIds.size > 0) {
             s.skus = s.skus.filter((item) => !deleteIds.has(item.id));
           }
+          // Index existing and newly-added products once. Repeated findIndex() calls
+          // made a 4,000-row import quadratic and repeated unshift() copied the array.
+          const existingSkuIndexes = new Map<string, number>();
+          s.skus.forEach((item, index) => existingSkuIndexes.set(item.id, index));
+          const newSkuIndexes = new Map<string, number>();
+          const newSkus: VendorSku[] = [];
           for (const { id, raw: r, name } of preparedRows) {
             touchedIds.add(id);
             const sentCode = String(r.sku_code || '').trim().slice(0, 40);
@@ -7649,8 +7655,14 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             const sell = Number(r.sell_price ?? 0);
             const units = Number(r.units_remaining ?? 0);
             const reorder = Number(r.reorder_level ?? 5);
-            const existingIdx = s.skus.findIndex((item) => item.id === id);
-            const existingSku = existingIdx >= 0 ? s.skus[existingIdx] : undefined;
+            const existingIdx = existingSkuIndexes.get(id);
+            const newIdx = newSkuIndexes.get(id);
+            const existingSku =
+              existingIdx !== undefined
+                ? s.skus[existingIdx]
+                : newIdx !== undefined
+                  ? newSkus[newIdx]
+                  : undefined;
             // A device with an old copy may still send the code this product had before renumbering.
             const skuCode =
               existingSku && (!sentCode || sentCode === existingSku.previous_code) ? existingSku.sku_code : sentCode;
@@ -7770,9 +7782,17 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               ...(qtyUnitCd ? { qty_unit_cd: qtyUnitCd } : {}),
               updated: stamp,
             };
-            if (existingIdx >= 0) s.skus[existingIdx] = sku;
-            else s.skus.unshift(sku);
+            if (existingIdx !== undefined) {
+              s.skus[existingIdx] = sku;
+            } else if (newIdx !== undefined) {
+              newSkus[newIdx] = sku;
+            } else {
+              newSkuIndexes.set(id, newSkus.length);
+              newSkus.push(sku);
+            }
           }
+          // Preserve the previous unshift ordering without copying the array per row.
+          if (newSkus.length > 0) s.skus = [...newSkus.reverse(), ...s.skus];
           return { changed: true, result: undefined };
         }, undefined, productRows);
         if (state.rows_store) {
