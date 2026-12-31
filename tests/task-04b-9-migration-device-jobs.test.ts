@@ -157,6 +157,8 @@ test('04B-9 device list, registration and heartbeat enforce the stored branch sc
     seedBusiness(sqlite, { uid: businessId, token: 'authz-devices-token', branches: ['branch_a', 'branch_b'] });
     seedBranchManager(sqlite, businessId, 'authz_manager_devices', 'branch_a');
     seedTestStaff(sqlite, { businessId, staffId: 'authz_it_admin_devices', role: 'it_admin' });
+    seedTestStaff(sqlite, { businessId, staffId: 'authz_cashier_sessions', role: 'cashier' });
+    sqlite.prepare('UPDATE sessions SET staff_required = 1 WHERE digest = ?').run(sha256Hex('authz-devices-token'));
     seedDevice(sqlite, businessId, 'device_a', 'branch_a');
     seedDevice(sqlite, businessId, 'device_b', 'branch_b');
 
@@ -173,6 +175,70 @@ test('04B-9 device list, registration and heartbeat enforce the stored branch sc
       body: { business_id: businessId, branch_id: 'branch_a', device_id: 'it_admin_device' },
     });
     assert.equal(itAdminRegister.status, 200, 'IT Admin can register a device within business scope');
+
+    const syncHealth = await requestJson(env, {
+      token: 'authz-devices-token', method: 'GET', path: '/api/v2/it-admin/sync-health', staffId: 'authz_it_admin_devices',
+    });
+    assert.equal(syncHealth.status, 200, 'IT Admin can inspect aggregate sync health');
+    assert.ok(Array.isArray(syncHealth.json.queues));
+
+    sqlite.prepare('UPDATE vendor_states SET payload = ? WHERE uid = ?').run(JSON.stringify({
+      etims_config: {}, etims_cmc_enc: 'SECRET_ETIMS', daraja_config: {}, daraja_secrets_enc: 'SECRET_MPESA',
+      card_ecr_config: {}, card_secrets_enc: 'SECRET_CARD',
+    }), businessId);
+    const integrations = await requestJson(env, {
+      token: 'authz-devices-token', method: 'GET', path: '/api/v2/it-admin/integrations', staffId: 'authz_it_admin_devices',
+    });
+    assert.equal(integrations.status, 200, 'IT Admin can inspect integration configuration readiness');
+    assert.deepEqual(integrations.json.integrations, { etims: 'configured', mpesa: 'configured', card: 'configured' });
+    assert.equal(JSON.stringify(integrations.json).includes('SECRET_'), false, 'integration secrets are never returned');
+
+    const revoke = await requestJson(env, {
+      token: 'authz-devices-token', method: 'POST', path: '/api/v2/devices/revoke', staffId: 'authz_it_admin_devices',
+      body: { business_id: businessId, device_id: 'it_admin_device', reason: 'test revocation' },
+    });
+    assert.equal(revoke.status, 200, 'IT Admin can revoke a device in its business scope');
+    const revokedHeartbeat = await requestJson(env, {
+      token: 'authz-devices-token', method: 'POST', path: '/api/v2/devices/heartbeat', staffId: 'authz_it_admin_devices',
+      body: { business_id: businessId, device_id: 'it_admin_device' },
+    });
+    assert.equal(revokedHeartbeat.status, 410, 'revoked devices cannot heartbeat');
+    const managerRevoke = await requestJson(env, {
+      token: 'authz-devices-token', method: 'POST', path: '/api/v2/devices/revoke', staffId: 'authz_manager_devices',
+      body: { business_id: businessId, device_id: 'device_a' },
+    });
+    assert.equal(managerRevoke.status, 403, 'branch manager cannot revoke devices');
+
+    const beforeRevokeSession = await requestJson(env, {
+      token: 'authz-devices-token', method: 'POST', path: '/api/v2/devices/heartbeat', staffId: 'authz_cashier_sessions',
+      body: { business_id: businessId, device_id: 'device_a' },
+    });
+    assert.equal(beforeRevokeSession.status, 200, 'cashier staff token is valid before revocation');
+    const revokeSessions = await requestJson(env, {
+      token: 'authz-devices-token', method: 'POST', path: '/api/business/staff/sessions/revoke', staffId: 'authz_it_admin_devices',
+      body: { staff_id: 'authz_cashier_sessions' },
+    });
+    assert.equal(revokeSessions.status, 200, 'IT Admin can revoke sessions for eligible staff');
+    assert.equal(revokeSessions.json.sessions_revoked, true);
+    const afterRevokeSession = await requestJson(env, {
+      token: 'authz-devices-token', method: 'POST', path: '/api/v2/devices/heartbeat', staffId: 'authz_cashier_sessions',
+      body: { business_id: businessId, device_id: 'device_a' },
+    });
+    assert.notEqual(afterRevokeSession.status, 200, 'revoked staff tokens are rejected immediately');
+
+    const securityEvents = await requestJson(env, {
+      token: 'authz-devices-token', method: 'GET', path: '/api/v2/it-admin/security-events', staffId: 'authz_it_admin_devices',
+    });
+    assert.equal(securityEvents.status, 200, 'IT Admin can view scoped security events');
+    const eventTypes = (securityEvents.json.events as Array<{ event_type: string }>).map((event) => event.event_type);
+    assert.ok(eventTypes.includes('device.revoked'));
+    assert.ok(eventTypes.includes('staff.sessions.revoked'));
+
+    const staffList = await requestJson(env, {
+      token: 'authz-devices-token', method: 'GET', path: '/api/business/staff', staffId: 'authz_it_admin_devices',
+    });
+    assert.equal(staffList.status, 200);
+    assert.ok((staffList.json.staff as Array<{ failed_attempts?: number }>).every((staff) => typeof staff.failed_attempts === 'number'));
 
     const list = await requestJson(env, {
       token: 'authz-devices-token', method: 'GET', path: '/api/v2/devices', staffId: 'authz_manager_devices',
