@@ -2,7 +2,7 @@ import { MazeSelect } from './MazeSelect.tsx';
 import { contractEnded } from '../shared/staffContract.ts';
 import { SearchableSelect } from './SearchableSelect.tsx';
 import { PasswordInput } from './ui/PasswordInput.tsx';
-import { manageableRoles } from '../shared/orgRbac/assignableRoles.ts';
+import { canIssueCredentials, manageableRoles } from '../shared/orgRbac/assignableRoles.ts';
 import type { BlindCloseReceipt } from '../shared/types';
 import React, { useEffect, useMemo, useState } from 'react';
 import QRCode from 'qrcode';
@@ -1314,6 +1314,9 @@ export const StaffManagerModal: React.FC<{
 
   if (!open) return null;
 
+  // The IT admin only issues sign-ins; adding, editing and removing people stays with HR and the owner.
+  const signInsOnly = actorRole === 'it_admin';
+
   const issueCredentials = async (member: VendorStaffMember) => {
     if (!onIssueCredentials) return;
     setIssueError('');
@@ -1505,7 +1508,7 @@ export const StaffManagerModal: React.FC<{
                       </p>
                     </div>
                     <div className="flex items-center gap-1.5">
-                      {m.active && !isPausedByDowngrade && (
+                      {!signInsOnly && m.active && !isPausedByDowngrade && (
                         <button
                           type="button"
                           onClick={() => onLockToCashier(m)}
@@ -1515,7 +1518,7 @@ export const StaffManagerModal: React.FC<{
                           Switch Counter
                         </button>
                       )}
-                      {onIssueCredentials && (
+                      {onIssueCredentials && canIssueCredentials(actorRole, m.role) && (
                         <button
                           type="button"
                           onClick={() => void issueCredentials(m)}
@@ -1525,6 +1528,8 @@ export const StaffManagerModal: React.FC<{
                           {issuingId === m.id ? 'Issuing...' : 'Issue company ID'}
                         </button>
                       )}
+                      {!signInsOnly && (
+                        <>
                       <button
                         type="button"
                         onClick={() => {
@@ -1546,6 +1551,8 @@ export const StaffManagerModal: React.FC<{
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
+                        </>
+                      )}
                     </div>
                   </div>
                   );
@@ -1554,6 +1561,7 @@ export const StaffManagerModal: React.FC<{
             )}
           </div>
 
+          {!signInsOnly && (
           <form
             onSubmit={handleSubmit}
             className="rounded-xl border border-slate-200 bg-[#F5F7FA] p-4 space-y-3"
@@ -1635,6 +1643,7 @@ export const StaffManagerModal: React.FC<{
               </button>
             </div>
           </form>
+          )}
         </div>
       </div>
     </div>
