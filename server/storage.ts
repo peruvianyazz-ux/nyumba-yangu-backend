@@ -2464,7 +2464,8 @@ export class HouseholdStore {
       vendor_profile?: unknown;
       dashboard_only?: boolean;
     },
-    deviceLabel = 'Web Browser'
+    deviceLabel = 'Web Browser',
+    device?: Partial<StoredTokenRecord>
   ) {
     await this.ensureLegacyPitchPurged();
     await this.ensureShardedAuth();
