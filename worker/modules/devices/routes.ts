@@ -1,3 +1,4 @@
+import { inflate } from 'pako';
 import type {
   NormalizedSaleLineRow,
   NormalizedSaleRow,
@@ -26,6 +27,7 @@ import {
   resolveTenantBusinessId,
   type BusinessContext,
 } from '../_shared/guards.ts';
+import { appendAuditEventD1, ensureGovernanceTables } from '../governance/enforce.ts';
 import type { WorkerModule } from '../registry.ts';
 
 const MAX_OFFLINE_SYNC_SALES = 25;
@@ -44,6 +46,7 @@ interface DeviceDbRow {
   last_sync_at: string | null;
   created_at: string;
   updated_at: string;
+  revoked_at: string | null;
 }
 
 interface IdempotencyRow {
@@ -296,7 +299,7 @@ export const devicesSyncModule: WorkerModule = {
       const bindings = branchId ? [businessId, branchId] : [businessId];
 
       const res = await env.DB.prepare(
-        `SELECT business_id, device_id, branch_id, label, platform, last_seen, last_sync_at, created_at, updated_at
+        `SELECT business_id, device_id, branch_id, label, platform, last_seen, last_sync_at, created_at, updated_at, revoked_at
          FROM devices
          WHERE business_id = ?${branchClause}
          ORDER BY last_seen DESC
@@ -335,10 +338,13 @@ export const devicesSyncModule: WorkerModule = {
       }
 
       const existingDevice = await env.DB.prepare(
-        'SELECT branch_id FROM devices WHERE business_id = ? AND device_id = ? LIMIT 1'
+        'SELECT branch_id, revoked_at FROM devices WHERE business_id = ? AND device_id = ? LIMIT 1'
       )
         .bind(businessId, deviceId)
-        .first<{ branch_id: string }>();
+         .first<{ branch_id: string; revoked_at: string | null }>();
+      if (existingDevice?.revoked_at) {
+        throw new GuardError(410, 'DEVICE_REVOKED', 'This device has been revoked. Contact the business owner or IT administrator.');
+      }
       if (existingDevice) {
         const existingBranchId = resolveTenantBranchId(ctx, existingDevice.branch_id);
         requirePermission(ctx, 'devices.register', existingBranchId);
@@ -414,12 +420,15 @@ export const devicesSyncModule: WorkerModule = {
       }
 
       const existingDevice = await env.DB.prepare(
-        'SELECT branch_id FROM devices WHERE business_id = ? AND device_id = ? LIMIT 1'
+        'SELECT branch_id, revoked_at FROM devices WHERE business_id = ? AND device_id = ? LIMIT 1'
       )
         .bind(businessId, deviceId)
-        .first<{ branch_id: string }>();
+         .first<{ branch_id: string; revoked_at: string | null }>();
       if (!existingDevice) {
         throw new GuardError(404, 'DEVICE_NOT_FOUND', 'Device not found for this business.');
+      }
+      if (existingDevice.revoked_at) {
+        throw new GuardError(410, 'DEVICE_REVOKED', 'This device has been revoked.');
       }
       const branchId = resolveTenantBranchId(ctx, existingDevice.branch_id);
       requirePermission(ctx, 'devices.register', branchId);
@@ -446,6 +455,94 @@ export const devicesSyncModule: WorkerModule = {
         device_id: deviceId,
         last_seen: nowIso,
       });
+    });
+
+
+    router.post('/api/v2/devices/revoke', async ({ request, env }) => {
+      const ctx = await requireBusiness(request, env);
+      const body = await readJsonBody(request);
+      const businessId = resolveBusinessId(ctx, body.business_id);
+      const deviceId = typeof body.device_id === 'string' ? body.device_id.trim().slice(0, 96) : '';
+      if (!deviceId) throw new GuardError(400, 'MISSING_DEVICE_ID', 'device_id is required.');
+      const existing = await env.DB.prepare(
+        'SELECT branch_id, revoked_at FROM devices WHERE business_id = ? AND device_id = ? LIMIT 1'
+      ).bind(businessId, deviceId).first<{ branch_id: string; revoked_at: string | null }>();
+      if (!existing) throw new GuardError(404, 'DEVICE_NOT_FOUND', 'Device not found for this business.');
+      const branchId = resolveTenantBranchId(ctx, existing.branch_id);
+      requirePermission(ctx, 'devices.revoke', branchId);
+      if (existing.revoked_at) return jsonResponse({ ok: true, device_id: deviceId, already_revoked: true, revoked_at: existing.revoked_at });
+      const revokedAt = new Date().toISOString();
+      await env.DB.prepare(
+        'UPDATE devices SET revoked_at = ?, updated_at = ? WHERE business_id = ? AND device_id = ? AND branch_id = ? AND revoked_at IS NULL'
+      ).bind(revokedAt, revokedAt, businessId, deviceId, branchId).run();
+      await appendAuditEventD1(env.DB, {
+        businessId, branchId, eventType: 'device.revoked', entityType: 'device', entityId: deviceId,
+        actorUid: ctx.staff_id || ctx.uid, actorRole: ctx.role,
+        payload: { device_id: deviceId, reason: String(body.reason || '').trim().slice(0, 160) || null },
+      });
+      return jsonResponse({ ok: true, device_id: deviceId, revoked_at: revokedAt });
+    });
+
+    router.get('/api/v2/it-admin/sync-health', async ({ request, env, url }) => {
+      const ctx = await requireBusiness(request, env);
+      const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      const branchId = branchScope === '__consolidated__' ? null : branchScope;
+      requirePermission(ctx, 'sync.diagnostics', branchId || undefined);
+      const branchClause = branchId ? ' AND branch_id = ?' : '';
+      const bindings = branchId ? [businessId, branchId] : [businessId];
+      const rows = await env.DB.prepare(
+        `SELECT branch_id, status, COUNT(*) AS count, MAX(updated_at) AS latest_update
+         FROM jobs WHERE business_id = ?${branchClause}
+         GROUP BY branch_id, status ORDER BY branch_id, status LIMIT 100`
+      ).bind(...bindings).all<{ branch_id: string; status: string; count: number; latest_update: string | null }>();
+      return jsonResponse({ ok: true, business_id: businessId, branch_id: branchId || '__consolidated__', queues: rows.results || [] });
+    });
+
+    router.get('/api/v2/it-admin/security-events', async ({ request, env, url }) => {
+      const ctx = await requireBusiness(request, env);
+      const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+      const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
+      const branchId = branchScope === '__consolidated__' ? null : branchScope;
+      requirePermission(ctx, 'security.monitor', branchId || undefined);
+      await ensureGovernanceTables(env.DB, env);
+      const branchClause = branchId ? ' AND branch_id = ?' : '';
+      const bindings = branchId ? [businessId, branchId] : [businessId];
+      const rows = await env.DB.prepare(
+        `SELECT event_type, entity_type, entity_id, actor_role, created_at
+         FROM audit_events WHERE business_id = ? AND event_type LIKE 'staff.%' OR business_id = ? AND event_type = 'device.revoked'${branchClause}
+         ORDER BY seq DESC LIMIT 50`
+      ).bind(...(branchId ? [businessId, businessId, branchId] : [businessId, businessId])).all<{
+        event_type: string; entity_type: string; entity_id: string; actor_role: string | null; created_at: string;
+      }>();
+      return jsonResponse({ ok: true, business_id: businessId, events: rows.results || [] });
+    });
+
+    router.get('/api/v2/it-admin/integrations', async ({ request, env, url }) => {
+      const ctx = await requireBusiness(request, env);
+      const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+      requirePermission(ctx, 'integrations.health');
+      const row = await env.DB.prepare('SELECT payload FROM vendor_states WHERE uid = ? LIMIT 1')
+        .bind(businessId).first<{ payload: string }>();
+      if (!row?.payload) return jsonResponse({ ok: true, business_id: businessId, integrations: { etims: 'not_configured', mpesa: 'not_configured', card: 'not_configured' } });
+      try {
+        let doc: Record<string, unknown>;
+        if (row.payload.startsWith('Z:')) {
+          const binary = atob(row.payload.slice(2));
+          const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+          doc = JSON.parse(new TextDecoder().decode(inflate(bytes))) as Record<string, unknown>;
+        } else {
+          doc = JSON.parse(row.payload) as Record<string, unknown>;
+        }
+        const configured = (config: unknown, secret: unknown) => Boolean(config && typeof config === 'object' && secret);
+        return jsonResponse({ ok: true, business_id: businessId, integrations: {
+          etims: configured(doc.etims_config, doc.etims_cmc_enc) ? 'configured' : 'not_configured',
+          mpesa: configured(doc.daraja_config, doc.daraja_secrets_enc) ? 'configured' : 'not_configured',
+          card: configured(doc.card_ecr_config, doc.card_secrets_enc) ? 'configured' : 'not_configured',
+        } });
+      } catch {
+        return jsonResponse({ ok: true, business_id: businessId, integrations: { etims: 'unknown', mpesa: 'unknown', card: 'unknown' } });
+      }
     });
 
     router.post('/api/v2/business/offline-sales/sync', async ({ request, env }) => {
