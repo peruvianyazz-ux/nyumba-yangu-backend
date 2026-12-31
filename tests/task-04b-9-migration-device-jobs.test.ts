@@ -231,6 +231,7 @@ test('04B-9 device list, registration and heartbeat enforce the stored branch sc
     });
     assert.equal(securityEvents.status, 200, 'IT Admin can view scoped security events');
     const eventTypes = (securityEvents.json.events as Array<{ event_type: string }>).map((event) => event.event_type);
+    assert.ok(eventTypes.includes('device.registered'));
     assert.ok(eventTypes.includes('device.revoked'));
     assert.ok(eventTypes.includes('staff.sessions.revoked'));
 

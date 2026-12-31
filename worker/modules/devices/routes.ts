@@ -406,6 +406,13 @@ export const devicesSyncModule: WorkerModule = {
       }
 
       await executeD1Batches(env.DB, stmts);
+      if (!existingDevice) {
+        await appendAuditEventD1(env.DB, {
+          businessId, branchId, eventType: 'device.registered', entityType: 'device', entityId: deviceId,
+          actorUid: ctx.staff_id || ctx.uid, actorRole: ctx.role,
+          payload: { device_id: deviceId, platform },
+        });
+      }
       return jsonResponse(responsePayload);
     });
 
