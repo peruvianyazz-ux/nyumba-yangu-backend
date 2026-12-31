@@ -1113,6 +1113,9 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Fixed: editing a staff member replaced the row, wiping company ID, password and lockout; a staff id from another business could overwrite that row.
 - No migration (column exists since 0095). Real D1 and phone check NOT RUN.
 
+## Company ID issuing: owner, HR, IT admin (31 Dec 2026, branch feat/it-admin-credentials)
+- Owner decision: these three may issue company IDs and passwords. IT admin cannot issue for the owner or another IT admin, and cannot add, edit or remove staff.
+- IT admin gets the Staff list (More tab) in sign-ins-only mode. Phone check NOT RUN.
 ## A-4: supervisor till approvals, server (31 Dec 2026, branch feat/till-approvals)
 - POST /api/business/approvals/grant and GET/PUT /api/business/approvals/settings. Off by default. Enforced on: lowering or deleting a sale (line_void), credit notes, safe drops. Grants: company ID and password, not self, within role limit, one use, 5 minutes, one till; audited with both ids.
 - Migration 0126 (approval_grants.amount_minor, approval_settings).

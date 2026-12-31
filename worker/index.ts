@@ -1,4 +1,4 @@
-import { canManageRole, isAssignableRole } from '../src/shared/orgRbac/assignableRoles.ts';
+import { canManageRole, canIssueCredentials, isAssignableRole } from '../src/shared/orgRbac/assignableRoles.ts';
 import { canApprove, checkTillApproval, createGrant, isTillAction, listApprovalSettings, saveApprovalSetting } from './modules/approvals/service.ts';
 import { contractEnded, parseContractEnd } from '../src/shared/staffContract.ts';
 import { assignProductCodes, numberFromCounter } from '../src/shared/productCodes.ts';
@@ -10918,7 +10918,11 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       }
 
       if (pathname === '/api/business/staff' && request.method === 'GET') {
-        await requireLegacyPermission(request, env, 'staff.manage', new URL(request.url).searchParams.get('branch_id') || undefined);
+        // The IT admin needs the list to issue sign-ins, without the rest of staff.manage.
+        const itAdmin = request.headers.get('x-staff-token') && (await requireBusiness(request, env)).role === 'it_admin';
+        if (!itAdmin) {
+          await requireLegacyPermission(request, env, 'staff.manage', new URL(request.url).searchParams.get('branch_id') || undefined);
+        }
         const { user } = await requireSession(request, env);
         return json({ staff: await listShopStaffEdge(env.DB, user.uid) });
       }
@@ -11281,16 +11285,19 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
       // Issue a company ID and a one-time password (HR registers the person; IT admin issues these).
       // The password is returned once and only its salted hash is stored.
       if (pathname === '/api/business/staff/credentials' && request.method === 'POST') {
+        // Not staff.manage: the IT admin issues sign-ins without being able to add, edit or remove people.
         const ctx = await requireBusiness(request, env);
-        requirePermission(ctx, 'staff.manage');
         const staffId = String(body.staff_id || '').trim().slice(0, 96);
         const member = staffId
           ? await env.DB.prepare('SELECT id, role FROM shop_staff WHERE shop_uid = ? AND id = ? AND active = 1 LIMIT 1')
               .bind(ctx.business_id, staffId)
               .first<{ id: string; role: string }>()
           : null;
+        if (!canIssueCredentials(ctx.role, 'cashier')) {
+          return json({ error: 'Only the owner, HR or the IT admin can issue sign-in details.', code: 'FORBIDDEN' }, 403);
+        }
         if (!member) return json({ error: 'Staff member not found.' }, 404);
-        if (!canManageRole(ctx.role, member.role)) {
+        if (!canIssueCredentials(ctx.role, member.role)) {
           return json({ error: 'You cannot issue sign-in details for someone at or above your own role.', code: 'ROLE_ABOVE_CLEARANCE' }, 403);
         }
         let companyId = '';

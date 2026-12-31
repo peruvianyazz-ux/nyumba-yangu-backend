@@ -62,6 +62,12 @@ export function canManageRole(actor: string, target: string): boolean {
   return false;
 }
 
+/** Who may issue a company ID and password: the owner, HR and the IT admin (owner decision, 31 Dec 2026). */
+export function canIssueCredentials(actor: string, target: string): boolean {
+  if (actor === 'it_admin') return target !== 'owner' && target !== 'admin' && target !== 'it_admin';
+  return canManageRole(actor, target);
+}
+
 export function manageableRoles(actor: string): AssignableRole[] {
   return ASSIGNABLE_ROLES.filter((r) => canManageRole(actor, r.id));
 }

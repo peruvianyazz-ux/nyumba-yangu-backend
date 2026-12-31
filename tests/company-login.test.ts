@@ -297,3 +297,33 @@ test('contract end date: saving keeps the sign-in, an ended contract refuses it,
   assert.equal(end(), null);
   assert.equal((await login()).status, 200);
 });
+
+test('owner, HR and the IT admin can issue sign-ins; a manager or cashier cannot', async () => {
+  const { sqlite, env } = createEnv();
+  seedBusiness(sqlite, 'biz_a', 'tok_a_owner');
+  for (const [id, role] of [['stf_hr', 'hr_manager'], ['stf_it', 'it_admin'], ['stf_mgr', 'manager'], ['stf_cash_1', 'cashier']]) {
+    seedStaff(sqlite, 'biz_a', id, role);
+  }
+  const issue = (staffId: string, staffToken?: string) =>
+    call(env, 'POST', '/api/business/staff/credentials', 'tok_a_owner', { staff_id: staffId }, staffToken);
+  const signIn = async (staffId: string) => {
+    const made = await issue(staffId);
+    const res = await call(env, 'POST', '/api/business/staff/company-login', 'tok_a_owner', {
+      company_id: String(made.json.company_id), password: String(made.json.password),
+    });
+    return String(res.json.staff_token);
+  };
+  const hr = await signIn('stf_hr');
+  const it = await signIn('stf_it');
+  const mgr = await signIn('stf_mgr');
+  const cashier = await signIn('stf_cash_1');
+
+  assert.equal((await issue('stf_cash_1', hr)).status, 200);
+  assert.equal((await issue('stf_mgr', it)).status, 200);
+  assert.equal((await issue('stf_it', hr)).status, 403, 'only the owner handles the IT admin');
+  assert.equal((await issue('stf_it', it)).status, 403);
+  assert.equal((await issue('stf_cash_1', mgr)).status, 403);
+  assert.equal((await issue('stf_hr', cashier)).status, 403);
+  assert.equal((await call(env, 'GET', '/api/business/staff', 'tok_a_owner', undefined, it)).status, 200);
+  assert.equal((await call(env, 'POST', '/api/business/staff/save', 'tok_a_owner', { id: 'stf_cash_1', name: 'x', role: 'cashier' }, it)).status, 403);
+});
