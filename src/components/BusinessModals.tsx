@@ -1,4 +1,5 @@
 import { MazeSelect } from './MazeSelect.tsx';
+import { ApprovalSettings } from './business/ApprovalSettings.tsx';
 import { contractEnded } from '../shared/staffContract.ts';
 import { SearchableSelect } from './SearchableSelect.tsx';
 import { PasswordInput } from './ui/PasswordInput.tsx';
@@ -1285,6 +1286,7 @@ export const StaffManagerModal: React.FC<{
   open: boolean;
   staff: VendorStaffMember[];
   saving: boolean;
+  sessionToken?: string | null;
   entitlements?: BusinessEntitlementSummary | null;
   onGoToPlans?: () => void;
   onClose: () => void;
@@ -1300,7 +1302,8 @@ export const StaffManagerModal: React.FC<{
   onIssueCredentials?: (member: VendorStaffMember) => Promise<{ company_id: string; password: string }>;
   /** Role of the person using the screen; limits which roles they can give. The server enforces it. */
   actorRole?: string;
-}> = ({ actorRole = 'owner', open, staff, saving, entitlements, onGoToPlans, onClose, onSaveStaff, onLockToCashier, onIssueCredentials }) => {
+}> = ({
+  sessionToken = null, actorRole = 'owner', open, staff, saving, entitlements, onGoToPlans, onClose, onSaveStaff, onLockToCashier, onIssueCredentials }) => {
   const [editId, setEditId] = useState('');
   const [name, setName] = useState('');
   const [role, setRole] = useState<VendorStaffRole>('cashier');
@@ -1560,6 +1563,8 @@ export const StaffManagerModal: React.FC<{
               </div>
             )}
           </div>
+
+          {['owner', 'admin', 'manager', 'hr_manager'].includes(actorRole) && <ApprovalSettings token={sessionToken} />}
 
           {!signInsOnly && (
           <form

@@ -1,4 +1,5 @@
 import { MazeSelect } from './MazeSelect.tsx';
+import { ApprovalPrompt } from './business/ApprovalPrompt.tsx';
 import { mergeSaleResult, type SaleResult } from '../shared/saleDelta';
 import { nextProductCode } from '../shared/productCodes.ts';
 import { shouldLockToCounter } from './business/roleSignInModel.ts';
@@ -19618,7 +19619,10 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         onNotify={onNotify}
       />
 
+      <ApprovalPrompt />
+
       <StaffManagerModal
+        sessionToken={session.token}
         open={staffModalOpen}
         staff={staff}
         saving={saving}
