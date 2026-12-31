@@ -524,6 +524,44 @@ export const devicesSyncModule: WorkerModule = {
       return jsonResponse({ ok: true, business_id: businessId, events: rows.results || [] });
     });
 
+    router.get('/api/v2/it-admin/staff-sessions', async ({ request, env, url }) => {
+      const ctx = await requireBusiness(request, env);
+      const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
+      requirePermission(ctx, 'security.monitor');
+      const nowSec = Math.floor(Date.now() / 1000);
+      const rows = await env.DB.prepare(
+        `SELECT s.id AS session_id, s.staff_id, s.staff_role, s.device_label, s.device_metadata_json,
+                s.created, s.last_seen, s.expires, st.name AS staff_name
+         FROM sessions s
+         LEFT JOIN shop_staff st ON st.shop_uid = s.uid AND st.id = s.staff_id
+         WHERE s.uid = ? AND s.staff_id IS NOT NULL AND s.expires > ?
+         ORDER BY s.last_seen DESC LIMIT 100`
+      ).bind(businessId, nowSec).all<{
+        session_id: string; staff_id: string; staff_role: string | null; device_label: string;
+        device_metadata_json: string | null; created: string; last_seen: string; expires: number; staff_name: string | null;
+      }>();
+      const sessions = (rows.results || []).map((row) => {
+        let metadata: Record<string, unknown> = {};
+        try { metadata = row.device_metadata_json ? JSON.parse(row.device_metadata_json) as Record<string, unknown> : {}; }
+        catch { /* malformed optional metadata stays unavailable */ }
+        return {
+          session_id: row.session_id, staff_id: row.staff_id,
+          staff_name: row.staff_name || 'Staff account', staff_role: row.staff_role || 'unknown',
+          device_label: row.device_label || 'Maze device',
+          device_id: typeof metadata.device_id === 'string' ? metadata.device_id : null,
+          device_type: typeof metadata.device_type === 'string' ? metadata.device_type : null,
+          device_name: typeof metadata.device_name === 'string' ? metadata.device_name : null,
+          os: typeof metadata.os === 'string' ? metadata.os : null,
+          os_version: typeof metadata.os_version === 'string' ? metadata.os_version : null,
+          browser: typeof metadata.browser === 'string' ? metadata.browser : null,
+          browser_version: typeof metadata.browser_version === 'string' ? metadata.browser_version : null,
+          firmware: typeof metadata.firmware === 'string' ? metadata.firmware : null,
+          created: row.created, last_seen: row.last_seen, expires: row.expires,
+        };
+      });
+      return jsonResponse({ ok: true, business_id: businessId, sessions });
+    });
+
     router.get('/api/v2/it-admin/integrations', async ({ request, env, url }) => {
       const ctx = await requireBusiness(request, env);
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));

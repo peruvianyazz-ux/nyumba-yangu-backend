@@ -51,6 +51,7 @@ export const ROUTE_POLICIES: Record<string, RoutePolicy> = {
   "POST /api/v2/devices/revoke": {"kind":"business","permission":"devices.revoke","branchScope":"branch"},
   "GET /api/v2/it-admin/sync-health": {"kind":"business","permission":"sync.diagnostics","branchScope":"consolidated"},
   "GET /api/v2/it-admin/security-events": {"kind":"business","permission":"security.monitor","branchScope":"consolidated"},
+  "GET /api/v2/it-admin/staff-sessions": {"kind":"business","permission":"security.monitor","branchScope":"none"},
   "GET /api/v2/it-admin/integrations": {"kind":"business","permission":"integrations.health","branchScope":"none"},
   "POST /api/v2/business/offline-sales/sync": {"kind":"business","permission":"sales.create","branchScope":"branch"},
   "GET /api/v2/business/org/structure": {"kind":"business","permission":"reports.view","branchScope":"none"},

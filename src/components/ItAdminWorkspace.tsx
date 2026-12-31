@@ -36,6 +36,12 @@ export const ItAdminWorkspace: React.FC<ItAdminWorkspaceProps> = ({ token, busin
   const [staff, setStaff] = useState<VendorStaffMember[]>([]);
   const [syncQueues, setSyncQueues] = useState<Array<{ branch_id: string; status: string; count: number; latest_update: string | null }>>([]);
   const [securityEvents, setSecurityEvents] = useState<Array<{ event_type: string; entity_type: string; entity_id: string; actor_role: string | null; created_at: string }>>([]);
+  const [staffSessions, setStaffSessions] = useState<Array<{
+    session_id: string; staff_id: string; staff_name: string; staff_role: string; device_label: string;
+    device_id: string | null; device_type: string | null; device_name: string | null; os: string | null;
+    os_version: string | null; browser: string | null; browser_version: string | null; firmware: string | null;
+    created: string; last_seen: string; expires: number;
+  }>>([]);
   const [integrations, setIntegrations] = useState<{ etims: string; mpesa: string; card: string } | null>(null);
   const [confirmDeviceId, setConfirmDeviceId] = useState<string | null>(null);
   const [confirmStaffId, setConfirmStaffId] = useState<string | null>(null);
@@ -51,12 +57,14 @@ export const ItAdminWorkspace: React.FC<ItAdminWorkspaceProps> = ({ token, busin
   }, [token, onNotify]);
   const loadOperations = useCallback(async () => {
     const results = await Promise.allSettled([
-      api.listStaff(token), api.getItAdminSyncHealth(token), api.getItAdminSecurityEvents(token), api.getItAdminIntegrations(token),
+      api.listStaff(token), api.getItAdminSyncHealth(token), api.getItAdminSecurityEvents(token),
+      api.getItAdminIntegrations(token), api.getItAdminStaffSessions(token),
     ]);
     if (results[0].status === 'fulfilled') setStaff(results[0].value.staff || []);
     if (results[1].status === 'fulfilled') setSyncQueues(results[1].value.queues || []);
     if (results[2].status === 'fulfilled') setSecurityEvents(results[2].value.events || []);
     if (results[3].status === 'fulfilled') setIntegrations(results[3].value.integrations || null);
+    if (results[4].status === 'fulfilled') setStaffSessions(results[4].value.sessions || []);
     if (results.some((result) => result.status === 'rejected')) onNotify('Some IT diagnostics could not be loaded. Check your connection and refresh.', 'err');
   }, [token, onNotify]);
   useEffect(() => { void loadDevices(); void loadOperations(); }, [loadDevices, loadOperations]);
@@ -112,6 +120,31 @@ export const ItAdminWorkspace: React.FC<ItAdminWorkspaceProps> = ({ token, busin
         )}
       </section>
 
+      <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+        <div className="border-b border-slate-200 p-4">
+          <h2 className="text-sm font-semibold text-slate-900">Signed-in staff devices</h2>
+          <p className="mt-1 text-xs text-slate-500">Browser, operating system and app-generated device identity for active staff sessions. Firmware is shown only when the platform supplies it.</p>
+        </div>
+        {staffSessions.length === 0 ? <p className="p-4 text-sm text-slate-500">No active staff sessions with device details yet. Older sessions may not have metadata.</p> : (
+          <div className="divide-y divide-slate-100">
+            {staffSessions.map((session) => (
+              <article key={session.session_id} className="flex flex-wrap items-start justify-between gap-3 p-4">
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-slate-900">{session.staff_name} · {session.staff_role}</p>
+                  <p className="mt-1 text-xs text-slate-600">{session.device_name || session.device_label} · {session.device_type || 'Device type unavailable'}</p>
+                  <p className="mt-1 text-xs text-slate-500">{[session.os && [session.os, session.os_version].filter(Boolean).join(' '), session.browser && [session.browser, session.browser_version].filter(Boolean).join(' ')].filter(Boolean).join(' · ') || 'Browser and OS details unavailable'}</p>
+                  <p className="mt-1 break-all font-mono text-[10px] text-slate-400">{session.device_id || 'Stable device ID unavailable for this session'}</p>
+                  {session.firmware && <p className="mt-1 text-[10px] text-slate-500">Firmware: {session.firmware}</p>}
+                </div>
+                <div className="text-right text-xs text-slate-500">
+                  <p>Last active: {dateLabel(session.last_seen)}</p>
+                  <p className="mt-1">Signed in: {dateLabel(session.created)}</p>
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
       <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
         <div className="border-b border-slate-200 p-4"><h2 className="text-sm font-semibold text-slate-900">Staff account security</h2><p className="mt-1 text-xs text-slate-500">Lockout state and failed-attempt counters only; passwords and credential hashes are never exposed.</p></div>
         {staff.length === 0 ? <p className="p-4 text-sm text-slate-500">No staff accounts found.</p> : <div className="divide-y divide-slate-100">{staff.map((member) => {

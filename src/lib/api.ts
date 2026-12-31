@@ -3111,6 +3111,14 @@ export const api = {
   getItAdminSecurityEvents: (token: string | null) =>
     requestJson<{ ok: boolean; events: Array<{ event_type: string; entity_type: string; entity_id: string; actor_role: string | null; created_at: string }> }>('GET', '/api/v2/it-admin/security-events', undefined, token),
 
+  getItAdminStaffSessions: (token: string | null) =>
+    requestJson<{ ok: boolean; sessions: Array<{
+      session_id: string; staff_id: string; staff_name: string; staff_role: string; device_label: string;
+      device_id: string | null; device_type: string | null; device_name: string | null; os: string | null;
+      os_version: string | null; browser: string | null; browser_version: string | null; firmware: string | null;
+      created: string; last_seen: string; expires: number;
+    }> }>('GET', '/api/v2/it-admin/staff-sessions', undefined, token),
+
   getItAdminIntegrations: (token: string | null) =>
     requestJson<{ ok: boolean; integrations: { etims: string; mpesa: string; card: string } }>('GET', '/api/v2/it-admin/integrations', undefined, token),
 
