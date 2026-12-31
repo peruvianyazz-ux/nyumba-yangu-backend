@@ -2811,9 +2811,7 @@ async function bootstrapLocalServer(): Promise<void> {
       socket.destroy();
       return;
     }
-    socket.end('HTTP/1.1 400 Bad Request\r
-\r
-');
+    socket.end('HTTP/1.1 400 Bad Request\r\n\r\n');
   });
   httpServer.on('error', (err) => {
     console.error('[server] HTTP server error:', err);
