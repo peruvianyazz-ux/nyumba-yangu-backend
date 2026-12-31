@@ -1,5 +1,5 @@
 import { canManageRole, canIssueCredentials, isAssignableRole } from '../src/shared/orgRbac/assignableRoles.ts';
-import { canApprove, checkTillApproval, createGrant, isTillAction, listApprovalSettings, saveApprovalSetting } from './modules/approvals/service.ts';
+import { belowListMinor, canApprove, checkTillApproval, createGrant, isTillAction, listApprovalSettings, saveApprovalSetting } from './modules/approvals/service.ts';
 import { contractEnded, parseContractEnd } from '../src/shared/staffContract.ts';
 import { assignProductCodes, numberFromCounter } from '../src/shared/productCodes.ts';
 import { isLogoDataUrl, parseColors, parseDetails } from '../src/shared/orgRegistry/branding.ts';
@@ -9206,6 +9206,28 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
 
         await assertAccountingPeriodOpenEdge(env.DB, user.uid, periodYmFromDate(cleanDate));
         const touchedSkuIds = new Set<string>();
+        // Selling below list price needs a supervisor, where the business has turned that on.
+        if (saleStaffActor.staffId) {
+          const priced = (itemsRaw as Record<string, unknown>[]).flatMap((r) => {
+            const sku = preState.skus.find((k) => k.id === String(r?.sku_id || '').trim());
+            if (!sku || r.unit_price === undefined) return [];
+            return [{ skuId: sku.id, qty: Math.max(0, Number(r.qty ?? 0)), unitPrice: Number(r.unit_price), sellPrice: sku.sell_price, promoPrice: sku.promo_price }];
+          });
+          const belowMinor = await belowListMinor(env.DB, user.uid, priced);
+          if (belowMinor > 0) {
+            const refusal = await checkTillApproval(env.DB, {
+              businessId: user.uid,
+              action: 'price_override',
+              staffId: saleStaffActor.staffId,
+              role: saleStaffActor.actorRole,
+              amountMinor: belowMinor,
+              terminalId: body.terminal_id,
+              grantId: body.approval_grant_id,
+            });
+            if (refusal) return json(refusal, 403);
+          }
+        }
+
         const { state: committedState, result: commitMeta, version: committedVersion } = await mutateVendorStateEdge(
           env.DB,
           user.uid,

@@ -4,7 +4,7 @@ import { appendAuditEventD1 } from '../governance/enforce.ts';
 import type { Env } from '../../index.ts';
 
 /** Only the actions a route enforces today. No switch is offered for something nothing checks. */
-export const TILL_ACTIONS = ['line_void', 'credit_note', 'cash_drop'] as const;
+export const TILL_ACTIONS = ['line_void', 'credit_note', 'cash_drop', 'price_override'] as const;
 export type TillAction = (typeof TILL_ACTIONS)[number];
 export const isTillAction = (value: unknown): value is TillAction => TILL_ACTIONS.includes(value as TillAction);
 
@@ -126,4 +126,38 @@ async function audit(db: Db, eventType: string, grantId: string, actorUid: strin
       cashier_staff_id: input.requesterStaffId || null, approver_staff_id: input.approverStaffId || null,
     },
   });
+}
+
+/**
+ * How far below list price a cart goes, in minor units. List price is the lowest price the business
+ * itself set for the item: shelf, promo, a pack's price per base unit, or a variant's price.
+ */
+export async function belowListMinor(
+  db: Db,
+  businessId: string,
+  lines: { skuId: string; qty: number; unitPrice: number; sellPrice: number; promoPrice?: number }[]
+): Promise<number> {
+  const cheaper = lines.filter((l) => l.unitPrice < l.sellPrice - 0.001);
+  if (cheaper.length === 0) return 0;
+  const ids = [...new Set(cheaper.map((l) => l.skuId))].slice(0, 90);
+  const marks = ids.map(() => '?').join(', ');
+  const floors = new Map<string, number>();
+  for (const sql of [
+    `SELECT sku_id, sell_price_minor / 100.0 / to_base_factor AS price FROM item_unit_conversions
+     WHERE business_id = ? AND sku_id IN (${marks}) AND active = 1 AND sell_price_minor > 0 AND to_base_factor > 0`,
+    `SELECT sku_id, price_override_minor / 100.0 AS price FROM item_variants
+     WHERE business_id = ? AND sku_id IN (${marks}) AND active = 1 AND price_override_minor > 0`,
+  ]) {
+    try {
+      const rows = await db.prepare(sql).bind(businessId, ...ids).all<{ sku_id: string; price: number }>();
+      for (const row of rows.results) floors.set(row.sku_id, Math.min(floors.get(row.sku_id) ?? Infinity, Number(row.price)));
+    } catch (err) {
+      if (!/no such table/i.test(String((err as Error).message))) throw err;
+    }
+  }
+  return cheaper.reduce((total, l) => {
+    const promo = l.promoPrice && l.promoPrice > 0 ? l.promoPrice : Infinity;
+    const floor = Math.min(l.sellPrice, promo, floors.get(l.skuId) ?? Infinity);
+    return total + Math.max(0, Math.round((floor - l.unitPrice) * l.qty * 100));
+  }, 0);
 }

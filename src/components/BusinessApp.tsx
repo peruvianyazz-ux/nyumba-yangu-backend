@@ -6272,7 +6272,8 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       );
     } catch (err) {
       if (err instanceof ApiHttpError && err.status >= 400) {
-        if (err.code === 'APPROVAL_REQUIRED') {
+        // A till refusal carries an amount; only governance rules add to the approvals queue.
+        if (err.code === 'APPROVAL_REQUIRED' && err.data?.amount_minor === undefined) {
           setPendingApprovalCount((c) => c + 1);
         }
         onNotify(err.message, 'err');

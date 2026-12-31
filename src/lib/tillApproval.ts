@@ -1,6 +1,6 @@
 // When the server says a supervisor has to approve, ask for it on this screen and send the request once more.
 export type ApprovalNeed = {
-  action: 'line_void' | 'credit_note' | 'cash_drop';
+  action: 'line_void' | 'credit_note' | 'cash_drop' | 'price_override';
   amountMinor: number;
   terminalId: string;
   token: string | null;
