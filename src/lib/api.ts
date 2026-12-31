@@ -568,6 +568,7 @@ export const api = {
       password,
       remember,
       web_cookie: !isNativeShell(),
+      ...getMazeDeviceMetadata(),
       // Staff sign-in on this device: a sign-in-only session until a staff member signs in with company ID and password.
       ...(dashboardOnly ? { dashboard_only: true } : {}),
     });
@@ -620,6 +621,7 @@ export const api = {
       remember,
       ...(dashboardOnly ? { dashboard_only: true } : {}),
       web_cookie: !isNativeShell(),
+      ...getMazeDeviceMetadata(),
     });
     if (res.token) setStoredToken(res.token);
     return res;
@@ -637,6 +639,7 @@ export const api = {
       ...payload,
       vendor_profile: payload.vendor_profile || undefined,
       web_cookie: !isNativeShell(),
+      ...getMazeDeviceMetadata(),
     });
     if (res.token) setStoredToken(res.token);
     return res;
