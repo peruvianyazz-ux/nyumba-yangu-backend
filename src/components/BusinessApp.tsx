@@ -1100,9 +1100,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const actorRole = activeCashier?.role ?? signedInRole ?? (staffToken ? 'unknown' : 'owner');
   const isRolePending = Boolean(staffToken && !activeCashier && !signedInRole);
   const isItAdmin = actorRole === 'it_admin';
-  const isReadOnlyFinanceRole = Boolean(
-    activeCashier && (activeCashier.role === 'accountant' || activeCashier.role === 'auditor')
-  );
+  const isReadOnlyFinanceRole = actorRole === 'accountant' || actorRole === 'auditor';
   const can = useCan(session.token, staffToken, Boolean(activeCashier || staffToken));
   const canSummary = can(UI_PERMISSIONS.summary);
   const canMarket = can(UI_PERMISSIONS.market);
@@ -1117,9 +1115,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     it_admin: 'itAdmin',
   };
   // First workspace this person may open; undefined while permissions are still loading.
-  const fallbackTab = (['sales', 'purchases', 'inventory', 'erp', 'summary'] as const).find((id) =>
-    can(UI_PERMISSIONS[id])
-  );
+  const fallbackTab = isReadOnlyFinanceRole
+    ? (can(UI_PERMISSIONS.erp) ? 'erp' : can(UI_PERMISSIONS.summary) ? 'summary' : undefined)
+    : (['sales', 'purchases', 'inventory', 'erp', 'summary'] as const).find((id) => can(UI_PERMISSIONS[id]));
   const isTabPermissionAllowed = (id: BizTab) => {
     if (isRolePending) return false;
     if (isItAdmin) return id === 'it_admin' && can(UI_PERMISSIONS.itAdmin);
