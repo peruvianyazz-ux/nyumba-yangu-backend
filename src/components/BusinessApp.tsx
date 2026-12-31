@@ -18540,10 +18540,17 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                       </button>
                     )}
 
-                    {can(UI_PERMISSIONS.staff) && (
+                    {(can(UI_PERMISSIONS.staff) || actorRole === 'it_admin') && (
                       <button
                         type="button"
-                        onClick={() => setStaffModalOpen(true)}
+                        onClick={() => {
+                          setStaffModalOpen(true);
+                          if (actorRole === 'it_admin') {
+                            void api.listStaff(session.token)
+                              .then((res) => setStaff(res.staff || []))
+                              .catch(() => onNotify('Could not load the staff list'));
+                          }
+                        }}
                         className="rounded-[8px] border border-[#E2E8F0] bg-[#FFFFFF] hover:border-[#0F5132] p-3.5 flex flex-col items-start justify-between gap-2 text-left transition-colors"
                       >
                         <div className="flex items-center justify-between w-full">

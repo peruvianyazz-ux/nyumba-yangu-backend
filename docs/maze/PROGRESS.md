@@ -1112,3 +1112,7 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Done: optional end date in Shop Staff; staff save accepts and validates it; sign-in and live staff tokens are refused after the last day (East Africa Time); owners have none; nobody but the owner changes their own.
 - Fixed: editing a staff member replaced the row, wiping company ID, password and lockout; a staff id from another business could overwrite that row.
 - No migration (column exists since 0095). Real D1 and phone check NOT RUN.
+
+## Company ID issuing: owner, HR, IT admin (31 Dec 2026, branch feat/it-admin-credentials)
+- Owner decision: these three may issue company IDs and passwords. IT admin cannot issue for the owner or another IT admin, and cannot add, edit or remove staff.
+- IT admin gets the Staff list (More tab) in sign-ins-only mode. Phone check NOT RUN.
