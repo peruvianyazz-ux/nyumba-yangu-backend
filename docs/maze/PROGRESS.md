@@ -1120,3 +1120,8 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - POST /api/business/approvals/grant and GET/PUT /api/business/approvals/settings. Off by default. Enforced on: lowering or deleting a sale (line_void), credit notes, safe drops. Grants: company ID and password, not self, within role limit, one use, 5 minutes, one till; audited with both ids.
 - Migration 0126 (approval_grants.amount_minor, approval_settings).
 - NOT DONE: price override in checkout, receipt cancel and no-sale (no route), blind shift-close variance, screens (A-4ui). Do not switch on until A-4ui ships: tills cannot prompt yet.
+
+## A-4ui: till approval screens (31 Dec 2026, branch feat/approval-screens)
+- Approval prompt (supervisor company ID and password) opens on a refused sale change, credit note or safe drop, then retries once. Settings for the three actions are in Shop Staff (owner, admin, manager, HR).
+- Fixed: a wrong password at company sign-in was treated as an expired session.
+- Phone check NOT RUN. Blind shift close and price override not built.

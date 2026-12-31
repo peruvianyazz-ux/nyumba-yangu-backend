@@ -1,4 +1,5 @@
 import type { AdminTaxonomyState, BrandList, BrandRequest, BusinessBrand, ProductCategory, ProductFieldData, StoreAisle, TaxonomyCategoriesResponse } from '../shared/taxonomy/types.ts';
+import { sendWithApproval } from './tillApproval.ts';
 import type { IotaAction, IotaConversation, IotaMode, IotaAdminOverview, IotaReply, IotaStatus } from '../shared/iota.ts';
 import { clearRowCopies, type RowPage, type RowPosition, type RowsMarker } from './rowSync.ts';
 import type { MallFacet } from '../shared/taxonomy/mallFacets';
@@ -258,10 +259,14 @@ export function resolveApiUrl(path: string): string {
   return `${base}${path.startsWith('/') ? path : `/${path}`}`;
 }
 
+export type TillApprovalSetting = { action: 'line_void' | 'credit_note' | 'cash_drop'; required: boolean; above_minor: number };
+
 export class ApiHttpError extends Error {
   status: number;
   code?: string;
   retryAfter?: number;
+  /** The refusal body, for a till approval that needs its action and amount. */
+  data?: Record<string, unknown>;
 
   constructor(status: number, message: string, code?: string, retryAfter?: number) {
     super(message);
@@ -422,7 +427,9 @@ async function requestJson<T>(
       typeof window !== 'undefined' &&
       path !== '/api/session' &&
       // A wrong PIN is a 401 too. It must not end the whole session (A-3ui).
-      path !== '/api/business/staff/verify-pin'
+      path !== '/api/business/staff/verify-pin' &&
+      path !== '/api/business/staff/company-login' &&
+      path !== '/api/business/approvals/grant'
     ) {
       try {
         window.dispatchEvent(
@@ -434,7 +441,9 @@ async function requestJson<T>(
         // ignore
       }
     }
-    throw new ApiHttpError(response.status, errInfo.message, errInfo.code, errInfo.retryAfter);
+    const refusal = new ApiHttpError(response.status, errInfo.message, errInfo.code, errInfo.retryAfter);
+    refusal.data = data;
+    throw refusal;
   }
   return data as T;
 }
@@ -1644,18 +1653,12 @@ export const api = {
     },
     extraHeaders?: Record<string, string>
   ) =>
-    requestJson<{
+    sendWithApproval(token, payload, (body) => requestJson<{
       skus: VendorSku[];
       sales: VendorSale[];
       pos_audit_events?: PosAuditEvent[];
       state_version?: string | null;
-    }>(
-      'POST',
-      '/api/business/sales/manage',
-      payload,
-      token,
-      extraHeaders
-    ),
+    }>('POST', '/api/business/sales/manage', body, token, extraHeaders)),
 
   openRegisterShift: (
     token: string | null,
@@ -1674,6 +1677,17 @@ export const api = {
       state_version?: string | null;
     }>('POST', '/api/business/shifts/open', payload, token),
 
+  requestTillApproval: (
+    token: string | null,
+    payload: { action: string; terminal_id: string; amount_minor: number; branch_id?: string; approver_company_id: string; approver_password: string }
+  ) => requestJson<{ approval_grant_id: string }>('POST', '/api/business/approvals/grant', payload, token),
+
+  getTillApprovalSettings: (token: string | null) =>
+    requestJson<{ settings: TillApprovalSetting[] }>('GET', '/api/business/approvals/settings', undefined, token),
+
+  saveTillApprovalSetting: (token: string | null, setting: TillApprovalSetting) =>
+    requestJson<{ settings: TillApprovalSetting[] }>('PUT', '/api/business/approvals/settings', setting, token),
+
   recordShiftMovement: (
     token: string | null,
     payload: {
@@ -1686,12 +1700,12 @@ export const api = {
       authorized_by?: string;
     }
   ) =>
-    requestJson<{
+    sendWithApproval(token, payload, (body) => requestJson<{
       ok: boolean;
       movement: ShiftCashMovement;
       shift_movements: ShiftCashMovement[];
       state_version?: string | null;
-    }>('POST', '/api/business/shifts/movement', payload, token),
+    }>('POST', '/api/business/shifts/movement', body, token)),
 
   closeRegisterShift: (
     token: string | null,
@@ -1853,7 +1867,7 @@ export const api = {
     },
     extraHeaders?: Record<string, string>
   ) =>
-    requestJson<{
+    sendWithApproval(token, payload, (body) => requestJson<{
       skus: VendorSku[];
       sales: VendorSale[];
       etims_config: EtimsVendorConfig;
@@ -1863,7 +1877,7 @@ export const api = {
       rfd_rsn_cd?: KraRefundReasonCode;
       refund_restocked?: boolean;
       state_version?: string | null;
-    }>('POST', '/api/business/etims/credit-note', payload, token, extraHeaders),
+    }>('POST', '/api/business/etims/credit-note', body, token, extraHeaders)),
 
   syncEtimsQueue: (
     token: string | null,
