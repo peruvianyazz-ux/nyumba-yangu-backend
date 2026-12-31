@@ -516,7 +516,7 @@ export const devicesSyncModule: WorkerModule = {
       const branchClause = branchId ? ' AND branch_id = ?' : '';
       const rows = await env.DB.prepare(
         `SELECT event_type, entity_type, entity_id, actor_role, created_at
-         FROM audit_events WHERE business_id = ? AND (event_type LIKE 'staff.%' OR event_type = 'device.revoked')${branchClause}
+         FROM audit_events WHERE business_id = ? AND (event_type LIKE 'staff.%' OR event_type IN ('device.registered', 'device.revoked'))${branchClause}
          ORDER BY seq DESC LIMIT 50`
       ).bind(...(branchId ? [businessId, branchId] : [businessId])).all<{
         event_type: string; entity_type: string; entity_id: string; actor_role: string | null; created_at: string;
