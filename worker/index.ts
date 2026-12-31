@@ -1597,6 +1597,17 @@ function sessionDeviceMetadata(body: Record<string, unknown>): SessionDeviceMeta
     firmware: clean('firmware', 64),
   };
 }
+function readSessionDeviceMetadata(raw: string | null): Partial<ActiveSessionInfo> {
+  if (!raw) return {};
+  try {
+    const value = JSON.parse(raw) as Record<string, unknown>;
+    const output: Partial<ActiveSessionInfo> = {};
+    for (const key of ['device_id', 'device_type', 'device_name', 'os', 'os_version', 'browser', 'browser_version', 'firmware'] as const) {
+      if (typeof value[key] === 'string' && value[key].trim()) output[key] = value[key].slice(0, 80);
+    }
+    return output;
+  } catch { return {}; }
+}
 async function createSession(
   req: Request,
   db: D1Database,
@@ -5886,12 +5897,13 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const currentDigest = await sha256Hex(token);
         const nowSec = Math.floor(Date.now() / 1000);
         const rows = await env.DB.prepare(
-          'SELECT digest, id, device_label, created, last_seen FROM sessions WHERE uid = ? AND expires > ? ORDER BY created DESC'
+          'SELECT digest, id, device_label, device_metadata_json, created, last_seen FROM sessions WHERE uid = ? AND expires > ? ORDER BY created DESC'
         )
           .bind(user.uid, nowSec)
-          .all<{ digest: string; id: string; device_label: string; created: string; last_seen: string }>();
+          .all<{ digest: string; id: string; device_label: string; device_metadata_json: string | null; created: string; last_seen: string }>();
 
         const sessions: ActiveSessionInfo[] = rows.results.map((r) => ({
+          ...readSessionDeviceMetadata(r.device_metadata_json),
           id: r.id || r.digest.slice(0, 12),
           device_label: r.device_label || 'Maze Device',
           created: r.created || '',
@@ -5918,11 +5930,12 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         await env.DB.prepare('DELETE FROM sessions WHERE digest = ? AND uid = ?').bind(target.digest, user.uid).run();
         const nowSec = Math.floor(Date.now() / 1000);
         const rows = await env.DB.prepare(
-          'SELECT digest, id, device_label, created, last_seen FROM sessions WHERE uid = ? AND expires > ? ORDER BY created DESC'
+          'SELECT digest, id, device_label, device_metadata_json, created, last_seen FROM sessions WHERE uid = ? AND expires > ? ORDER BY created DESC'
         )
           .bind(user.uid, nowSec)
-          .all<{ digest: string; id: string; device_label: string; created: string; last_seen: string }>();
+          .all<{ digest: string; id: string; device_label: string; device_metadata_json: string | null; created: string; last_seen: string }>();
         const sessions: ActiveSessionInfo[] = rows.results.map((r) => ({
+          ...readSessionDeviceMetadata(r.device_metadata_json),
           id: r.id || r.digest.slice(0, 12),
           device_label: r.device_label || 'Maze Device',
           created: r.created || '',
