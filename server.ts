@@ -82,13 +82,20 @@ function clientIp(req: Request): string {
   return req.ip || req.socket?.remoteAddress || 'unknown';
 }
 
-function deviceLabelFromReq(req: Request): string {
+type RequestDeviceMetadata = { device_id?: string; device_type?: string; device_name?: string; os?: string; os_version?: string; browser?: string; browser_version?: string; firmware?: string };
+function deviceMetadataFromBody(body: Record<string, unknown>): RequestDeviceMetadata {
+  const clean = (key: keyof RequestDeviceMetadata, max: number) => typeof body[key] === 'string' ? String(body[key]).trim().slice(0, max) : undefined;
+  const id = clean('device_id', 64);
+  return { ...(id && /^[a-f0-9-]{36}$/i.test(id) ? { device_id: id } : {}), device_type: clean('device_type', 24), device_name: clean('device_name', 80), os: clean('os', 40), os_version: clean('os_version', 32), browser: clean('browser', 40), browser_version: clean('browser_version', 32), firmware: clean('firmware', 64) };
+}
+function deviceLabelFromReq(req: Request, device?: RequestDeviceMetadata): string {
+  if (device?.device_name || device?.device_type || device?.os) return [device.device_name, device.device_type, device.os && [device.os, device.os_version].filter(Boolean).join(' ')].filter(Boolean).join(' · ').slice(0, 80);
   const ua = (req.header('user-agent') || '').toLowerCase();
-  if (ua.includes('android')) return 'Android App / Mobile';
-  if (ua.includes('windows')) return 'Windows Desktop / Browser';
-  if (ua.includes('iphone') || ua.includes('ipad')) return 'iPhone / iPad Safari';
-  if (ua.includes('macintosh')) return 'Mac Browser';
-  if (ua.includes('linux')) return 'Linux Browser';
+  if (ua.includes('android')) return 'Android · Web Browser';
+  if (ua.includes('windows')) return 'Windows · Web Browser';
+  if (ua.includes('iphone') || ua.includes('ipad')) return 'iOS · Safari';
+  if (ua.includes('macintosh')) return 'macOS · Browser';
+  if (ua.includes('linux')) return 'Linux · Browser';
   return 'Maze Web Session';
 }
 
@@ -639,7 +646,7 @@ app.post(
     const store = getStore();
     const { userKey, ipKey } = await gateRateLimit(req, store, username);
     try {
-      const result = await store.signIn(username, password, deviceLabelFromReq(req), body.dashboard_only === true);
+      const device = deviceMetadataFromBody(body);\n      const result = await store.signIn(username, password, deviceLabelFromReq(req, device), body.dashboard_only === true, device);
       await store.clearFailure(userKey);
       if (body.web_cookie !== false) {
         setSessionCookie(req, res, result.token, body.remember !== false);
@@ -661,7 +668,7 @@ app.post(
     const idToken = requireText(body, 'id_token', 8192);
     const role = body.role === 'vendor' ? 'vendor' : 'consumer';
     const store = getStore();
-    const result = await store.authenticateOrCreateFirebaseUser(
+    const device = deviceMetadataFromBody(body);\n    const result = await store.authenticateOrCreateFirebaseUser(
       {
         id_token: idToken,
         role,
@@ -741,7 +748,7 @@ app.post(
     const store = getStore();
     const user = await checkedUser(req, store, body);
     const code = requireText(body, 'code', 20);
-    const result = await store.confirmEmailCode(user, code, deviceLabelFromReq(req), body.dashboard_only === true);
+    const device = deviceMetadataFromBody(body);\n    const result = await store.confirmEmailCode(user, code, deviceLabelFromReq(req, device), body.dashboard_only === true, device);
     if (body.web_cookie !== false) {
       setSessionCookie(req, res, result.token, body.remember !== false);
     }
