@@ -1,25 +1,29 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { CANONICAL_ROLE_PERMISSIONS } from '../src/shared/orgRbac/permissions.ts';
-import { QUICK_ACTION_PERMISSIONS, UI_PERMISSIONS, canUse, type UiSurface } from '../src/shared/orgRbac/uiAccess.ts';
+import { QUICK_ACTION_PERMISSIONS, UI_PERMISSIONS, canOpenBusinessTab, canUse, type UiSurface } from '../src/shared/orgRbac/uiAccess.ts';
 
-const visible = (perms: readonly string[] | null) =>
-  (Object.keys(UI_PERMISSIONS) as UiSurface[]).filter((s) => canUse(perms, UI_PERMISSIONS[s])).sort();
+const visible = (role: string, perms: readonly string[] | null) =>
+  (Object.keys(UI_PERMISSIONS) as UiSurface[]).filter((s) =>
+    canUse(perms, UI_PERMISSIONS[s]) &&
+    (s !== 'itAdmin' || canOpenBusinessTab(role, true, 'it_admin', (key) => canUse(perms, key)))
+  ).sort();
 const ALL = (Object.keys(UI_PERMISSIONS) as UiSurface[]).sort();
 
 test('unknown or empty permissions fail closed', () => {
-  assert.deepEqual(visible(null), []);
-  assert.deepEqual(visible([]), []);
+  assert.deepEqual(visible('unknown', null), []);
+  assert.deepEqual(visible('unknown', []), []);
 });
 
 test('each role sees only its mapped primary workspaces and controls', () => {
-  assert.deepEqual(visible(CANONICAL_ROLE_PERMISSIONS.owner), ALL);
-  assert.deepEqual(visible(CANONICAL_ROLE_PERMISSIONS.manager), [
+  assert.deepEqual(visible('owner', CANONICAL_ROLE_PERMISSIONS.owner), ALL);
+  assert.deepEqual(visible('manager', CANONICAL_ROLE_PERMISSIONS.manager), [
     'b2bInbox', 'erp', 'inventory', 'market', 'purchases', 'sales', 'summary',
   ]);
-  assert.deepEqual(visible(CANONICAL_ROLE_PERMISSIONS.cashier), ['sales']);
-  assert.deepEqual(visible(CANONICAL_ROLE_PERMISSIONS.accountant), ['erp', 'purchases', 'sales', 'summary']);
-  assert.deepEqual(visible(CANONICAL_ROLE_PERMISSIONS.auditor), ['erp', 'sales', 'summary']);
+  assert.deepEqual(visible('cashier', CANONICAL_ROLE_PERMISSIONS.cashier), ['sales']);
+  assert.deepEqual(visible('accountant', CANONICAL_ROLE_PERMISSIONS.accountant), ['erp', 'purchases', 'sales', 'summary']);
+  assert.deepEqual(visible('auditor', CANONICAL_ROLE_PERMISSIONS.auditor), ['erp', 'sales', 'summary']);
+  assert.deepEqual(visible('it_admin', CANONICAL_ROLE_PERMISSIONS.it_admin), ['itAdmin']);
 });
 
 test('permission keys must match exactly', () => {

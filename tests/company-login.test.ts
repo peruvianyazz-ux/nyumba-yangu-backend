@@ -307,26 +307,37 @@ test('owner, HR and the IT admin can issue sign-ins; a manager or cashier cannot
   for (const [id, role] of [['stf_hr', 'hr_manager'], ['stf_it', 'it_admin'], ['stf_mgr', 'manager'], ['stf_cash_1', 'cashier']]) {
     seedStaff(sqlite, 'biz_a', id, role);
   }
-  const issue = (staffId: string, staffToken?: string) =>
-    call(env, 'POST', '/api/business/staff/credentials', 'tok_a_owner', { staff_id: staffId }, staffToken);
+  const issue = (staffId: string, staffToken?: string, sessionToken = 'tok_a_owner') =>
+    call(env, 'POST', '/api/business/staff/credentials', sessionToken, { staff_id: staffId }, staffToken);
   const signIn = async (staffId: string) => {
     const made = await issue(staffId);
-    const res = await call(env, 'POST', '/api/business/staff/company-login', 'tok_a_owner', {
+    assert.equal(made.status, 200, `owner can issue credentials for ${staffId}`);
+    // Company sign-in upgrades a session to staff-required. Each employee therefore needs
+    // an independent session, just as each real device/browser session does.
+    const sessionToken = `tok_session_${staffId}`;
+    const nowIso = new Date().toISOString();
+    const nowSec = Math.floor(Date.now() / 1000);
+    sqlite.prepare(
+      `INSERT INTO sessions (digest, id, uid, expires, device_label, created, last_seen)
+       VALUES (?, ?, 'biz_a', ?, 'test-staff-device', ?, ?)`
+    ).run(sha256Hex(sessionToken), `sess_${staffId}`, nowSec + 86_400, nowIso, nowIso);
+    const res = await call(env, 'POST', '/api/business/staff/company-login', sessionToken, {
       company_id: String(made.json.company_id), password: String(made.json.password),
     });
-    return String(res.json.staff_token);
+    assert.equal(res.status, 200, `company sign-in succeeds for ${staffId}`);
+    return { staffToken: String(res.json.staff_token), sessionToken };
   };
   const hr = await signIn('stf_hr');
   const it = await signIn('stf_it');
   const mgr = await signIn('stf_mgr');
   const cashier = await signIn('stf_cash_1');
 
-  assert.equal((await issue('stf_cash_1', hr)).status, 200);
-  assert.equal((await issue('stf_mgr', it)).status, 200);
-  assert.equal((await issue('stf_it', hr)).status, 403, 'only the owner handles the IT admin');
-  assert.equal((await issue('stf_it', it)).status, 403);
-  assert.equal((await issue('stf_cash_1', mgr)).status, 403);
-  assert.equal((await issue('stf_hr', cashier)).status, 403);
-  assert.equal((await call(env, 'GET', '/api/business/staff', 'tok_a_owner', undefined, it)).status, 200);
-  assert.equal((await call(env, 'POST', '/api/business/staff/save', 'tok_a_owner', { id: 'stf_cash_1', name: 'x', role: 'cashier' }, it)).status, 403);
+  assert.equal((await issue('stf_cash_1', hr.staffToken, hr.sessionToken)).status, 200);
+  assert.equal((await issue('stf_mgr', it.staffToken, it.sessionToken)).status, 200);
+  assert.equal((await issue('stf_it', hr.staffToken, hr.sessionToken)).status, 403, 'only the owner handles the IT admin');
+  assert.equal((await issue('stf_it', it.staffToken, it.sessionToken)).status, 403);
+  assert.equal((await issue('stf_cash_1', mgr.staffToken, mgr.sessionToken)).status, 403);
+  assert.equal((await issue('stf_hr', cashier.staffToken, cashier.sessionToken)).status, 403);
+  assert.equal((await call(env, 'GET', '/api/business/staff', it.sessionToken, undefined, it.staffToken)).status, 200);
+  assert.equal((await call(env, 'POST', '/api/business/staff/save', it.sessionToken, { id: 'stf_cash_1', name: 'x', role: 'cashier' }, it.staffToken)).status, 403);
 });

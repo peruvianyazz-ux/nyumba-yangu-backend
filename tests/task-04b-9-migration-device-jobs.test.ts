@@ -246,8 +246,10 @@ test('04B-9 device list, registration and heartbeat enforce the stored branch sc
     });
     assert.equal(list.status, 200);
     const devices = list.json.devices as Array<{ device_id: string; branch_id: string }>;
-    assert.deepEqual(devices.map((device) => device.device_id), ['device_a']);
-    assert.equal(devices[0]?.branch_id, 'branch_a');
+    assert.ok(devices.some((device) => device.device_id === 'device_a'));
+    assert.ok(devices.some((device) => device.device_id === 'it_admin_device'));
+    assert.ok(!devices.some((device) => device.device_id === 'device_b'), 'branch manager cannot see branch_b devices');
+    assert.ok(devices.every((device) => device.branch_id === 'branch_a'));
 
     const before = sqlite.prepare('SELECT last_seen, branch_id FROM devices WHERE business_id = ? AND device_id = ?')
       .get(businessId, 'device_b') as { last_seen: string; branch_id: string };
