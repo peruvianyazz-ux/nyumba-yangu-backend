@@ -422,7 +422,7 @@ export const devicesSyncModule: WorkerModule = {
         throw new GuardError(404, 'DEVICE_NOT_FOUND', 'Device not found for this business.');
       }
       const branchId = resolveTenantBranchId(ctx, existingDevice.branch_id);
-      requirePermission(ctx, 'sync:write', branchId);
+      requirePermission(ctx, 'devices.register', branchId);
 
       const nowIso = new Date().toISOString();
       const lastSyncAt =

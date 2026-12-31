@@ -1113,8 +1113,11 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
 
   useEffect(() => {
     if (isItAdmin && tab !== 'it_admin') setTab('it_admin');
-    else if (!isItAdmin && tab === 'it_admin' && !isRolePending) setTab(fallbackTab || 'more');
-  }, [isItAdmin, isRolePending, tab, fallbackTab]);
+    else if (!isRolePending && tab === 'it_admin' && !isItAdmin) setTab(fallbackTab || 'more');
+    else if (!isRolePending && tab !== 'it_admin' && !canOpenBusinessTab(actorRole, true, tab, (permission) => can(permission))) {
+      setTab(fallbackTab || 'more');
+    }
+  }, [actorRole, can, fallbackTab, isItAdmin, isRolePending, tab]);
 
   useEffect(() => {
     onBusinessSearchAccessChange?.(
