@@ -1101,9 +1101,9 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const actorRole = activeCashier?.role ?? signedInRole ?? (staffToken ? 'unknown' : 'owner');
   const isRolePending = Boolean(staffToken && !activeCashier && !signedInRole);
   const isItAdmin = actorRole === 'it_admin';
-  const canAccessItAdmin = isItAdmin || (actorRole === 'owner' && can(UI_PERMISSIONS.itAdmin));
   const isReadOnlyFinanceRole = actorRole === 'accountant' || actorRole === 'auditor';
   const can = useCan(session.token, staffToken, Boolean(activeCashier || staffToken));
+  const canAccessItAdmin = isItAdmin || (actorRole === 'owner' && can(UI_PERMISSIONS.itAdmin));
   const canSummary = can(UI_PERMISSIONS.summary);
   const canMarket = can(UI_PERMISSIONS.market);
   // First workspace this person may open; undefined while permissions are still loading.
