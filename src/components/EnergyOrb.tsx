@@ -89,6 +89,8 @@ export const EnergyOrb: React.FC<EnergyOrbProps> = ({
 
     let rafId = 0;
     let phase = 0.6;
+    let motionSpeed = 0.65;
+    let energy = 1;
     let lastTs = performance.now();
 
     const projected: Array<{
@@ -99,7 +101,7 @@ export const EnergyOrb: React.FC<EnergyOrbProps> = ({
       crest: number;
     }> = new Array(lattice.length);
 
-    const drawFrame = (t: number) => {
+    const drawFrame = (t: number, energyLevel: number) => {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, px, px);
 
@@ -125,23 +127,27 @@ export const EnergyOrb: React.FC<EnergyOrbProps> = ({
       ctx.arc(cx, cy, px * 0.49, 0, Math.PI * 2);
       ctx.fill();
 
-      const rotY = t * 0.38;
-      const rotX = 0.35 + Math.sin(t * 0.27) * 0.18;
+      // Three gently coupled axes create a slow, dimensional orbital drift.
+      const rotY = t * 0.31 + Math.sin(t * 0.19) * 0.16;
+      const rotX = 0.38 + Math.sin(t * 0.29) * 0.15;
+      const rotZ = Math.sin(t * 0.13) * 0.12;
       const cosY = Math.cos(rotY);
       const sinY = Math.sin(rotY);
       const cosX = Math.cos(rotX);
       const sinX = Math.sin(rotX);
-
-      const stage = activityRef.current;
-      const ampBoost = stage === 'generating' || stage === 'action' ? 1.55 : stage === 'processing' ? 1.35 : stage === 'listening' ? 1.18 : stage === 'error' ? 1.08 : hoverRef.current ? 1.12 : 1.0;
+      const cosZ = Math.cos(rotZ);
+      const sinZ = Math.sin(rotZ);
+      const ampBoost = energyLevel;
 
       for (let i = 0; i < lattice.length; i += 1) {
         const p = lattice[i];
         // Multi-harmonic spherical wave lobes matching the organic folded mesh
-        const w1 = Math.sin(p.lat * 3.0 + t * 1.35) * Math.cos(p.lon * 2.0 - t * 0.95);
-        const w2 = Math.sin(p.lon * 3.0 + t * 1.1) * Math.sin(p.lat * 2.0 + t * 0.65);
-        const w3 = Math.cos((p.lat - p.lon) * 4.0 - t * 1.5);
-        const disp = (0.145 * w1 + 0.085 * w2 + 0.045 * w3) * ampBoost;
+        const w1 = Math.sin(p.lat * 3.0 + t * 1.2) * Math.cos(p.lon * 2.0 - t * 0.82);
+        const w2 = Math.sin(p.lon * 3.0 + t * 0.94) * Math.sin(p.lat * 2.0 + t * 0.58);
+        const w3 = Math.cos((p.lat - p.lon) * 4.0 - t * 1.28);
+        const w4 = Math.sin(p.lat * 5.0 - p.lon * 2.0 + t * 0.72) * Math.cos(p.lon + t * 0.3);
+        const breathing = 0.025 * Math.sin(t * 0.72);
+        const disp = (0.125 * w1 + 0.072 * w2 + 0.038 * w3 + 0.022 * w4) * ampBoost + breathing;
         const r = baseR * (1 + disp);
 
         const x0 = r * p.sinLat * p.cosLon;
@@ -153,10 +159,12 @@ export const EnergyOrb: React.FC<EnergyOrbProps> = ({
         const z1 = x0 * sinY + z0 * cosY;
         const y2 = y0 * cosX - z1 * sinX;
         const z2 = y0 * sinX + z1 * cosX;
+        const x3 = x1 * cosZ - y2 * sinZ;
+        const y3 = x1 * sinZ + y2 * cosZ;
 
         const perspective = 1 / (1 - z2 / (px * 2.1));
-        const sx = cx + x1 * perspective;
-        const sy = cy + y2 * perspective;
+        const sx = cx + x3 * perspective;
+        const sy = cy + y3 * perspective;
 
         projected[i] = {
           sx,
@@ -194,14 +202,19 @@ export const EnergyOrb: React.FC<EnergyOrbProps> = ({
       lastTs = now;
       if (!document.hidden) {
         const stage = activityRef.current;
-        const speed = stage === 'action' ? 3.1 : stage === 'generating' ? 2.5 : stage === 'processing' ? 1.9 : stage === 'listening' ? 1.25 : stage === 'error' ? 0.55 : hoverRef.current ? 1.15 : 0.65;
-        phase += dt * speed;
-        drawFrame(phase);
+        const targetSpeed = stage === 'action' ? 2.65 : stage === 'generating' ? 2.2 : stage === 'processing' ? 1.65 : stage === 'listening' ? 1.05 : stage === 'error' ? 0.42 : hoverRef.current ? 1.0 : 0.65;
+        const targetEnergy = stage === 'action' || stage === 'generating' ? 1.48 : stage === 'processing' ? 1.3 : stage === 'listening' ? 1.16 : stage === 'error' ? 1.04 : hoverRef.current ? 1.12 : 1.0;
+        // Ease between activity states instead of snapping the animation.
+        const blend = Math.min(1, dt * 3.4);
+        motionSpeed += (targetSpeed - motionSpeed) * blend;
+        energy += (targetEnergy - energy) * blend;
+        phase += dt * motionSpeed;
+        drawFrame(phase, energy);
       }
       rafId = window.requestAnimationFrame(tick);
     };
 
-    drawFrame(phase);
+    drawFrame(phase, energy);
     if (!reduceMotion) {
       rafId = window.requestAnimationFrame(tick);
     }
