@@ -429,6 +429,8 @@ export interface VendorStaffMember {
   active: boolean;
   status?: 'active' | 'paused_by_downgrade';
   created: string;
+  /** Last working day (YYYY-MM-DD). Sign-in is refused after it. */
+  contract_end?: string | null;
   /** Incremented whenever the PIN, role or active state changes; invalidates old staff tokens. */
   credentials_version?: number;
 }

@@ -157,3 +157,6 @@ Remaining risk is regression only: the tests do not seed a second business, so t
 
 ## A-1: organisation registry (Claude)
 Added src/shared/orgRegistry (permissions, 12 core roles, 3 business sizes, duty conflicts, 21 vertical presets) with tests/org-registry.test.ts and generated docs/maze/permission-matrix.md and permissions-existing.md. No runtime, route, UI or migration change. 17 enforced keys (16 canonical plus admin.catalog) and 36 planned finer keys. Vertical role lists for 19 of 21 verticals are pending the owner (ROLE_PRESETS_INPUT.md).
+
+## SIGNUP-3 contract end date (31 Dec 2026)
+Shipped on feat/staff-contract-end. Open: decide whether HR should still be able to issue company IDs (today `staff.manage` allows it). Anyone edited before this fix may need their company ID issued again. Next: A-4 till approvals.

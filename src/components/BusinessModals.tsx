@@ -1,4 +1,5 @@
 import { MazeSelect } from './MazeSelect.tsx';
+import { contractEnded } from '../shared/staffContract.ts';
 import { SearchableSelect } from './SearchableSelect.tsx';
 import { PasswordInput } from './ui/PasswordInput.tsx';
 import { manageableRoles } from '../shared/orgRbac/assignableRoles.ts';
@@ -1293,6 +1294,7 @@ export const StaffManagerModal: React.FC<{
     name?: string;
     role?: VendorStaffRole;
     active?: boolean;
+    contract_end?: string | null;
   }) => Promise<void>;
   onLockToCashier: (member: VendorStaffMember) => void;
   onIssueCredentials?: (member: VendorStaffMember) => Promise<{ company_id: string; password: string }>;
@@ -1302,6 +1304,7 @@ export const StaffManagerModal: React.FC<{
   const [editId, setEditId] = useState('');
   const [name, setName] = useState('');
   const [role, setRole] = useState<VendorStaffRole>('cashier');
+  const [contractEnd, setContractEnd] = useState('');
   const [error, setError] = useState('');
   const [quotaError, setQuotaError] = useState(false);
   // Company sign-in credentials are shown once, then cleared from the screen.
@@ -1330,6 +1333,7 @@ export const StaffManagerModal: React.FC<{
     setEditId('');
     setName('');
     setRole('cashier');
+    setContractEnd('');
     setError('');
     setQuotaError(false);
   };
@@ -1348,6 +1352,7 @@ export const StaffManagerModal: React.FC<{
         name: name.trim(),
         role,
         active: true,
+        contract_end: role === 'owner' ? null : contractEnd || null,
       });
       resetForm();
     } catch (err) {
@@ -1496,6 +1501,7 @@ export const StaffManagerModal: React.FC<{
                           ? 'Active PIN enabled'
                           : 'Inactive'}{' '}
                         · Added {new Date(m.created).toLocaleDateString()}
+                        {m.contract_end ? ` · Contract ${contractEnded(m.contract_end) ? 'ended' : 'ends'} ${m.contract_end}` : ''}
                       </p>
                     </div>
                     <div className="flex items-center gap-1.5">
@@ -1525,6 +1531,7 @@ export const StaffManagerModal: React.FC<{
                           setEditId(m.id);
                           setName(m.name);
                           setRole(m.role);
+                          setContractEnd(m.contract_end || '');
                                               }}
                         className="px-2.5 py-1.5 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 font-medium"
                       >
@@ -1593,6 +1600,20 @@ export const StaffManagerModal: React.FC<{
                   includeEmpty={false}
                 />
               </div>
+              {role !== 'owner' && (
+                <div>
+                  <label htmlFor="staff-contract-end" className="block text-xs font-semibold text-slate-700 mb-1">
+                    Contract ends (optional)
+                  </label>
+                  <input
+                    id="staff-contract-end"
+                    type="date"
+                    value={contractEnd}
+                    onChange={(e) => setContractEnd(e.target.value)}
+                    className="w-full min-h-[44px] rounded-xl border border-slate-300 bg-white px-3 text-xs"
+                  />
+                </div>
+              )}
             </div>
             <div className="flex justify-end gap-2">
               {editId && (
