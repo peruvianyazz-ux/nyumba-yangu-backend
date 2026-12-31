@@ -156,8 +156,23 @@ test('04B-9 device list, registration and heartbeat enforce the stored branch sc
     const businessId = 'authz_devices_business';
     seedBusiness(sqlite, { uid: businessId, token: 'authz-devices-token', branches: ['branch_a', 'branch_b'] });
     seedBranchManager(sqlite, businessId, 'authz_manager_devices', 'branch_a');
+    seedTestStaff(sqlite, { businessId, staffId: 'authz_it_admin_devices', role: 'it_admin' });
     seedDevice(sqlite, businessId, 'device_a', 'branch_a');
     seedDevice(sqlite, businessId, 'device_b', 'branch_b');
+
+    const itAdminList = await requestJson(env, {
+      token: 'authz-devices-token', method: 'GET', path: '/api/v2/devices', staffId: 'authz_it_admin_devices',
+    });
+    assert.equal(itAdminList.status, 200, 'IT Admin can view the device inventory');
+    const itAdminJobs = await requestJson(env, {
+      token: 'authz-devices-token', method: 'GET', path: '/api/v2/jobs', staffId: 'authz_it_admin_devices',
+    });
+    assert.equal(itAdminJobs.status, 403, 'IT Admin cannot read broad sync jobs');
+    const itAdminRegister = await requestJson(env, {
+      token: 'authz-devices-token', method: 'POST', path: '/api/v2/devices/register', staffId: 'authz_it_admin_devices',
+      body: { business_id: businessId, branch_id: 'branch_a', device_id: 'it_admin_device' },
+    });
+    assert.equal(itAdminRegister.status, 200, 'IT Admin can register a device within business scope');
 
     const list = await requestJson(env, {
       token: 'authz-devices-token', method: 'GET', path: '/api/v2/devices', staffId: 'authz_manager_devices',

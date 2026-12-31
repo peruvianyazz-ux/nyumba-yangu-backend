@@ -43,7 +43,7 @@ export const CORE_ROLES: readonly CoreRole[] = [
     auth: 'password_plus_step_up', qualification: 'none', delegationAllowed: true,
     auditRequired: ['settings.role_assign', 'settings.backup_export', 'finance.capex_approve'] },
   { id: 'it_admin', title: 'IT & Systems Administrator', parent: 'owner', scope: 'business', legacyRole: 'manager',
-    permissions: ['devices.read', 'devices.register', 'people.credential_reset']
+    permissions: ['devices.read', 'devices.register', 'people.credential_reset'],
     restrictions: ['technical provisioning, device registration and authentication support only', 'no broad business sync writes', 'no cost prices', 'no margins', 'no ledger writes', 'no financial approvals',
       'cannot decide employment or business permissions'], approvalLimitMinor: null,
     auth: 'password_plus_step_up', qualification: 'none', delegationAllowed: false,
