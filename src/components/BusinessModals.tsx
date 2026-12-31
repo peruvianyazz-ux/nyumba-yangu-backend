@@ -1,4 +1,5 @@
 import { MazeSelect } from './MazeSelect.tsx';
+import { COMPANY_ID_PATTERN } from './business/roleSignInModel.ts';
 import { ApprovalSettings } from './business/ApprovalSettings.tsx';
 import { contractEnded } from '../shared/staffContract.ts';
 import { SearchableSelect } from './SearchableSelect.tsx';
@@ -1673,7 +1674,7 @@ export const PinSwitchModal: React.FC<{
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    if (mode === 'staff' && !/^[A-Z]{3}-[A-Z2-9]{3}$/.test(companyId.trim().toUpperCase())) {
+    if (mode === 'staff' && !COMPANY_ID_PATTERN.test(companyId.trim().toUpperCase())) {
       setError('Enter the company ID (format XXX-XXX)');
       return;
     }

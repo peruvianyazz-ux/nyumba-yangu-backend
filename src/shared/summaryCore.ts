@@ -817,21 +817,30 @@ export function analyzeSkuIntelligence(
   }
 
   const marketUnitPricesByName = new Map<string, number[]>();
+  const addMarketPrice = (key: string, price: number) => {
+    if (!key || !(price > 0)) return;
+    const samples = marketUnitPricesByName.get(key);
+    if (samples) samples.push(price);
+    else marketUnitPricesByName.set(key, [price]);
+  };
   for (const m of marketPrices) {
     const key = normalizeProductNameKey(m.product);
-    if (!key) continue;
     const qty = Math.max(1, Number(m.qty || 1));
-    const unitVal = Number(m.price || 0) / qty;
-    if (unitVal > 0) {
-      marketUnitPricesByName.set(key, [...(marketUnitPricesByName.get(key) || []), unitVal]);
-    }
+    addMarketPrice(key, Number(m.price || 0) / qty);
   }
   for (const v of vendorListings) {
-    const key = normalizeProductNameKey(v.product);
-    if (!key) continue;
-    const price = Number(v.price || 0);
-    if (price > 0) {
-      marketUnitPricesByName.set(key, [...(marketUnitPricesByName.get(key) || []), price]);
+    addMarketPrice(normalizeProductNameKey(v.product), Number(v.price || 0));
+  }
+
+  // Index normalized word prefixes once. The previous fallback scanned every market
+  // key for every SKU, making catalogue analysis quadratic after large imports.
+  const marketKeysByToken = new Map<string, Set<string>>();
+  for (const key of marketUnitPricesByName.keys()) {
+    for (const token of new Set(key.split(' ').filter((part) => part.length >= 2))) {
+      const prefix = token.slice(0, 3);
+      const keys = marketKeysByToken.get(prefix);
+      if (keys) keys.add(key);
+      else marketKeysByToken.set(prefix, new Set([key]));
     }
   }
 
@@ -848,17 +857,30 @@ export function analyzeSkuIntelligence(
       dailyVelocity > 0 ? Math.max(0, Math.round((unitsRemaining / dailyVelocity) * 10) / 10) : null;
 
     const skuKey = normalizeProductNameKey(sku.name);
-    let benchmarkSamples = marketUnitPricesByName.get(skuKey) || [];
-    if (benchmarkSamples.length === 0 && skuKey) {
-      for (const [k, vals] of marketUnitPricesByName.entries()) {
-        if (k.includes(skuKey) || skuKey.includes(k)) {
-          benchmarkSamples = [...benchmarkSamples, ...vals];
+    let benchmarkTotal = 0;
+    let benchmarkCount = 0;
+    const exactSamples = marketUnitPricesByName.get(skuKey);
+    if (exactSamples?.length) {
+      for (const price of exactSamples) {
+        benchmarkTotal += price;
+        benchmarkCount += 1;
+      }
+    } else if (skuKey) {
+      const candidates = new Set<string>();
+      for (const token of new Set(skuKey.split(' ').filter((part) => part.length >= 2))) {
+        for (const key of marketKeysByToken.get(token.slice(0, 3)) || []) candidates.add(key);
+      }
+      for (const key of candidates) {
+        if (!key.includes(skuKey) && !skuKey.includes(key)) continue;
+        for (const price of marketUnitPricesByName.get(key) || []) {
+          benchmarkTotal += price;
+          benchmarkCount += 1;
         }
       }
     }
     const marketAvgPrice =
-      benchmarkSamples.length > 0
-        ? Math.round((benchmarkSamples.reduce((a, b) => a + b, 0) / benchmarkSamples.length) * 100) / 100
+      benchmarkCount > 0
+        ? Math.round((benchmarkTotal / benchmarkCount) * 100) / 100
         : null;
 
     let pricePosition: SkuIntelligence['pricePosition'] = 'unbenchmarked';
