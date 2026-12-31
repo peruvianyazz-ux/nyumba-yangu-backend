@@ -291,7 +291,7 @@ export const devicesSyncModule: WorkerModule = {
       const businessId = resolveBusinessId(ctx, url.searchParams.get('business_id'));
       const branchScope = resolveConsolidatedOrBranchScope(ctx, url.searchParams.get('branch_id'));
       const branchId = branchScope === '__consolidated__' ? null : branchScope;
-      requirePermission(ctx, 'sync:read', branchId || undefined);
+      requirePermission(ctx, 'devices.read', branchId || undefined);
       const branchClause = branchId ? ' AND branch_id = ?' : '';
       const bindings = branchId ? [businessId, branchId] : [businessId];
 
@@ -318,7 +318,7 @@ export const devicesSyncModule: WorkerModule = {
       const body = await readJsonBody(request);
       const businessId = resolveBusinessId(ctx, body.business_id);
       const branchId = resolveBranchId(ctx, body.branch_id);
-      requirePermission(ctx, 'sync:write', branchId);
+      requirePermission(ctx, 'devices.register', branchId);
       const idempotencyKey = extractIdempotencyKey(request, body);
 
       const deviceId =
@@ -341,7 +341,7 @@ export const devicesSyncModule: WorkerModule = {
         .first<{ branch_id: string }>();
       if (existingDevice) {
         const existingBranchId = resolveTenantBranchId(ctx, existingDevice.branch_id);
-        requirePermission(ctx, 'sync:write', existingBranchId);
+        requirePermission(ctx, 'devices.register', existingBranchId);
       }
 
       const scopedIdempotencyKey = idempotencyKey ? `${branchId}:${idempotencyKey}` : null;

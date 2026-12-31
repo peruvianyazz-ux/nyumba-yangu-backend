@@ -23,6 +23,8 @@ export const CANONICAL_PERMISSION_KEYS = [
   'shifts.manage',
   'sync.read',
   'sync.write',
+  'devices.read',
+  'devices.register',
   'migration.read',
   'migration.write',
   'settings.api_credentials',
@@ -188,16 +190,19 @@ export const CANONICAL_ROLE_PERMISSIONS: Record<CanonicalRoleCode, readonly stri
     'shifts.manage',
     'sync.read',
     'sync.write',
+    'devices.read',
+    'devices.register',
   ],
-  cashier: ['sales.create', 'sales.read', 'shifts.manage', 'sync.read', 'sync.write'],
+  cashier: ['sales.create', 'sales.read', 'shifts.manage', 'sync.read', 'sync.write', 'devices.register'],
   accountant: [
     'sales.read',
     'purchases.approve',
     'ledger.post',
     'reports.view',
     'sync.read',
+    'devices.read',
   ],
-  auditor: ['sales.read', 'reports.view', 'sync.read'],
+  auditor: ['sales.read', 'reports.view', 'sync.read', 'devices.read'],
 };
 
 const PERMISSION_ALIASES: Record<string, string> = {

@@ -16,6 +16,7 @@ export const UI_PERMISSIONS = {
   card: 'settings.api_credentials',
   pos: 'settings.api_credentials',
   subscription: 'settings.subscription',
+  itAdmin: 'devices.read',
 } as const;
 
 /** Every permission a quick action needs: the workspace it opens and what it does there. */
