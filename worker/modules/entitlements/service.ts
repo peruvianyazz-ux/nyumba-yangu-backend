@@ -89,7 +89,31 @@ export interface LoadedEntitlementsCatalog {
   taxRateRules: TaxRateRuleRow[];
 }
 
-export async function loadEntitlementsCatalog(db: Env['DB']): Promise<LoadedEntitlementsCatalog> {
+const CATALOG_TTL_MS = 60_000;
+const catalogCache = new WeakMap<Env['DB'], { at: number; value: Promise<LoadedEntitlementsCatalog> }>();
+
+/** Call after changing plans, caps, add-ons, billing or tax rules. Other isolates catch up within the TTL. */
+export function forgetEntitlementsCatalog(db: Env['DB']): void {
+  catalogCache.delete(db);
+}
+
+/** Plan tables are a few hundred rows that almost never change, and most requests need them. */
+export function loadEntitlementsCatalog(db: Env['DB']): Promise<LoadedEntitlementsCatalog> {
+  const cached = catalogCache.get(db);
+  if (cached && Date.now() - cached.at < CATALOG_TTL_MS) return cached.value;
+  const value = readEntitlementsCatalog(db);
+  catalogCache.set(db, { at: Date.now(), value });
+  value.then(
+    // A failed or empty read is not worth keeping.
+    (catalog) => {
+      if (catalog.plans.length === 0 || catalog.planEntitlements.length === 0) catalogCache.delete(db);
+    },
+    () => catalogCache.delete(db)
+  );
+  return value;
+}
+
+async function readEntitlementsCatalog(db: Env['DB']): Promise<LoadedEntitlementsCatalog> {
   const [plansRes, entRes, vertRes, addonsRes, rulesRes, taxRes] = await Promise.all([
     db
       .prepare('SELECT * FROM subscription_plans WHERE active = 1 ORDER BY tier_rank ASC, effective_from DESC LIMIT 100')

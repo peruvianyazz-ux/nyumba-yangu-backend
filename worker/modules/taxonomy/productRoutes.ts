@@ -110,6 +110,8 @@ export async function mallFacets(env: Env): Promise<MallFacet[]> {
 
 /**
  * Newest public listings, narrowed by shelf before the limit so older products are still found.
+ * Newest means last published or edited: a rowid is assigned when a listing is saved, not when it sells,
+ * and reading in rowid order needs no index and stops at the limit.
  * It reads the category links directly, so moving a product needs no copy or rebuild.
  */
 export async function shelfListingRows<T>(env: Env, filter: ShelfFilter, limit: number): Promise<T[]> {
@@ -138,7 +140,7 @@ export async function shelfListingRows<T>(env: Env, filter: ShelfFilter, limit: 
     binds.push(filter.brand.trim());
   }
   const res = await env.DB.prepare(
-    `SELECT * FROM vendor_listings ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY updated DESC LIMIT ?`
+    `SELECT * FROM vendor_listings ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY rowid DESC LIMIT ?`
   )
     .bind(...binds, limit)
     .all<T>();

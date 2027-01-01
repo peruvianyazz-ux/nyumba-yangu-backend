@@ -2621,6 +2621,8 @@ async function syncTouchedVendorListingsEdge(
 
 const FTS_INSERT_SQL =
   'INSERT OR REPLACE INTO vendor_listings_fts (rowid, listing_id, product, brand, category, specs, shop_name, county, town) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)';
+const SEARCH_MATCH_CAP = 2000;
+const SEARCHED_COLUMNS = ['product', 'brand', 'category', 'specs', 'shop_name', 'county', 'town'];
 const FTS_KEYED_FLAG = 'migration:listings_fts_keyed_rowid_v1';
 const keyedFtsDbs = new WeakSet<D1Database>();
 
@@ -3071,6 +3073,9 @@ async function runExtendedTablesBootstrapLocalTest(db: D1Database): Promise<void
     'CREATE INDEX IF NOT EXISTS idx_market_prices_date ON market_prices (date DESC)',
     'CREATE INDEX IF NOT EXISTS idx_encrypted_files_user ON encrypted_files (user_id, created_at DESC)',
     'CREATE INDEX IF NOT EXISTS idx_vendor_listings_canonical_price ON vendor_listings (canonical_key, price ASC)',
+    'CREATE INDEX IF NOT EXISTS idx_vendor_listings_category_price ON vendor_listings (LOWER(category), price ASC)',
+    'CREATE INDEX IF NOT EXISTS idx_vendor_listings_county_price ON vendor_listings (LOWER(county), price ASC)',
+    'CREATE INDEX IF NOT EXISTS idx_vendor_listings_county_category_price ON vendor_listings (LOWER(county), LOWER(category), price ASC)',
     'CREATE INDEX IF NOT EXISTS idx_canonical_catalog_key ON canonical_catalog (canonical_key)',
     'CREATE INDEX IF NOT EXISTS idx_canonical_catalog_dept_price ON canonical_catalog (department, ref_price ASC)',
     'CREATE INDEX IF NOT EXISTS idx_canonical_catalog_barcode ON canonical_catalog (barcode)',
@@ -6630,11 +6635,12 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           binds.push(canonicalKey);
         }
         if (category) {
-          whereParts.push('LOWER(category) = LOWER(?)');
+          // With a canonical key, "+" keeps SQLite on that far narrower index.
+          whereParts.push(canonicalKey ? 'LOWER(+category) = LOWER(?)' : 'LOWER(category) = LOWER(?)');
           binds.push(category);
         }
         if (county) {
-          whereParts.push('LOWER(county) = LOWER(?)');
+          whereParts.push(canonicalKey ? 'LOWER(+county) = LOWER(?)' : 'LOWER(county) = LOWER(?)');
           binds.push(county);
         }
         if (town) {
@@ -6671,8 +6677,27 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           : '';
         if (ftsTokens) {
           try {
-            const ftsWhere: string[] = ['id IN (SELECT listing_id FROM vendor_listings_fts WHERE vendor_listings_fts MATCH ?)'];
-            const ftsBinds: unknown[] = [ftsTokens];
+            // A common word can match most of the marketplace, and reading every match to sort it by price
+            // costs several rows per listing. Past the cap, walk listings in price order and stop at a full page.
+            const matched = await env.DB.prepare(
+              `SELECT COUNT(*) AS n FROM (SELECT 1 FROM vendor_listings_fts WHERE vendor_listings_fts MATCH ? LIMIT ${SEARCH_MATCH_CAP + 1})`
+            )
+              .bind(ftsTokens)
+              .first<{ n: number }>();
+            const common = Number(matched?.n || 0) > SEARCH_MATCH_CAP;
+            const ftsWhere: string[] = [];
+            const ftsBinds: unknown[] = [];
+            if (common) {
+              for (const word of q.replace(/[^\w\s]/g, ' ').trim().toLowerCase().split(/\s+/).filter(Boolean)) {
+                ftsWhere.push(
+                  `(${SEARCHED_COLUMNS.map((column) => `LOWER(COALESCE(${column}, '')) LIKE ?`).join(' OR ')})`
+                );
+                ftsBinds.push(...SEARCHED_COLUMNS.map(() => `%${word}%`));
+              }
+            } else {
+              ftsWhere.push('id IN (SELECT listing_id FROM vendor_listings_fts WHERE vendor_listings_fts MATCH ?)');
+              ftsBinds.push(ftsTokens);
+            }
             if (b2bOnly) {
               ftsWhere.push(
                 "(LOWER(COALESCE(business_type, '')) LIKE '%wholesal%' OR LOWER(COALESCE(business_type, '')) LIKE '%distributor%' OR COALESCE(verified_b2b_supplier, 0) = 1)"
@@ -6683,11 +6708,11 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               ftsBinds.push(canonicalKey);
             }
             if (category) {
-              ftsWhere.push('LOWER(category) = LOWER(?)');
+              ftsWhere.push(common && !canonicalKey ? 'LOWER(category) = LOWER(?)' : 'LOWER(+category) = LOWER(?)');
               ftsBinds.push(category);
             }
             if (county) {
-              ftsWhere.push('LOWER(county) = LOWER(?)');
+              ftsWhere.push(common && !canonicalKey ? 'LOWER(county) = LOWER(?)' : 'LOWER(+county) = LOWER(?)');
               ftsBinds.push(county);
             }
             if (town) {

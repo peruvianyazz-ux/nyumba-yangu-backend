@@ -1178,3 +1178,12 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Price suggestions now update the marketplace price (the statement wrote a missing column and the error was swallowed).
 - Measured on local D1, 5,000 products, rows read before -> after: marketplace page 10,312 -> 911; first request 3,223 -> 675; first sale 5,233 -> 60; import 15,012 -> 10,012. Rows written unchanged. Production: NOT RUN.
 - Left: a browse filter that matches few listings still walks all of them; app load reads ~625, mostly plan tables.
+
+## 2027-01-01 Reads at marketplace scale (feat/scale-reads)
+
+- Migration 0131: category, county and county+category indexes on listings (+3 written rows per listing saved).
+- Storefront reads newest listings in rowid order (last published or edited; a sale no longer moves a listing up).
+- A search word matching over 2,000 listings walks the price order with LIKE instead of reading every match.
+- Plan catalogue cached 60s per isolate.
+- Measured on local D1, 80,000 listings, rows read before -> after: storefront 160,040 -> 411; search "item" 320,339 -> 2,948; county or category with no match 80,047 -> 5; repeat app load 625 -> 7.
+- Open: z-report and ERP summary load every product (~22,000 reads at 20,000 products); town and business-type filters still walk listings; a 20,000-product upload writes ~260,000 rows, over the free plan's 100,000 a day.

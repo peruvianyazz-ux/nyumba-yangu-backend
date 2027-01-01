@@ -34,3 +34,14 @@ test('the schema check does not scan sqlite_master when every table exists, and 
   sqlite.exec('DROP TABLE events');
   assert.deepEqual((await verifyExtendedSchemaReady(env.DB)).missing.filter((m) => m === 'table:events'), ['table:events']);
 });
+
+test('county and category filters are answered from indexes, not by reading every listing', () => {
+  const sqlite = new DatabaseSync(':memory:');
+  applySqliteMigrations(sqlite);
+  const browse = (where: string) =>
+    planOf(sqlite, `SELECT * FROM vendor_listings WHERE ${where} ORDER BY price ASC, updated DESC LIMIT 300`);
+  assert.match(browse("LOWER(county) = 'a'"), /idx_vendor_listings_county_price/);
+  assert.match(browse("LOWER(category) = 'a'"), /idx_vendor_listings_category_price/);
+  assert.match(browse("LOWER(category) = 'b' AND LOWER(county) = 'a'"), /idx_vendor_listings_county_category_price/);
+  assert.match(browse("canonical_key = 'k' AND LOWER(+county) = 'a'"), /idx_vendor_listings_canonical_price/);
+});
