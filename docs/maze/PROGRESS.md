@@ -1147,3 +1147,7 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Done: biz_daily (per product per day, kept by triggers) and biz_stock_levels (locations other than main/default).
 - Files: migrations/0127, 0128, tests/biz-daily-summary.test.ts.
 - Open: nothing reads either table yet. Next: move product and stock modules to biz_*. Real D1 NOT RUN.
+
+## biz_* consolidation, step 2a: warehouse product reads (1 Jan 2027, branch feat/biz-warehouse)
+- Done: stock list, reorder rules, reservations and transfers find products in the product record or biz_products, not only vendor_skus. Main/default stock is listed from the product.
+- Open: reserving or transferring out of main/default stock still checks vendor_stock_levels only; non-main levels not yet in biz_stock_levels. Both need the write paths moved together.
