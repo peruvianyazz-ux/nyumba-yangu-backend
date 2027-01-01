@@ -11137,12 +11137,14 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             return json({ error: 'You cannot remove yourself or someone at or above your own role.', code: 'ROLE_ABOVE_CLEARANCE' }, 403);
           }
           // Keep the operational identity inactive so HR and payroll history remains linked.
-          await env.DB.prepare(
-            "UPDATE shop_staff SET active = 0, status = 'inactive', credentials_version = COALESCE(credentials_version, 1) + 1 WHERE id = ? AND shop_uid = ?"
-          ).bind(id, user.uid).run();
-          await env.DB.prepare(
-            "UPDATE hr_employees SET status = 'SUSPENDED', updated_at = ? WHERE business_id = ? AND staff_id = ? AND status = 'ACTIVE'"
-          ).bind(stamp, user.uid, id).run();
+          await env.DB.batch([
+            env.DB.prepare(
+              "UPDATE shop_staff SET active = 0, status = 'inactive', credentials_version = COALESCE(credentials_version, 1) + 1 WHERE id = ? AND shop_uid = ?"
+            ).bind(id, user.uid),
+            env.DB.prepare(
+              "UPDATE hr_employees SET status = 'SUSPENDED', updated_at = ? WHERE business_id = ? AND staff_id = ? AND status = 'ACTIVE'"
+            ).bind(stamp, user.uid, id),
+          ]);
           await env.DB.prepare(
             'UPDATE role_assignments SET active = 0, updated_at = ? WHERE business_id = ? AND (subject_uid = ? OR staff_id = ?)'
           )
