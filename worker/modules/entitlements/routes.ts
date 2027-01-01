@@ -48,6 +48,7 @@ import {
   startTrialForBusiness,
   subscribeOrChangePlanForBusiness,
   suspendSubscriptionForBusiness,
+  forgetEntitlementsCatalog,
 } from './service.ts';
 
 function requireAdminRole(ctx: BusinessContext): void {
@@ -561,6 +562,7 @@ export const entitlementsModule: WorkerModule = {
         )
       );
       await runBatches(env.DB, stmts);
+      forgetEntitlementsCatalog(env.DB);
       return jsonResponse(result, 201);
     });
 
@@ -629,6 +631,7 @@ export const entitlementsModule: WorkerModule = {
           nowIso
         ),
       ]);
+      forgetEntitlementsCatalog(env.DB);
       return jsonResponse(result, 201);
     });
 
@@ -708,6 +711,7 @@ export const entitlementsModule: WorkerModule = {
           nowIso
         ),
       ]);
+      forgetEntitlementsCatalog(env.DB);
       return jsonResponse(result, 201);
     });
 
@@ -768,6 +772,7 @@ export const entitlementsModule: WorkerModule = {
           nowIso
         ),
       ]);
+      forgetEntitlementsCatalog(env.DB);
       return jsonResponse(result, 201);
     });
   },
