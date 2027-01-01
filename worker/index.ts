@@ -11414,8 +11414,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
                FROM staff_credential_invites i
                JOIN shop_staff s ON s.id = i.staff_id AND s.shop_uid = i.business_id
                WHERE i.business_id = ? AND s.company_id = ? AND s.active = 1
-               ORDER BY i.created_at DESC LIMIT 1`
-            ).bind(user.uid, companyId).first<{ id: string; token_hash: string; expires_at: number; used_at: number | null; staff_id: string }>()
+                 AND i.used_at IS NULL AND i.expires_at > ?
+               ORDER BY i.created_at DESC, i.id DESC LIMIT 1`
+            ).bind(user.uid, companyId, Math.floor(Date.now() / 1000)).first<{ id: string; token_hash: string; expires_at: number; used_at: number | null; staff_id: string }>()
           : null;
         const nowSec = Math.floor(Date.now() / 1000);
         const candidateHash = await sha256Hex(setupCode);
@@ -11589,7 +11590,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           ).bind(inviteId, ctx.business_id, member.id, tokenHash, expiresAt, nowSec),
         ]);
         if ((results[1]?.results?.length ?? 0) !== 1) {
-          await env.DB.prepare('UPDATE staff_credential_invites SET used_at = ? WHERE id = ?').bind(nowSec, inviteId).run();
+          await env.DB.prepare('UPDATE staff_credential_invites SET used_at = ? WHERE business_id = ? AND staff_id = ? AND id = ?').bind(nowSec, ctx.business_id, member.id, inviteId).run();
           return json({ error: 'Staff member changed while issuing the setup code. Retry.' }, 409);
         }
         return json({
