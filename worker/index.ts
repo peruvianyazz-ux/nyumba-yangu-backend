@@ -2429,6 +2429,45 @@ async function mutateVendorStateEdge<T>(
   throw new EdgeApiError(409, 'Store ledger is busy syncing another cashier. Please try again.');
 }
 
+/**
+ * With ROW_STORE_MOVES on, every business keeps products and sales in biz_*. One still on the single
+ * record is moved the next time its app loads. A failed move leaves the record as it was.
+ */
+async function adoptRowStore(
+  env: Env,
+  uid: string,
+  businessType: string | undefined,
+  loaded: { state: VendorStateDoc; version: string | null }
+): Promise<{ state: VendorStateDoc; version: string | null }> {
+  if (env.ROW_STORE_MOVES !== 'on' || !businessType || loaded.state.rows_store) return loaded;
+  try {
+    // A new business has no record yet; the move needs one to replace.
+    const current = loaded.version
+      ? loaded
+      : await mutateVendorStateEdge(env.DB, uid, () => ({ changed: true, result: undefined }), undefined, NO_ROWS);
+    const row = await env.DB
+      .prepare('SELECT state_mode FROM vendor_states WHERE uid = ?')
+      .bind(uid)
+      .first<{ state_mode: string | null }>();
+    if (!current.version || row?.state_mode === 'tables') return current;
+    await moveToRows(
+      {
+        db: env.DB,
+        businessId: uid,
+        state: current.state,
+        version: current.version,
+        nextVersion: nextVendorStateStamp(current.version),
+        encode: (next: VendorStateDoc) => encodeZ(next),
+      },
+      businessType
+    );
+    return await loadVendorStateWithVersion(env.DB, uid);
+  } catch (err) {
+    console.warn('Row store move failed', err);
+    return loaded;
+  }
+}
+
 async function syncTouchedVendorListingsEdge(
   db: D1Database,
   user: DbUserRow,
@@ -7404,7 +7443,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           ? await mutateVendorStateEdge(env.DB, user.uid, () => ({ changed: true, result: undefined }), undefined, NO_ROWS)
           : loaded;
         const [{ state, version }, ads, staff, policies, subPayRows] = await Promise.all([
-          current,
+          adoptRowStore(env, user.uid, businessType, await current),
           listOwnerAdsEdge(env.DB, user.uid),
           listShopStaffEdge(env.DB, user.uid),
           getPolicies(env.DB),

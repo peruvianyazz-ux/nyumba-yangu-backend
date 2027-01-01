@@ -1157,3 +1157,8 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Not done for non-rows_store businesses (they move to biz_* next). Stocktake is unchanged. Layer costing is not applied to main/default moves (product cost is used).
 - Correction: vendor_stock_levels stays as the other-location stock table. biz_stock_levels (0128) duplicates it and is unused; dropping it needs approval.
 - Found, open: etims routes JSON.parse the vendor_states payload, which fails on the compressed form.
+
+## biz_* is the default (1 Jan 2027, branch feat/biz-default)
+- Done: ROW_STORE_MOVES=on in wrangler.toml; a business still on the single record moves when its app next loads.
+- Measured on local D1, one business, 5,000 products (rows read / written): import new 10,009 / 75,008; re-import unchanged 15,010 / 4; second sale 143 / 67; first sale 5,241 / 368; edit one product 5,023 / 22; app load 625 / 0; idle poll 4 / 0.
+- Open: import writes are high (vendor_listings has 8 indexes); a product edit scans the whole FTS table; first-sale reads not traced. Production D1 NOT RUN.
