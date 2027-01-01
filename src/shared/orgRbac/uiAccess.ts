@@ -16,6 +16,7 @@ export const UI_PERMISSIONS = {
   card: 'settings.api_credentials',
   pos: 'settings.api_credentials',
   subscription: 'settings.subscription',
+  itAdmin: 'devices.read',
 } as const;
 
 /** Every permission a quick action needs: the workspace it opens and what it does there. */
@@ -49,3 +50,33 @@ export const ERP_MODULE_VIEW: Partial<Record<string, string>> = {
   fleet: 'sales.read',
   pharmacy: 'sales.read',
 };
+
+
+export type BusinessWorkspaceTab = 'purchases' | 'inventory' | 'sales' | 'market' | 'b2b_inbox' | 'summary' | 'erp' | 'more' | 'it_admin';
+
+/** Role-specific workspace gate. Navigation filtering is backed by this same content-level decision. */
+export function canOpenBusinessTab(
+  role: string,
+  roleResolved: boolean,
+  tab: BusinessWorkspaceTab,
+  hasPermission: (key: string) => boolean,
+): boolean {
+  if (!roleResolved) return false;
+  if (role === 'it_admin') return tab === 'it_admin' && hasPermission('devices.read');
+  if (tab === 'it_admin') return role === 'owner' && hasPermission('devices.read');
+  if (role === 'accountant' || role === 'auditor') {
+    return (tab === 'erp' || tab === 'summary') && hasPermission('reports.view');
+  }
+  if (tab === 'more') return true;
+  const required: Partial<Record<BusinessWorkspaceTab, string>> = {
+    sales: 'sales.read',
+    purchases: 'purchases.approve',
+    inventory: 'inventory.adjust',
+    market: 'purchases.create',
+    b2b_inbox: 'purchases.create',
+    summary: 'reports.view',
+    erp: 'reports.view',
+  };
+  const key = required[tab];
+  return !key || hasPermission(key);
+}

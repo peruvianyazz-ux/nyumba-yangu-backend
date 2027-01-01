@@ -20,8 +20,14 @@ Planned keys are not enforced by any route yet. This is a design record, not cur
 | reports.view | reports | yes | x |  | x |  |  | x | x |  |  |  | x |  |
 | staff.manage | people | yes | x |  |  |  |  |  |  |  |  |  |  |  |
 | branches.manage | settings | yes | x |  |  |  |  |  |  |  |  |  |  |  |
-| sync.read | devices | yes | x | x |  |  |  |  |  |  |  |  |  |  |
-| sync.write | devices | yes | x | x |  |  |  |  |  |  |  |  |  |  |
+| sync.read | devices | yes | x |  |  |  |  |  |  |  |  |  |  |  |
+| sync.write | devices | yes | x |  |  |  |  |  |  |  |  |  |  |  |
+| devices.read | devices | yes | x | x |  |  |  |  |  |  |  |  |  |  |
+| devices.register | devices | yes | x | x |  |  |  |  |  |  |  |  |  |  |
+| devices.revoke | devices | yes | x | x |  |  |  |  |  |  |  |  |  |  |
+| sync.diagnostics | devices | yes | x | x |  |  |  |  |  |  |  |  |  |  |
+| security.monitor | audit | yes | x | x |  |  |  |  |  |  |  |  |  |  |
+| integrations.health | settings | yes | x | x |  |  |  |  |  |  |  |  |  |  |
 | migration.read | settings | yes |  |  |  |  |  |  |  |  |  |  |  |  |
 | migration.write | settings | yes |  |  |  |  |  |  |  |  |  |  |  |  |
 | admin.catalog | settings | yes |  |  |  |  |  |  |  |  |  |  |  |  |
@@ -53,8 +59,8 @@ Planned keys are not enforced by any route yet. This is a design record, not cur
 | finance.period_close | finance | planned | x |  | x |  |  |  |  |  |  |  |  |  |
 | finance.capex_approve | approvals | planned | x |  |  |  |  |  |  |  |  |  |  |  |
 | people.roster | people | planned | x |  |  |  |  |  |  |  |  |  |  |  |
-| people.credential_reset | people | planned |  | x |  |  |  |  |  |  |  |  |  |  |
-| devices.terminal_register | devices | planned | x | x |  |  |  |  |  |  |  |  |  |  |
+| people.credential_reset | people | yes | x | x |  |  |  |  |  |  |  |  |  |  |
+| devices.terminal_register | devices | planned | x |  |  |  |  |  |  |  |  |  |  |  |
 | devices.pin_reset | devices | planned |  |  |  |  |  |  |  |  |  |  |  |  |
 | settings.api_credentials | settings | yes | x |  |  |  |  |  |  |  |  |  |  |  |
 | settings.price_master | settings | planned | x |  |  |  |  | x |  |  |  |  |  |  |
@@ -82,7 +88,7 @@ Planned keys are not enforced by any route yet. This is a design record, not cur
 | Role | Parent | Scope | Auth | Approval limit (KES minor) | Restrictions |
 |---|---|---|---|---|---|
 | owner | - | business | password_plus_step_up | unlimited | no platform administration; cannot bypass audit, separation-of-duty or licensing controls |
-| it_admin | owner | business | password_plus_step_up | - | technical provisioning and authentication support only; no cost prices; no margins; no ledger writes; no financial approvals; cannot decide employment or business permissions |
+| it_admin | owner | business | password_plus_step_up | - | technical provisioning, device registration, staff session revocation, sync queue diagnostics, security monitoring and integration configuration readiness only; no broad sync reads or writes; no finance or employment/role administration |
 | accountant | owner | business | password_plus_step_up | 5000000 | journal entries only; supplier payment is payables.settle and is not granted by default; cannot operate a till; cannot approve own transactions |
 | procurement | operations_manager | business | password | - | cannot receive goods; cannot pay suppliers; cannot match own invoices; cannot approve own purchase orders |
 | stock_controller | branch_manager | branch | password | - | no cost prices; cannot approve own write-offs; blind counts only |

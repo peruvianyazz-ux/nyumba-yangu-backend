@@ -12,6 +12,9 @@ test('every core job role and HR Manager is assignable and seeded with exactly i
   const db = new DatabaseSync(':memory:');
   applySqliteMigrations(db);
   assert.equal(ASSIGNABLE_ROLES.length, 14);
+  const itAdmin = ASSIGNABLE_ROLES.find((role) => role.id === 'it_admin');
+  assert.deepEqual(itAdmin?.permissions, ['devices.read', 'devices.register', 'devices.revoke', 'sync.diagnostics', 'security.monitor', 'integrations.health', 'people.credential_reset'], 'IT Admin receives only enforced technical operations permissions');
+  assert.ok(ASSIGNABLE_ROLES.find((role) => role.id === 'hr_manager')?.permissions?.includes('people.credential_reset'), 'HR can issue staff credentials without inheriting IT device permissions');
   assert.equal(
     db.prepare("SELECT 1 FROM role_permissions WHERE role_id = 'manager' AND permission_key = 'staff.manage'").get(),
     undefined,

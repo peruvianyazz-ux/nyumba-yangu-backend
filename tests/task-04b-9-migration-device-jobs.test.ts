@@ -156,16 +156,140 @@ test('04B-9 device list, registration and heartbeat enforce the stored branch sc
     const businessId = 'authz_devices_business';
     seedBusiness(sqlite, { uid: businessId, token: 'authz-devices-token', branches: ['branch_a', 'branch_b'] });
     seedBranchManager(sqlite, businessId, 'authz_manager_devices', 'branch_a');
+    seedTestStaff(sqlite, { businessId, staffId: 'authz_it_admin_devices', role: 'it_admin' });
+    seedTestStaff(sqlite, { businessId, staffId: 'authz_cashier_sessions', role: 'cashier' });
+    seedTestStaff(sqlite, { businessId, staffId: 'authz_accountant_devices', role: 'accountant' });
+    seedTestStaff(sqlite, { businessId, staffId: 'authz_auditor_devices', role: 'auditor' });
+    sqlite.prepare('UPDATE sessions SET staff_required = 1 WHERE digest = ?').run(sha256Hex('authz-devices-token'));
     seedDevice(sqlite, businessId, 'device_a', 'branch_a');
     seedDevice(sqlite, businessId, 'device_b', 'branch_b');
+    sqlite.prepare(
+      'UPDATE sessions SET staff_id = ?, staff_role = ?, device_metadata_json = ? WHERE digest = ?'
+    ).run(
+      'authz_it_admin_devices', 'it_admin',
+      JSON.stringify({
+        device_id: '123e4567-e89b-42d3-a456-426614174000', device_type: 'Phone',
+        device_name: 'Pixel 9', os: 'Android', os_version: '16',
+        browser: 'Chrome', browser_version: '131', firmware: '',
+      }),
+      sha256Hex('authz-devices-token')
+    );
+
+    const itAdminList = await requestJson(env, {
+      token: 'authz-devices-token', method: 'GET', path: '/api/v2/devices', staffId: 'authz_it_admin_devices',
+    });
+    assert.equal(itAdminList.status, 200, 'IT Admin can view the device inventory');
+    const accountantDevices = await requestJson(env, {
+      token: 'authz-devices-token', method: 'GET', path: '/api/v2/devices', staffId: 'authz_accountant_devices',
+    });
+    const auditorDevices = await requestJson(env, {
+      token: 'authz-devices-token', method: 'GET', path: '/api/v2/devices', staffId: 'authz_auditor_devices',
+    });
+    assert.equal(accountantDevices.status, 403, 'Accountant remains finance-only');
+    assert.equal(auditorDevices.status, 403, 'Auditor remains finance-only');
+    const itAdminJobs = await requestJson(env, {
+      token: 'authz-devices-token', method: 'GET', path: '/api/v2/jobs', staffId: 'authz_it_admin_devices',
+    });
+    assert.equal(itAdminJobs.status, 403, 'IT Admin cannot read broad sync jobs');
+    const itAdminRegister = await requestJson(env, {
+      token: 'authz-devices-token', method: 'POST', path: '/api/v2/devices/register', staffId: 'authz_it_admin_devices',
+      body: { business_id: businessId, branch_id: 'branch_a', device_id: 'it_admin_device' },
+    });
+    assert.equal(itAdminRegister.status, 200, 'IT Admin can register a device within business scope');
+
+    const syncHealth = await requestJson(env, {
+      token: 'authz-devices-token', method: 'GET', path: '/api/v2/it-admin/sync-health', staffId: 'authz_it_admin_devices',
+    });
+    assert.equal(syncHealth.status, 200, 'IT Admin can inspect aggregate sync health');
+    assert.ok(Array.isArray(syncHealth.json.queues));
+
+    const sessionNow = Math.floor(Date.now() / 1000);
+    const sessionStamp = new Date().toISOString();
+    for (const [id, role] of [['owner_session', 'owner'], ['admin_session', 'admin']]) {
+      sqlite.prepare(
+        'INSERT INTO sessions (digest, id, uid, expires, device_label, created, last_seen, staff_id, staff_role) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      ).run(createHash('sha256').update(id).digest('hex'), id, businessId, sessionNow + 3600, 'privileged-device', sessionStamp, sessionStamp, id, role);
+    }
+    const staffSessions = await requestJson(env, {
+      token: 'authz-devices-token', method: 'GET', path: '/api/v2/it-admin/staff-sessions', staffId: 'authz_it_admin_devices',
+    });
+    assert.equal(staffSessions.status, 200);
+    const firstSession = (staffSessions.json.sessions as Array<{ device_name: string; browser: string; staff_role: string }>)[0];
+    assert.equal(firstSession.device_name, 'Pixel 9');
+    assert.equal(firstSession.browser, 'Chrome');
+    assert.equal(firstSession.staff_role, 'it_admin');
+    const visibleSessionRoles = (staffSessions.json.sessions as Array<{ staff_role: string }>).map((session) => session.staff_role);
+    assert.ok(!visibleSessionRoles.includes('owner'), 'owner account sessions are not exposed');
+    assert.ok(!visibleSessionRoles.includes('admin'), 'admin account sessions are not exposed');
+
+    sqlite.prepare('UPDATE vendor_states SET payload = ? WHERE uid = ?').run(JSON.stringify({
+      etims_config: {}, etims_secrets_enc: 'SECRET_ETIMS', daraja_config: {}, daraja_secrets_enc: 'SECRET_MPESA',
+      card_ecr_config: {}, card_secrets_enc: 'SECRET_CARD',
+    }), businessId);
+    const integrations = await requestJson(env, {
+      token: 'authz-devices-token', method: 'GET', path: '/api/v2/it-admin/integrations', staffId: 'authz_it_admin_devices',
+    });
+    assert.equal(integrations.status, 200, 'IT Admin can inspect integration configuration readiness');
+    assert.deepEqual(integrations.json.integrations, { etims: 'configured', mpesa: 'configured', card: 'configured' });
+    assert.equal(JSON.stringify(integrations.json).includes('SECRET_'), false, 'integration secrets are never returned');
+
+    const revoke = await requestJson(env, {
+      token: 'authz-devices-token', method: 'POST', path: '/api/v2/devices/revoke', staffId: 'authz_it_admin_devices',
+      body: { business_id: businessId, device_id: 'it_admin_device', reason: 'test revocation' },
+    });
+    assert.equal(revoke.status, 200, 'IT Admin can revoke a device in its business scope');
+    const revokedHeartbeat = await requestJson(env, {
+      token: 'authz-devices-token', method: 'POST', path: '/api/v2/devices/heartbeat', staffId: 'authz_it_admin_devices',
+      body: { business_id: businessId, device_id: 'it_admin_device' },
+    });
+    assert.equal(revokedHeartbeat.status, 410, 'revoked devices cannot heartbeat');
+    const managerRevoke = await requestJson(env, {
+      token: 'authz-devices-token', method: 'POST', path: '/api/v2/devices/revoke', staffId: 'authz_manager_devices',
+      body: { business_id: businessId, device_id: 'device_a' },
+    });
+    assert.equal(managerRevoke.status, 403, 'branch manager cannot revoke devices');
+
+    const beforeRevokeSession = await requestJson(env, {
+      token: 'authz-devices-token', method: 'POST', path: '/api/v2/devices/heartbeat', staffId: 'authz_cashier_sessions',
+      body: { business_id: businessId, device_id: 'device_a' },
+    });
+    assert.equal(beforeRevokeSession.status, 200, 'cashier staff token is valid before revocation');
+    const revokeSessions = await requestJson(env, {
+      token: 'authz-devices-token', method: 'POST', path: '/api/business/staff/sessions/revoke', staffId: 'authz_it_admin_devices',
+      body: { staff_id: 'authz_cashier_sessions' },
+    });
+    assert.equal(revokeSessions.status, 200, 'IT Admin can revoke sessions for eligible staff');
+    assert.equal(revokeSessions.json.sessions_revoked, true);
+    const afterRevokeSession = await requestJson(env, {
+      token: 'authz-devices-token', method: 'POST', path: '/api/v2/devices/heartbeat', staffId: 'authz_cashier_sessions',
+      body: { business_id: businessId, device_id: 'device_a' },
+    });
+    assert.notEqual(afterRevokeSession.status, 200, 'revoked staff tokens are rejected immediately');
+
+    const securityEvents = await requestJson(env, {
+      token: 'authz-devices-token', method: 'GET', path: '/api/v2/it-admin/security-events', staffId: 'authz_it_admin_devices',
+    });
+    assert.equal(securityEvents.status, 200, 'IT Admin can view scoped security events');
+    const eventTypes = (securityEvents.json.events as Array<{ event_type: string }>).map((event) => event.event_type);
+    assert.ok(eventTypes.includes('device.registered'));
+    assert.ok(eventTypes.includes('device.revoked'));
+    assert.ok(eventTypes.includes('staff.sessions.revoked'));
+
+    const staffList = await requestJson(env, {
+      token: 'authz-devices-token', method: 'GET', path: '/api/business/staff', staffId: 'authz_it_admin_devices',
+    });
+    assert.equal(staffList.status, 200);
+    assert.ok((staffList.json.staff as Array<{ failed_attempts?: number }>).every((staff) => typeof staff.failed_attempts === 'number'));
 
     const list = await requestJson(env, {
       token: 'authz-devices-token', method: 'GET', path: '/api/v2/devices', staffId: 'authz_manager_devices',
     });
     assert.equal(list.status, 200);
     const devices = list.json.devices as Array<{ device_id: string; branch_id: string }>;
-    assert.deepEqual(devices.map((device) => device.device_id), ['device_a']);
-    assert.equal(devices[0]?.branch_id, 'branch_a');
+    assert.ok(devices.some((device) => device.device_id === 'device_a'));
+    assert.ok(devices.some((device) => device.device_id === 'it_admin_device'));
+    assert.ok(!devices.some((device) => device.device_id === 'device_b'), 'branch manager cannot see branch_b devices');
+    assert.ok(devices.every((device) => device.branch_id === 'branch_a'));
 
     const before = sqlite.prepare('SELECT last_seen, branch_id FROM devices WHERE business_id = ? AND device_id = ?')
       .get(businessId, 'device_b') as { last_seen: string; branch_id: string };

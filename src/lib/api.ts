@@ -3098,8 +3098,32 @@ export const api = {
         platform: string;
         last_seen: string;
         last_sync_at: string | null;
+        revoked_at: string | null;
       }>;
     }>('GET', '/api/v2/devices', undefined, token),
+
+  revokePosDevice: (token: string | null, payload: { device_id: string; reason?: string }) =>
+    requestJson<{ ok: boolean; device_id: string; revoked_at?: string; already_revoked?: boolean }>('POST', '/api/v2/devices/revoke', payload, token),
+
+  getItAdminSyncHealth: (token: string | null) =>
+    requestJson<{ ok: boolean; queues: Array<{ branch_id: string; status: string; count: number; latest_update: string | null }> }>('GET', '/api/v2/it-admin/sync-health', undefined, token),
+
+  getItAdminSecurityEvents: (token: string | null) =>
+    requestJson<{ ok: boolean; events: Array<{ event_type: string; entity_type: string; entity_id: string; actor_role: string | null; created_at: string }> }>('GET', '/api/v2/it-admin/security-events', undefined, token),
+
+  getItAdminStaffSessions: (token: string | null) =>
+    requestJson<{ ok: boolean; sessions: Array<{
+      session_id: string; staff_id: string; staff_name: string; staff_role: string; device_label: string;
+      device_id: string | null; device_type: string | null; device_name: string | null; os: string | null;
+      os_version: string | null; browser: string | null; browser_version: string | null; firmware: string | null;
+      created: string; last_seen: string; expires: number;
+    }> }>('GET', '/api/v2/it-admin/staff-sessions', undefined, token),
+
+  getItAdminIntegrations: (token: string | null) =>
+    requestJson<{ ok: boolean; integrations: { etims: string; mpesa: string; card: string } }>('GET', '/api/v2/it-admin/integrations', undefined, token),
+
+  revokeStaffSessions: (token: string | null, staffId: string) =>
+    requestJson<{ ok: boolean; staff_id: string; sessions_revoked: boolean; credentials_version: number }>('POST', '/api/business/staff/sessions/revoke', { staff_id: staffId }, token),
 
   getAccountingCoaDetails: (token: string | null) =>
     requestJson<{

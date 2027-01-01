@@ -406,9 +406,10 @@ import { VISUAL_BANNERS } from '../lib/visualAssets.ts';
 import { clearStaffToken, setStaffToken, STAFF_TOKEN_INVALID_EVENT, loadStaffToken } from '../lib/staffSession.ts';
 import { useCan } from '../hooks/useCan.ts';
 import { Allow, PermissionContext } from './Allow.tsx';
-import { QUICK_ACTION_PERMISSIONS, UI_PERMISSIONS } from '../shared/orgRbac/uiAccess.ts';
+import { QUICK_ACTION_PERMISSIONS, UI_PERMISSIONS, canOpenBusinessTab } from '../shared/orgRbac/uiAccess.ts';
+import { ItAdminWorkspace } from './ItAdminWorkspace.tsx';
 
-type BizTab = 'purchases' | 'inventory' | 'sales' | 'market' | 'b2b_inbox' | 'summary' | 'erp' | 'more';
+type BizTab = 'purchases' | 'inventory' | 'sales' | 'market' | 'b2b_inbox' | 'summary' | 'erp' | 'more' | 'it_admin';
 
 interface BusinessAppProps {
   session: SessionInfo;
@@ -1095,32 +1096,30 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const [categoryRowId, setCategoryRowId] = useState<string | null>(null);
   const [tillCategory, setTillCategory] = useState('');
   const { branding, role: signedInRole, reload: reloadBranding } = useCompanyBranding(session.token, activeCashier?.id ?? '');
-  const actorRole = activeCashier?.role ?? signedInRole ?? 'owner';
-  const isReadOnlyFinanceRole = Boolean(
-    activeCashier && (activeCashier.role === 'accountant' || activeCashier.role === 'auditor')
-  );
-  // Keyed on the staff token: managers and other roles sign in without becoming the "active cashier".
+  // Resolve the verified staff role before exposing any role-specific workspace. Unknown is deny-by-default.
   const staffToken = loadStaffToken(session.uid);
+  const actorRole = activeCashier?.role ?? signedInRole ?? (staffToken ? 'unknown' : 'owner');
+  const isRolePending = Boolean(staffToken && !activeCashier && !signedInRole);
+  const isItAdmin = actorRole === 'it_admin';
+  const isReadOnlyFinanceRole = actorRole === 'accountant' || actorRole === 'auditor';
   const can = useCan(session.token, staffToken, Boolean(activeCashier || staffToken));
+  const canAccessItAdmin = isItAdmin || (actorRole === 'owner' && can(UI_PERMISSIONS.itAdmin));
   const canSummary = can(UI_PERMISSIONS.summary);
   const canMarket = can(UI_PERMISSIONS.market);
-  const TAB_PERMISSION: Partial<Record<BizTab, keyof typeof UI_PERMISSIONS>> = {
-    sales: 'sales',
-    purchases: 'purchases',
-    inventory: 'inventory',
-    market: 'market',
-    b2b_inbox: 'b2bInbox',
-    summary: 'summary',
-    erp: 'erp',
-  };
   // First workspace this person may open; undefined while permissions are still loading.
-  const fallbackTab = (['sales', 'purchases', 'inventory', 'erp', 'summary'] as const).find((id) =>
-    can(UI_PERMISSIONS[id])
-  );
-  const isTabPermissionAllowed = (id: BizTab) => {
-    const permission = TAB_PERMISSION[id];
-    return !permission || can(UI_PERMISSIONS[permission]);
-  };
+  const fallbackTab = isReadOnlyFinanceRole
+    ? (can(UI_PERMISSIONS.erp) ? 'erp' : can(UI_PERMISSIONS.summary) ? 'summary' : undefined)
+    : (['sales', 'purchases', 'inventory', 'erp', 'summary'] as const).find((id) => can(UI_PERMISSIONS[id]));
+  const isTabPermissionAllowed = (id: BizTab) =>
+    canOpenBusinessTab(actorRole, !isRolePending, id, (permission) => can(permission));
+
+  useEffect(() => {
+    if (isItAdmin && tab !== 'it_admin') setTab('it_admin');
+    else if (!isRolePending && tab === 'it_admin' && !canAccessItAdmin) setTab(fallbackTab || 'more');
+    else if (!isRolePending && tab !== 'it_admin' && !canOpenBusinessTab(actorRole, true, tab, (permission) => can(permission))) {
+      setTab(fallbackTab || 'more');
+    }
+  }, [actorRole, can, canAccessItAdmin, fallbackTab, isItAdmin, isRolePending, tab]);
 
   useEffect(() => {
     onBusinessSearchAccessChange?.(
@@ -7871,12 +7870,14 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     label: string;
     icon: React.ReactNode;
     badge?: number;
-  }> = isReadOnlyFinanceRole
-    ? [
-        { id: 'erp', label: 'Accounting & ERP', icon: <Landmark className="w-4 h-4" /> },
-        { id: 'summary', label: 'Summary', icon: <BarChart3 className="w-4 h-4" /> },
-      ]
-    : [
+  }> = isItAdmin
+    ? [{ id: 'it_admin', label: 'IT & Systems', icon: <ShieldCheck className="w-4 h-4" /> }]
+    : isReadOnlyFinanceRole
+      ? [
+          { id: 'erp', label: 'Accounting & ERP', icon: <Landmark className="w-4 h-4" /> },
+          { id: 'summary', label: 'Summary', icon: <BarChart3 className="w-4 h-4" /> },
+        ]
+      : [
         { id: 'purchases', label: navLabels.purchases, icon: <Receipt className="w-4 h-4" /> },
         { id: 'inventory', label: navLabels.inventory, icon: <Package className="w-4 h-4" /> },
         { id: 'sales', label: navLabels.sales, icon: <ShoppingBag className="w-4 h-4" /> },
@@ -7895,19 +7896,27 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         { id: 'erp', label: 'ERP', icon: <Landmark className="w-4 h-4" /> },
         { id: 'more', label: 'More', icon: <LayoutGrid className="w-4 h-4" /> },
       ];
+  if (!isItAdmin && actorRole === 'owner' && can(UI_PERMISSIONS.itAdmin)) {
+    ALL_DESKTOP_NAV_ITEMS.push({ id: 'it_admin', label: 'IT & Systems', icon: <ShieldCheck className="w-4 h-4" /> });
+  }
 
-  const ALL_MOBILE_NAV_ITEMS: Array<{ id: BizTab; label: string; icon: React.ReactNode }> = isReadOnlyFinanceRole
-    ? [
-        { id: 'erp', label: 'ERP', icon: <Landmark className="w-4 h-4" /> },
-        { id: 'summary', label: 'Summary', icon: <BarChart3 className="w-4 h-4" /> },
-      ]
-    : [
+  const ALL_MOBILE_NAV_ITEMS: Array<{ id: BizTab; label: string; icon: React.ReactNode }> = isItAdmin
+    ? [{ id: 'it_admin', label: 'IT', icon: <ShieldCheck className="w-4 h-4" /> }]
+    : isReadOnlyFinanceRole
+      ? [
+          { id: 'erp', label: 'ERP', icon: <Landmark className="w-4 h-4" /> },
+          { id: 'summary', label: 'Summary', icon: <BarChart3 className="w-4 h-4" /> },
+        ]
+      : [
         { id: 'purchases', label: navLabels.purchases, icon: <Receipt className="w-4 h-4" /> },
         { id: 'inventory', label: navLabels.inventory, icon: <Package className="w-4 h-4" /> },
         { id: 'sales', label: navLabels.sales, icon: <ShoppingBag className="w-4 h-4" /> },
         { id: 'erp', label: 'ERP', icon: <Landmark className="w-4 h-4" /> },
         { id: 'more', label: 'More', icon: <LayoutGrid className="w-4 h-4" /> },
       ];
+  if (!isItAdmin && actorRole === 'owner' && can(UI_PERMISSIONS.itAdmin)) {
+    ALL_MOBILE_NAV_ITEMS.push({ id: 'it_admin', label: 'IT', icon: <ShieldCheck className="w-4 h-4" /> });
+  }
 
   const isNavAllowed = (id: BizTab) => isTabPermissionAllowed(id);
   const DESKTOP_NAV_ITEMS = ALL_DESKTOP_NAV_ITEMS.filter((item) => isNavAllowed(item.id));
@@ -7930,6 +7939,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       style={brandCssVars(branding?.colors ?? []) as React.CSSProperties}
       className="company-dashboard-shell min-h-screen warm-bento-canvas text-[#111827] flex flex-col pb-[calc(5.75rem+env(safe-area-inset-bottom,0px))] lg:pb-8"
     >
+      {isRolePending && <div className="mx-auto mt-6 w-full max-w-xl rounded-xl border border-slate-200 bg-white p-5 text-sm text-slate-600" role="status">Verifying your staff role and permissions…</div>}
       {/* Top Bar: Crisp 3-Zone Floating Navigation */}
       <FloatingNav barClassName="maze-header-shell maze-glass" spacerClassName="h-[70px]">
         <div className={`maze-header-inner ${desktopNavOwnRow ? 'maze-header-stacked' : ''}`}>
@@ -8892,7 +8902,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
               )}
 
             {/* PURCHASES / RECEIVE STOCK VERIFICATION / RESTOCK & EXPENSE LEDGER */}
-            {tab === 'purchases' && !isCashierLocked && (
+            {tab === 'purchases' && isTabPermissionAllowed('purchases') && !isCashierLocked && (
               <div id="purchases-workspace-section" className="space-y-5">
                 {/* Sub-Tab Bar inside Purchases */}
                 <div className="bento-glass p-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -10996,20 +11006,6 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           </tbody>
                         </table>
                       </div>
-                      {filteredSkus.length > visibleSkus.length && (
-                        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--maze-border)] pt-3 text-sm">
-                          <span className="text-[var(--maze-text-muted)]">
-                            Showing {visibleSkus.length.toLocaleString()} of {filteredSkus.length.toLocaleString()} products
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => setSkuDisplayLimit((current) => Math.min(current + 100, filteredSkus.length))}
-                            className="min-h-10 rounded-lg border border-[var(--maze-border)] px-4 font-semibold text-[var(--maze-text)] hover:bg-[var(--maze-surface-muted)]"
-                          >
-                            Load 100 more
-                          </button>
-                        </div>
-                      )}
                     </>
                   )}
                 </section>
@@ -11018,7 +11014,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
             )}
 
             {/* INVENTORY & BULK SKU EDITOR */}
-            {tab === 'inventory' && !isCashierLocked && (
+            {tab === 'inventory' && isTabPermissionAllowed('inventory') && !isCashierLocked && (
               <div id="inventory-workspace-section" className="space-y-4">
                 {/* Flat 1px-Divided KPI Summary Strip */}
                 <div className="bg-[#FFFFFF] border border-[#E5E7EB] rounded-[8px] grid grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[#E5E7EB]">
@@ -12937,6 +12933,20 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           </tbody>
                         </table>
                       </div>
+                      {filteredSkus.length > visibleSkus.length && (
+                        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--maze-border)] pt-3 text-sm">
+                          <span className="text-[var(--maze-text-muted)]">
+                            Showing {visibleSkus.length.toLocaleString()} of {filteredSkus.length.toLocaleString()} products
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setSkuDisplayLimit((current) => Math.min(current + 100, filteredSkus.length))}
+                            className="min-h-10 rounded-lg border border-[var(--maze-border)] px-4 font-semibold text-[var(--maze-text)] hover:bg-[var(--maze-surface-muted)]"
+                          >
+                            Load 100 more
+                          </button>
+                        </div>
+                      )}
                     </>
                   )}
                 </section>
@@ -12944,7 +12954,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
             )}
 
             {/* PHONE-FIRST QUICK POS COUNTER & SALES LEDGER */}
-            {tab === 'sales' && (
+            {tab === 'sales' && isTabPermissionAllowed('sales') && (
               <div id="pos-checkout-section" className="space-y-5">
                 {isCashierLocked && (
                   <div className="bg-[#ECF9F0] border border-[#BCE6C6] rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-2">
@@ -15885,7 +15895,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
             )}
 
             {/* VERIFIED SUPPLIERS & WHOLESALERS DIRECTORY (STRICT B2B) & M-PESA EXPRESS ADS */}
-            {tab === 'market' && !isCashierLocked && (
+            {tab === 'market' && isTabPermissionAllowed('market') && !isCashierLocked && (
               <div className="space-y-5">
                 <SponsoredAdBanner
                   ads={b2bSponsoredAds}
@@ -16575,7 +16585,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
             )}
 
             {/* WHOLESALER INCOMING B2B RESTOCK ORDERS INBOX (DIRECT ZERO-CUSTODY) */}
-            {tab === 'b2b_inbox' && !isCashierLocked && (
+            {tab === 'b2b_inbox' && isTabPermissionAllowed('b2b_inbox') && !isCashierLocked && (
               <div id="b2b-inbox-section" className="space-y-5">
                 <section className="bento-glass p-5 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
@@ -16928,7 +16938,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
             )}
 
             {/* SUMMARY (DUAL: BUSINESS P&L + SHIFT PAYMENTS vs HOUSEHOLD SUMMARY) */}
-            {tab === 'summary' && !isCashierLocked && (
+            {tab === 'summary' && isTabPermissionAllowed('summary') && !isCashierLocked && (
               <div className="space-y-5">
                 <div className="flex flex-wrap items-center justify-between gap-3 bento-glass p-4">
                   {IS_UNIFIED_FLAVOR ? (
@@ -18283,8 +18293,23 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
               </div>
             )}
 
+            {tab === 'it_admin' && canAccessItAdmin && isTabPermissionAllowed('it_admin') && (
+              <ItAdminWorkspace
+                token={session.token}
+                businessName={profile.shop_name || session.username}
+                online={isOnline}
+                onNotify={onNotify}
+                onOpenStaff={() => {
+                  setStaffModalOpen(true);
+                  void api.listStaff(session.token)
+                    .then((res) => setStaff(res.staff || []))
+                    .catch(() => onNotify('Could not load the staff list', 'err'));
+                }}
+              />
+            )}
+
             {/* ACCOUNTING, IFRS DOUBLE-ENTRY ERP, KRA TAX JAR & AFFILIATE STOREFRONT */}
-            {tab === 'erp' && !isCashierLocked && can(UI_PERMISSIONS.staff) && (
+            {tab === 'erp' && isTabPermissionAllowed('erp') && !isCashierLocked && can(UI_PERMISSIONS.staff) && (
               <StaffRolesCard
                 staff={staff}
                 actorRole={actorRole}
@@ -18293,7 +18318,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
               />
             )}
 
-            {tab === 'erp' && !isCashierLocked && (
+            {tab === 'erp' && isTabPermissionAllowed('erp') && !isCashierLocked && (
               <BusinessErpPanel
                 sessionToken={session.token}
                 businessUid={session.uid}
@@ -18367,7 +18392,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
             )}
 
             {/* "MORE" SETTINGS HUB (Crisp, Decluttered, 2-Column Mobile Grid) */}
-            {tab === 'more' && !isCashierLocked && (
+            {tab === 'more' && isTabPermissionAllowed('more') && !isCashierLocked && (
               <div id="more-hub-section" className="max-w-5xl w-full mx-auto space-y-4 sm:space-y-5">
                 {/* Public business page editor. Hidden while a cashier holds the counter; the server enforces staff.manage on every save. */}
                 {!activeCashier && (actorRole === 'owner' || actorRole === 'admin') && (
