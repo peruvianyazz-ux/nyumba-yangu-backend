@@ -1411,6 +1411,26 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
   });
   assert.equal(empBRes.status, 201);
 
+  const empBUpdate = await reqJson(env, {
+    method: 'POST',
+    path: '/api/v2/payroll/employees',
+    token: tokB,
+    idempotencyKey: 'emp-b-update-preserve-hr-fields',
+    body: {
+      id: 'emp_b_1',
+      branch_id: 'main',
+      staff_id: 'stf_b_mgr',
+      employee_code: 'EB01',
+      full_name: 'Beta Employee Updated',
+    },
+  });
+  assert.equal(empBUpdate.status, 201);
+  const preservedEmployee = sqlite.prepare(
+    'SELECT national_id, department FROM hr_employees WHERE business_id = ? AND id = ?'
+  ).get(bizB, 'emp_b_1') as { national_id: string | null; department: string };
+  assert.equal(preservedEmployee.national_id, '12345678');
+  assert.equal(preservedEmployee.department, 'Ops');
+
   const duplicateStaffIdentity = await reqJson(env, {
     method: 'POST',
     path: '/api/v2/payroll/employees',
