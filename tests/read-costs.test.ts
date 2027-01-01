@@ -1,0 +1,36 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { applySqliteMigrations } from './helpers/sqliteMigrations.ts';
+import { createTwoBusinessEnv } from './helpers/twoBusiness.ts';
+import { verifyExtendedSchemaReady } from '../worker/modules/_shared/schemaReadiness.ts';
+
+const planOf = (sqlite: DatabaseSync, sql: string) =>
+  (sqlite.prepare(`EXPLAIN QUERY PLAN ${sql}`).all() as { detail: string }[]).map((r) => r.detail).join(' | ');
+
+test('marketplace browsing walks the price index instead of sorting every listing', () => {
+  const sqlite = new DatabaseSync(':memory:');
+  applySqliteMigrations(sqlite);
+  assert.match(
+    planOf(sqlite, 'SELECT * FROM vendor_listings ORDER BY price ASC, updated DESC LIMIT 300'),
+    /USING INDEX idx_vendor_listings_price/
+  );
+  // The partial index still serves canonical lookups.
+  assert.match(planOf(sqlite, "SELECT * FROM vendor_listings WHERE canonical_id = 'x'"), /idx_vendor_listings_canonical_type/);
+});
+
+test('the schema check does not scan sqlite_master when every table exists, and still reports a missing one', async () => {
+  const { sqlite, env } = createTwoBusinessEnv();
+  const queries: string[] = [];
+  const prepare = env.DB.prepare.bind(env.DB);
+  env.DB.prepare = ((sql: string) => {
+    queries.push(sql);
+    return prepare(sql);
+  }) as typeof env.DB.prepare;
+
+  assert.deepEqual((await verifyExtendedSchemaReady(env.DB)).missing, []);
+  assert.equal(queries.filter((q) => /sqlite_master/.test(q)).length, 0);
+
+  sqlite.exec('DROP TABLE events');
+  assert.deepEqual((await verifyExtendedSchemaReady(env.DB)).missing.filter((m) => m === 'table:events'), ['table:events']);
+});

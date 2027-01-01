@@ -262,6 +262,20 @@ async function readExistingTableSet(
   db: Env['DB'],
   tableNames: readonly string[]
 ): Promise<Set<string>> {
+  // sqlite_master has no index, so asking it for names reads every table and index in the database.
+  // pragma_table_info looks each name up directly. The scan stays as a fallback where it is unavailable.
+  try {
+    const probed = await db
+      .prepare(
+        'SELECT j.value AS name FROM json_each(?) AS j WHERE EXISTS (SELECT 1 FROM pragma_table_info(j.value))'
+      )
+      .bind(JSON.stringify(tableNames))
+      .all<{ name: string }>();
+    const found = new Set((probed.results || []).map((row) => String(row?.name || '')).filter(Boolean));
+    if (found.size === tableNames.length) return found;
+  } catch {
+    // fall through
+  }
   const placeholders = tableNames.map(() => '?').join(', ');
   const res = await db
     .prepare(
@@ -288,15 +302,39 @@ async function readTableColumnsSet(db: Env['DB'], tableName: string): Promise<Se
   return set;
 }
 
+const JOBS_CONSTRAINT_FLAG = 'schema:jobs_partner_image_sync';
+
+/** Reading a table's definition scans sqlite_master, and a constraint once applied stays, so remember it. */
+async function hasJobsImageSyncConstraint(db: Env['DB']): Promise<boolean> {
+  try {
+    const flag = await execPreparedFirst<{ v: string }>(
+      db.prepare(`SELECT v FROM kv_store WHERE k = '${JOBS_CONSTRAINT_FLAG}'`)
+    );
+    if (flag?.v === '1') return true;
+  } catch {
+    // kv_store may not exist yet
+  }
+  const row = await execPreparedFirst<{ sql: string | null }>(
+    db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'jobs' LIMIT 1")
+  );
+  const ready = Boolean(row?.sql?.includes('partner_image_sync'));
+  if (ready) {
+    try {
+      await db.prepare(`INSERT OR REPLACE INTO kv_store (k, v) VALUES ('${JOBS_CONSTRAINT_FLAG}', '1')`).run();
+    } catch {
+      // only a cache
+    }
+  }
+  return ready;
+}
+
 export async function verifyV2SchemaReady(
   db: Env['DB']
 ): Promise<{ ready: boolean; missing: string[] }> {
   const missing: string[] = [];
-  const [presentTables, jobsRow, ...columnSets] = await Promise.all([
+  const [presentTables, jobsReady, ...columnSets] = await Promise.all([
     readExistingTableSet(db, V2_SENTINEL_TABLES),
-    execPreparedFirst<{ sql: string | null }>(
-      db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'jobs' LIMIT 1")
-    ),
+    hasJobsImageSyncConstraint(db),
     ...V2_SENTINEL_COLUMNS.map((spec) => readTableColumnsSet(db, spec.table)),
   ]);
 
@@ -306,7 +344,7 @@ export async function verifyV2SchemaReady(
     }
   }
 
-  if (!jobsRow?.sql || !jobsRow.sql.includes('partner_image_sync')) {
+  if (!jobsReady) {
     missing.push('table_constraint:jobs.partner_image_sync');
   }
 

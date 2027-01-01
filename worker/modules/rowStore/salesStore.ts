@@ -116,12 +116,19 @@ export async function readSaleContext(db: Db, businessId: string, lookup: SaleLo
   if (fromSales) sources.push({ sql: `SELECT json_extract(doc, '$.sku_id') FROM (${saleSql})`, args: saleArgs });
   const wantsProducts = sources.length > 0;
   if (wantsProducts) {
+    // Ids alone (every import) join straight to the primary key: 2 rows read per product instead of 3.
     statements.push(
-      db
-        .prepare(
-          `SELECT id, sku_code, stock, rev, doc FROM biz_products WHERE business_id = ? AND id IN (${sources.map((source) => source.sql).join(' UNION ')})`
-        )
-        .bind(businessId, ...sources.flatMap((source) => source.args))
+      sources.length === 1 && lookup.productIds.length
+        ? db
+            .prepare(
+              'SELECT p.id, p.sku_code, p.stock, p.rev, p.doc FROM json_each(?) AS e CROSS JOIN biz_products AS p ON p.id = e.value WHERE p.business_id = ?'
+            )
+            .bind(sources[0].args[0], businessId)
+        : db
+            .prepare(
+              `SELECT id, sku_code, stock, rev, doc FROM biz_products WHERE business_id = ? AND id IN (${sources.map((source) => source.sql).join(' UNION ')})`
+            )
+            .bind(businessId, ...sources.flatMap((source) => source.args))
     );
   }
   if (branches.length > 0) statements.push(db.prepare(saleSql).bind(...saleArgs));
