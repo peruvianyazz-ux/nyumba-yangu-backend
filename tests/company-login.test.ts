@@ -127,7 +127,7 @@ function seedBusiness(sqlite: DatabaseSync, uid: string, token: string) {
 function seedDeviceSession(sqlite: DatabaseSync, uid: string, token: string, sessionId: string) {
   const nowIso = new Date().toISOString();
   const nowSec = Math.floor(Date.now() / 1000);
-  sqlite.prepare(`INSERT INTO sessions (digest, id, uid, expires, device_label, created, last_seen) VALUES (?, ?, ?, ?, 'test-device', ?, ?)`)
+  sqlite.prepare(`INSERT INTO sessions (digest, id, uid, expires, device_label, created, last_seen, scope, staff_required) VALUES (?, ?, ?, ?, 'test-device', ?, ?, 'signin', 0)`)
     .run(sha256Hex(token), sessionId, uid, nowSec + 86_400, nowIso, nowIso);
 }
 
@@ -411,7 +411,8 @@ test('owner, HR and the IT admin can issue sign-ins; a manager or cashier cannot
 
   assert.equal((await issue('stf_cash_1', 'tok_hr_device', hr)).status, 200);
   assert.equal((await issue('stf_mgr', 'tok_it_device', it)).status, 200);
-  assert.equal((await issue('stf_it', 'tok_hr_device', hr)).status, 403, 'only the owner handles the IT admin');
+  const hrCannotIssueIt = await issue('stf_it', 'tok_hr_device', hr);
+  assert.equal(hrCannotIssueIt.status, 403, `HR must be denied IT-admin credential issuance by authorization, not authentication: ${JSON.stringify(hrCannotIssueIt.json)}`);
   assert.equal((await issue('stf_it', 'tok_it_device', it)).status, 403);
   assert.equal((await issue('stf_cash_1', 'tok_mgr_device', mgr)).status, 403);
   assert.equal((await issue('stf_hr', 'tok_cashier_device', cashier)).status, 403);
