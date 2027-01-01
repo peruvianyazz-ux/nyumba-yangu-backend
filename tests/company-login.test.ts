@@ -151,28 +151,45 @@ async function call(env: Parameters<typeof workerApp.fetch>[1], method: 'GET' | 
   return { status: res.status, json: (text ? JSON.parse(text) : {}) as Record<string, unknown> };
 }
 
-test('IT admin issues a company ID and password; the password is returned once and only its hash is stored', async () => {
+
+async function issueAndSetPassword(env: Parameters<typeof workerApp.fetch>[1], staffId: string, password = 'Faith2027Pass') {
+  const issued = await call(env, 'POST', '/api/business/staff/credentials', 'tok_a_owner', { staff_id: staffId });
+  assert.equal(issued.status, 200, JSON.stringify(issued.json));
+  const companyId = String(issued.json.company_id);
+  const completed = await call(env, 'POST', '/api/business/staff/complete-setup', 'tok_a_owner', {
+    company_id: companyId,
+    setup_code: String(issued.json.setup_code),
+    password,
+  });
+  assert.equal(completed.status, 200, JSON.stringify(completed.json));
+  return { status: issued.status, json: { company_id: companyId, password } };
+}
+
+test('IT admin issues a one-time setup code; no password is generated or returned', async () => {
   const { sqlite, env } = createEnv();
   seedBusiness(sqlite, 'biz_a', 'tok_a_owner');
   seedStaff(sqlite, 'biz_a', 'stf_cash_1', 'cashier');
   const issued = await call(env, 'POST', '/api/business/staff/credentials', 'tok_a_owner', { staff_id: 'stf_cash_1' });
   assert.equal(issued.status, 200);
   const companyId = String(issued.json.company_id);
-  const password = String(issued.json.password);
+  const setupCode = String(issued.json.setup_code);
   assert.match(companyId, COMPANY_ID_PATTERN);
   assert.ok(companyId.startsWith('CAS-'));
-  assert.ok(password.length >= 12);
-  const stored = sqlite.prepare('SELECT company_id, password_hash FROM shop_staff WHERE id = ?').get('stf_cash_1') as { company_id: string; password_hash: string };
+  assert.equal(setupCode.length, 12);
+  assert.equal(issued.json.password, undefined);
+  const stored = sqlite.prepare('SELECT company_id, password_hash FROM shop_staff WHERE id = ?').get('stf_cash_1') as { company_id: string; password_hash: string | null };
   assert.equal(stored.company_id, companyId);
-  assert.notEqual(stored.password_hash, password);
-  assert.doesNotMatch(stored.password_hash, new RegExp(password));
+  assert.equal(stored.password_hash, null);
+  const invite = sqlite.prepare('SELECT token_hash, used_at FROM staff_credential_invites WHERE staff_id = ?').get('stf_cash_1') as { token_hash: string; used_at: number | null };
+  assert.notEqual(invite.token_hash, setupCode);
+  assert.equal(invite.used_at, null);
 });
 
 test('staff sign in with company ID and password; the business session becomes full and a staff token is issued', async () => {
   const { sqlite, env } = createEnv();
   seedBusiness(sqlite, 'biz_a', 'tok_a_owner');
   seedStaff(sqlite, 'biz_a', 'stf_cash_1', 'cashier');
-  const issued = await call(env, 'POST', '/api/business/staff/credentials', 'tok_a_owner', { staff_id: 'stf_cash_1' });
+  const issued = await issueAndSetPassword(env, 'stf_cash_1');
   sqlite.prepare("UPDATE sessions SET scope = 'signin' WHERE uid = 'biz_a'").run();
   const res = await call(env, 'POST', '/api/business/staff/company-login', 'tok_a_owner', {
     company_id: String(issued.json.company_id).toLowerCase(),
@@ -189,7 +206,7 @@ test('wrong password, unknown company ID and a locked-out sign in all keep the s
   const { sqlite, env } = createEnv();
   seedBusiness(sqlite, 'biz_a', 'tok_a_owner');
   seedStaff(sqlite, 'biz_a', 'stf_cash_1', 'cashier');
-  const issued = await call(env, 'POST', '/api/business/staff/credentials', 'tok_a_owner', { staff_id: 'stf_cash_1' });
+  const issued = await issueAndSetPassword(env, 'stf_cash_1');
   const companyId = String(issued.json.company_id);
   const wrong = await call(env, 'POST', '/api/business/staff/company-login', 'tok_a_owner', { company_id: companyId, password: 'nope' });
   const unknown = await call(env, 'POST', '/api/business/staff/company-login', 'tok_a_owner', { company_id: 'ZZZ-ZZZ', password: 'nope' });
@@ -202,7 +219,7 @@ test('5 wrong passwords start a cooldown that blocks even the right password; ex
   const { sqlite, env } = createEnv();
   seedBusiness(sqlite, 'biz_a', 'tok_a_owner');
   seedStaff(sqlite, 'biz_a', 'stf_cash_1', 'cashier');
-  const issued = await call(env, 'POST', '/api/business/staff/credentials', 'tok_a_owner', { staff_id: 'stf_cash_1' });
+  const issued = await issueAndSetPassword(env, 'stf_cash_1');
   const companyId = String(issued.json.company_id);
   for (let i = 0; i < 5; i += 1) {
     const r = await call(env, 'POST', '/api/business/staff/company-login', 'tok_a_owner', { company_id: companyId, password: 'wrong' });
@@ -220,7 +237,7 @@ test('after the second cooldown, 3 more wrong passwords make the account permane
   const { sqlite, env } = createEnv();
   seedBusiness(sqlite, 'biz_a', 'tok_a_owner');
   seedStaff(sqlite, 'biz_a', 'stf_cash_1', 'cashier');
-  const issued = await call(env, 'POST', '/api/business/staff/credentials', 'tok_a_owner', { staff_id: 'stf_cash_1' });
+  const issued = await issueAndSetPassword(env, 'stf_cash_1');
   const companyId = String(issued.json.company_id);
   const password = String(issued.json.password);
   const expire = () => sqlite.prepare("UPDATE shop_staff SET locked_until = ? WHERE id = 'stf_cash_1'").run(Math.floor(Date.now() / 1000) - 1);
@@ -243,7 +260,7 @@ test('the same company ID in another business does not sign in there', async () 
   seedBusiness(sqlite, 'biz_a', 'tok_a_owner');
   seedBusiness(sqlite, 'biz_b', 'tok_b_owner');
   seedStaff(sqlite, 'biz_a', 'stf_cash_1', 'cashier');
-  const issued = await call(env, 'POST', '/api/business/staff/credentials', 'tok_a_owner', { staff_id: 'stf_cash_1' });
+  const issued = await issueAndSetPassword(env, 'stf_cash_1');
   const cross = await call(env, 'POST', '/api/business/staff/company-login', 'tok_b_owner', {
     company_id: String(issued.json.company_id),
     password: String(issued.json.password),
@@ -267,7 +284,7 @@ test('contract end date: saving keeps the sign-in, an ended contract refuses it,
   seedBusiness(sqlite, 'biz_a', 'tok_a_owner');
   seedBusiness(sqlite, 'biz_b', 'tok_b_owner');
   seedStaff(sqlite, 'biz_a', 'stf_cash_1', 'cashier');
-  const issued = await call(env, 'POST', '/api/business/staff/credentials', 'tok_a_owner', { staff_id: 'stf_cash_1' });
+  const issued = await issueAndSetPassword(env, 'stf_cash_1');
   const login = () => call(env, 'POST', '/api/business/staff/company-login', 'tok_a_owner', {
     company_id: String(issued.json.company_id), password: String(issued.json.password),
   });
@@ -307,10 +324,8 @@ test('owner, HR and the IT admin can issue sign-ins; a manager or cashier cannot
   for (const [id, role] of [['stf_hr', 'hr_manager'], ['stf_it', 'it_admin'], ['stf_mgr', 'manager'], ['stf_cash_1', 'cashier']]) {
     seedStaff(sqlite, 'biz_a', id, role);
   }
-  const issue = (staffId: string, staffToken?: string) =>
-    call(env, 'POST', '/api/business/staff/credentials', 'tok_a_owner', { staff_id: staffId }, staffToken);
   const signIn = async (staffId: string) => {
-    const made = await issue(staffId);
+    const made = await issueAndSetPassword(env, staffId);
     const res = await call(env, 'POST', '/api/business/staff/company-login', 'tok_a_owner', {
       company_id: String(made.json.company_id), password: String(made.json.password),
     });
