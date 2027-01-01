@@ -298,29 +298,37 @@ export const PosReceiptModal: React.FC<{
     ETIMS_PAYMENT_LABELS[receipt.paymentMethod] || ETIMS_PAYMENT_LABELS.cash;
 
   const signFactor = isCreditNote ? -1 : 1;
+  const lineTaxParts = receipt.lines.map((line) => {
+    const band = line.taxTyCd || 'B';
+    const ratePct = ETIMS_TAX_TYPE_LABELS[band].ratePct;
+    const gross = Math.abs(Number(line.lineTotal || 0));
+    const base = Math.abs(Number(
+      line.taxableAmount ?? (typeof line.taxAmount === 'number'
+        ? gross - Math.abs(line.taxAmount)
+        : gross / (1 + ratePct / 100))
+    ));
+    const tax = Math.abs(Number(
+      line.taxAmount ?? (typeof line.taxableAmount === 'number'
+        ? gross - base
+        : gross - base)
+    ));
+    return { band, base, tax };
+  });
   const totalTaxable = Math.round(
-    Math.abs(
-      typeof receipt.taxableAmount === 'number'
-        ? receipt.taxableAmount
-        : receipt.lines.reduce((sum, line) => sum + Number(line.taxableAmount ?? (
-            typeof line.taxAmount === 'number' ? line.lineTotal - line.taxAmount : line.lineTotal
-          )), 0)
-    ) * 100
+    Math.abs(typeof receipt.taxableAmount === 'number'
+      ? receipt.taxableAmount
+      : lineTaxParts.reduce((sum, line) => sum + line.base, 0)) * 100
   ) / 100 * signFactor;
   const totalTax = Math.round(
-    Math.abs(
-      typeof receipt.taxAmount === 'number'
-        ? receipt.taxAmount
-        : receipt.lines.reduce((sum, line) => sum + Number(line.taxAmount ?? 0), 0)
-    ) * 100
+    Math.abs(typeof receipt.taxAmount === 'number'
+      ? receipt.taxAmount
+      : lineTaxParts.reduce((sum, line) => sum + line.tax, 0)) * 100
   ) / 100 * signFactor;
   const bandSummary = (['A', 'B', 'C', 'D', 'E'] as KraTaxTypeCode[])
     .map((band) => {
-      const matching = receipt.lines.filter((line) => (line.taxTyCd || 'B') === band);
-      const base = Math.round(matching.reduce((sum, line) => sum + Math.abs(Number(
-        line.taxableAmount ?? (typeof line.taxAmount === 'number' ? line.lineTotal - line.taxAmount : line.lineTotal)
-      )), 0) * 100) / 100 * signFactor;
-      const tax = Math.round(matching.reduce((sum, line) => sum + Math.abs(Number(line.taxAmount ?? 0)), 0) * 100) / 100 * signFactor;
+      const matching = lineTaxParts.filter((line) => line.band === band);
+      const base = Math.round(matching.reduce((sum, line) => sum + line.base, 0) * 100) / 100 * signFactor;
+      const tax = Math.round(matching.reduce((sum, line) => sum + line.tax, 0) * 100) / 100 * signFactor;
       return { band, ratePct: ETIMS_TAX_TYPE_LABELS[band].ratePct, base, tax, total: Math.round((base + tax) * 100) / 100, count: matching.length };
     })
     .filter((band) => band.count > 0);
