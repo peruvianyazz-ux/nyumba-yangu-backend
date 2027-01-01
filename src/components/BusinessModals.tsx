@@ -328,7 +328,6 @@ export const PosReceiptModal: React.FC<{
         ? [
             '*** CREDIT NOTE ***',
             `CN No: ${receipt.receiptNo}`,
-            `Original CU Inv No: ${resolvedOrigCuInv || '—'}`,
             ...(resolvedRefundReason ? [`Refund Reason: ${resolvedRefundReason.label}`] : []),
           ]
         : [`RECEIPT NO: ${receipt.receiptNo}`]),
@@ -350,7 +349,7 @@ export const PosReceiptModal: React.FC<{
       ...(showLoyaltySummary
         ? [`Loyalty points earned: +${Math.max(0, Number(receipt.loyaltyPointsEarned || 0))}`, `New points balance: ${Math.max(0, Number(receipt.loyaltyPointsBalance || 0))}`]
         : []),
-      `${isCreditNote ? 'Refund Method' : 'Tender'}: ${paymentMeta.label}${
+      `${isCreditNote ? 'Refund method' : 'Paid by'}: ${paymentMeta.label}${
         receipt.paymentProvider ? ` · ${receipt.paymentProvider}` : ''
       }${receipt.paymentReference ? ` · Ref: ${receipt.paymentReference}` : ''}`,
       ...splitBreakdownLines.map((s) => `  - ${s.label}: ${formatMoney(s.amount)}`),
@@ -398,8 +397,7 @@ export const PosReceiptModal: React.FC<{
           ? `<div style="text-align:center;border:1.5px solid #0f172a;padding:4px;margin-bottom:6px;font-weight:800;letter-spacing:0.06em">CREDIT NOTE</div>
              <div style="font-size:10px;border-bottom:1px dashed #334155;padding-bottom:5px;margin-bottom:5px">
                <div><strong>CN No:</strong> ${escapeReceiptHtml(receipt.receiptNo)}</div>
-               <div><strong>Return reference:</strong> ${escapeReceiptHtml(receipt.receiptNo)}</div>
-               ${resolvedRefundReason ? `<div><strong>Refund Reason:</strong> ${escapeReceiptHtml(resolvedRefundReason.label)}</div>` : ''}
+                ${resolvedRefundReason ? `<div><strong>Refund Reason:</strong> ${escapeReceiptHtml(resolvedRefundReason.label)}</div>` : ''}
                <div>Date: ${escapeReceiptHtml(kraTimestamp.dateLabel)} ${escapeReceiptHtml(kraTimestamp.timeLabel)}</div>
                <div>Cashier: ${escapeReceiptHtml(receipt.cashierName)}</div>
              </div>`
@@ -432,7 +430,7 @@ export const PosReceiptModal: React.FC<{
           <span>${escapeReceiptHtml(formatMoney(signedGrandTotal))}</span>
         </div>
         ${showLoyaltySummary ? `<div style="display:flex;justify-content:space-between;margin-top:4px"><span>Points earned</span><strong>+${Math.max(0, Number(receipt.loyaltyPointsEarned || 0))}</strong></div><div style="display:flex;justify-content:space-between"><span>New points balance</span><strong>${Math.max(0, Number(receipt.loyaltyPointsBalance || 0))}</strong></div>` : ''}
-        <div style="display:flex;justify-content:space-between;margin-top:3px"><span>${isCreditNote ? 'Refund Tender' : 'Tender'}</span><strong>${escapeReceiptHtml(paymentMeta.label)}</strong></div>
+        <div style="display:flex;justify-content:space-between;margin-top:3px"><span>${isCreditNote ? 'Refund method' : 'Paid by'}</span><strong>${escapeReceiptHtml(paymentMeta.label)}</strong></div>
         ${receipt.paymentProvider ? `<div style="display:flex;justify-content:space-between"><span>Channel</span><span>${escapeReceiptHtml(receipt.paymentProvider)}</span></div>` : ''}
         ${receipt.paymentReference ? `<div style="display:flex;justify-content:space-between"><span>Ref / Auth</span><strong>${escapeReceiptHtml(receipt.paymentReference)}</strong></div>` : ''}
         ${receipt.settlementStatus === 'pending_clearance' ? `<div style="display:flex;justify-content:space-between;font-weight:700"><span>Settlement</span><span>PENDING CLEARANCE</span></div>` : receipt.settlementStatus === 'verified' ? `<div style="display:flex;justify-content:space-between"><span>Settlement</span><span>VERIFIED RECEIVED</span></div>` : ''}
@@ -590,7 +588,7 @@ export const PosReceiptModal: React.FC<{
               <div className="flex justify-between text-[11px] text-slate-600">
                 <span>{isCreditNote ? 'Refund Method' : 'Tender'}</span>
                 <span className="uppercase font-semibold">
-                  {paymentMeta.label} ({paymentMeta.kraCode})
+                  {paymentMeta.label}
                 </span>
               </div>
               {receipt.paymentProvider && (
