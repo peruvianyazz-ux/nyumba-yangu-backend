@@ -11442,15 +11442,16 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
                  SELECT 1 FROM staff_credential_invites i
                  WHERE i.id = ? AND i.business_id = ? AND i.staff_id = shop_staff.id
                    AND i.token_hash = ? AND i.used_at IS NULL AND i.expires_at > ?
-               )`
+               )
+             RETURNING id`
           ).bind(salt, hash, nowSec, user.uid, invite.staff_id, companyId, invite.id, user.uid, candidateHash, nowSec),
           env.DB.prepare(
-            'UPDATE staff_credential_invites SET used_at = ? WHERE id = ? AND business_id = ? AND staff_id = ? AND token_hash = ? AND used_at IS NULL AND expires_at > ?'
+            'UPDATE staff_credential_invites SET used_at = ? WHERE id = ? AND business_id = ? AND staff_id = ? AND token_hash = ? AND used_at IS NULL AND expires_at > ? RETURNING id'
           ).bind(nowSec, invite.id, user.uid, invite.staff_id, candidateHash, nowSec),
         ]);
         if (
-          Number(results[0]?.meta?.changes ?? 0) !== 1 ||
-          Number(results[1]?.meta?.changes ?? 0) !== 1
+          (results[0]?.results?.length ?? 0) !== 1 ||
+          (results[1]?.results?.length ?? 0) !== 1
         ) {
           return json({ error: 'Company ID or setup code is not recognised or has expired.' }, 401);
         }
@@ -11580,13 +11581,14 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             `UPDATE shop_staff SET company_id = ?, password_salt = NULL, password_hash = NULL, password_set_at = NULL,
                credentials_version = COALESCE(credentials_version, 1) + 1,
                lock_stage = 0, failed_attempts = 0, locked_until = NULL, permanently_locked = 0
-             WHERE shop_uid = ? AND id = ? AND active = 1`
+             WHERE shop_uid = ? AND id = ? AND active = 1
+             RETURNING id`
           ).bind(companyId, ctx.business_id, member.id),
           env.DB.prepare(
             'INSERT INTO staff_credential_invites (id, business_id, staff_id, token_hash, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)'
           ).bind(inviteId, ctx.business_id, member.id, tokenHash, expiresAt, nowSec),
         ]);
-        if (Number(results[1]?.meta?.changes ?? 0) !== 1) {
+        if ((results[1]?.results?.length ?? 0) !== 1) {
           await env.DB.prepare('UPDATE staff_credential_invites SET used_at = ? WHERE id = ?').bind(nowSec, inviteId).run();
           return json({ error: 'Staff member changed while issuing the setup code. Retry.' }, 409);
         }
