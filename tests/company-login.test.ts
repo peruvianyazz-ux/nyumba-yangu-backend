@@ -392,8 +392,8 @@ test('owner, HR and the IT admin can issue sign-ins; a manager or cashier cannot
   for (const [id, role] of [['stf_hr', 'hr_manager'], ['stf_it', 'it_admin'], ['stf_mgr', 'manager'], ['stf_cash_1', 'cashier']]) {
     seedStaff(sqlite, 'biz_a', id, role);
   }
-  const issue = (staffId: string, staffToken?: string) =>
-    call(env, 'POST', '/api/business/staff/credentials', 'tok_a_owner', { staff_id: staffId }, staffToken);
+  const issue = (staffId: string, deviceToken: string, staffToken: string) =>
+    call(env, 'POST', '/api/business/staff/credentials', deviceToken, { staff_id: staffId }, staffToken);
   const signIn = async (staffId: string, deviceToken: string) => {
     seedDeviceSession(sqlite, 'biz_a', deviceToken, `sess_${staffId}`);
     const made = await issueAndSetPassword(env, staffId);
@@ -409,12 +409,12 @@ test('owner, HR and the IT admin can issue sign-ins; a manager or cashier cannot
   const mgr = await signIn('stf_mgr', 'tok_mgr_device');
   const cashier = await signIn('stf_cash_1', 'tok_cashier_device');
 
-  assert.equal((await issue('stf_cash_1', hr)).status, 200);
-  assert.equal((await issue('stf_mgr', it)).status, 200);
-  assert.equal((await issue('stf_it', hr)).status, 403, 'only the owner handles the IT admin');
-  assert.equal((await issue('stf_it', it)).status, 403);
-  assert.equal((await issue('stf_cash_1', mgr)).status, 403);
-  assert.equal((await issue('stf_hr', cashier)).status, 403);
-  assert.equal((await call(env, 'GET', '/api/business/staff', 'tok_a_owner', undefined, it)).status, 200);
-  assert.equal((await call(env, 'POST', '/api/business/staff/save', 'tok_a_owner', { id: 'stf_cash_1', name: 'x', role: 'cashier' }, it)).status, 403);
+  assert.equal((await issue('stf_cash_1', 'tok_hr_device', hr)).status, 200);
+  assert.equal((await issue('stf_mgr', 'tok_it_device', it)).status, 200);
+  assert.equal((await issue('stf_it', 'tok_hr_device', hr)).status, 403, 'only the owner handles the IT admin');
+  assert.equal((await issue('stf_it', 'tok_it_device', it)).status, 403);
+  assert.equal((await issue('stf_cash_1', 'tok_mgr_device', mgr)).status, 403);
+  assert.equal((await issue('stf_hr', 'tok_cashier_device', cashier)).status, 403);
+  assert.equal((await call(env, 'GET', '/api/business/staff', 'tok_it_device', undefined, it)).status, 200);
+  assert.equal((await call(env, 'POST', '/api/business/staff/save', 'tok_it_device', { id: 'stf_cash_1', name: 'x', role: 'cashier' }, it)).status, 403);
 });
