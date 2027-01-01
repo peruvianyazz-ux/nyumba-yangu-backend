@@ -1169,3 +1169,12 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Search-index rows are keyed by a hash of `listing_id`, so saves no longer scan the whole index. Existing rows are rebuilt once, on the next product save (flag `migration:listings_fts_keyed_rowid_v1`).
 - Measured on local D1, 5,000 products, rows read / written, before -> after: import new 20,013 / 75,008 -> 15,012 / 50,008; re-import 15,010 / 4 unchanged; edit one product 5,024 / 22 -> 22 / 16. Production: NOT RUN.
 - Noted, not fixed: marketplace text filters scan all listings; `pricingAnalytics/routes.ts` updates `vendor_listings.updated_at`, a column I found no definition for.
+
+## 2027-01-01 Browse, cold-start and import reads (feat/import-costs)
+
+- Migration 0130: price index for marketplace browsing; the canonical index now skips listings with no canonical product.
+- Schema checks look tables up with `pragma_table_info` instead of scanning `sqlite_master`.
+- Imports join ids straight to the `biz_products` primary key.
+- Price suggestions now update the marketplace price (the statement wrote a missing column and the error was swallowed).
+- Measured on local D1, 5,000 products, rows read before -> after: marketplace page 10,312 -> 911; first request 3,223 -> 675; first sale 5,233 -> 60; import 15,012 -> 10,012. Rows written unchanged. Production: NOT RUN.
+- Left: a browse filter that matches few listings still walks all of them; app load reads ~625, mostly plan tables.
