@@ -594,6 +594,9 @@ test('04A-3: server.ts and Worker return identical answers for valid, forged, ex
     assert.equal(firstHrIdentity.full_name, 'New Supervisor');
     assert.equal(firstHrIdentity.staff_id, 'stf_new_supervisor');
     assert.match(firstHrIdentity.employee_code, /^STAFF-/);
+    sqlite.prepare(
+      "UPDATE hr_employees SET department = 'Finance', job_title = 'Finance Supervisor', verification_status = 'VERIFIED' WHERE id = ?"
+    ).run(firstHrIdentity.id);
 
     const hrStaffRename = await both({
       method: 'POST',
@@ -605,11 +608,14 @@ test('04A-3: server.ts and Worker return identical answers for valid, forged, ex
     assert.equal(hrStaffRename.worker.status, 200, JSON.stringify(hrStaffRename.worker.json));
     assert.equal(hrStaffRename.node.status, 200, JSON.stringify(hrStaffRename.node.json));
     const linkedAfterRename = sqlite.prepare(
-      "SELECT id, employee_code, full_name FROM hr_employees WHERE business_id = 'biz_a' AND staff_id = 'stf_new_supervisor'"
-    ).get() as { id: string; employee_code: string; full_name: string };
+      "SELECT id, employee_code, full_name, department, job_title, verification_status FROM hr_employees WHERE business_id = 'biz_a' AND staff_id = 'stf_new_supervisor'"
+    ).get() as { id: string; employee_code: string; full_name: string; department: string; job_title: string; verification_status: string };
     assert.equal(linkedAfterRename.id, firstHrIdentity.id);
     assert.equal(linkedAfterRename.employee_code, firstHrIdentity.employee_code);
     assert.equal(linkedAfterRename.full_name, 'Updated Supervisor');
+    assert.equal(linkedAfterRename.department, 'Finance');
+    assert.equal(linkedAfterRename.job_title, 'Finance Supervisor');
+    assert.equal(linkedAfterRename.verification_status, 'VERIFIED');
     assert.equal(
       (sqlite.prepare("SELECT COUNT(*) AS count FROM hr_employees WHERE business_id = 'biz_a' AND staff_id = 'stf_new_supervisor'").get() as { count: number }).count,
       1
