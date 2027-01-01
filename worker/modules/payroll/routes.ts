@@ -849,6 +849,7 @@ export const payrollModule: WorkerModule = {
         typeof body.staff_id === 'string' && body.staff_id.trim()
           ? body.staff_id.trim().slice(0, 64)
           : null;
+      let linkedEmployee: { id: string; branch_id: string } | null = null;
       if (staffId) {
         const staffRow = await env.DB
           .prepare('SELECT id FROM shop_staff WHERE shop_uid = ? AND id = ? LIMIT 1')
@@ -857,6 +858,54 @@ export const payrollModule: WorkerModule = {
         if (!staffRow) {
           throw new GuardError(404, 'STAFF_NOT_FOUND', 'Referenced staff member not found.');
         }
+        linkedEmployee = await env.DB
+          .prepare('SELECT id, branch_id FROM hr_employees WHERE business_id = ? AND staff_id = ? LIMIT 1')
+          .bind(businessId, staffId)
+          .first<{ id: string; branch_id: string }>();
+        if (linkedEmployee && explicitId && explicitId !== linkedEmployee.id) {
+          throw new GuardError(
+            409,
+            'STAFF_ALREADY_LINKED',
+            'This staff member already has an ERP employee record. Open that employee record instead of creating another.'
+          );
+        }
+        if (linkedEmployee && linkedEmployee.branch_id !== branchId) {
+          throw new GuardError(
+            409,
+            'EMPLOYEE_BRANCH_CONFLICT',
+            'This employee is already assigned to another branch. Change the branch assignment explicitly before updating payroll details.'
+          );
+        }
+      }
+
+      const nationalId =
+        typeof body.national_id === 'string' && body.national_id.trim()
+          ? body.national_id.trim().slice(0, 32)
+          : null;
+      if (nationalId) {
+        const duplicateNationalId = await env.DB
+          .prepare('SELECT id FROM hr_employees WHERE business_id = ? AND national_id = ? LIMIT 1')
+          .bind(businessId, nationalId)
+          .first<{ id: string }>();
+        if (duplicateNationalId && duplicateNationalId.id !== (explicitId || linkedEmployee?.id)) {
+          throw new GuardError(
+            409,
+            'DUPLICATE_NATIONAL_ID',
+            'That national ID is already registered to another employee in this business.'
+          );
+        }
+      }
+
+      const duplicateCode = await env.DB
+        .prepare('SELECT id FROM hr_employees WHERE business_id = ? AND employee_code = ? LIMIT 1')
+        .bind(businessId, employeeCode)
+        .first<{ id: string }>();
+      if (duplicateCode && duplicateCode.id !== (explicitId || linkedEmployee?.id)) {
+        throw new GuardError(
+          409,
+          'DUPLICATE_EMPLOYEE_CODE',
+          'That employee code is already assigned to another employee in this business.'
+        );
       }
 
       const userUid =
@@ -875,7 +924,7 @@ export const payrollModule: WorkerModule = {
         }
       }
 
-      const id = explicitId || makePayrollId('emp');
+      const id = explicitId || linkedEmployee?.id || makePayrollId('emp');
       const empType = String(body.employment_type || 'PERMANENT').toUpperCase() as PayrollEmploymentType;
       const payMethod = String(body.payment_method || 'MPESA').toUpperCase() as PayrollPaymentMethod;
       const status = String(body.status || 'ACTIVE').toUpperCase() as PayrollEmployeeStatus;
@@ -930,7 +979,7 @@ export const payrollModule: WorkerModule = {
             userUid,
             employeeCode,
             fullName,
-            typeof body.national_id === 'string' && body.national_id.trim() ? body.national_id.trim().slice(0, 32) : null,
+            nationalId,
             typeof body.kra_pin === 'string' && body.kra_pin.trim() ? body.kra_pin.trim().toUpperCase().slice(0, 20) : null,
             typeof body.nssf_no === 'string' && body.nssf_no.trim() ? body.nssf_no.trim().slice(0, 32) : null,
             typeof body.shif_no === 'string' && body.shif_no.trim() ? body.shif_no.trim().slice(0, 32) : null,
