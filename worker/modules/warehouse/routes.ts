@@ -56,7 +56,7 @@ import {
 import { appendAuditEventD1 } from '../governance/enforce.ts';
 import { canManageRole } from '../../../src/shared/orgRbac/assignableRoles.ts';
 import type { WorkerModule } from '../registry.ts';
-import { applyStocktakeToBlob, loadBlobSkus, type BlobSku } from './blobStock.ts';
+import { applyStocktakeToBlob, loadBlobSkus, loadWarehouseProducts, type BlobSku } from './blobStock.ts';
 import { enqueueAnalyticsAggregateJob } from '../analytics/aggregateJob.ts';
 import { loadSkuValuationStates } from '../_shared/skuValuationBatch.ts';
 import { buildReservedQtyIncrementStatements } from '../_shared/operationsCommon.ts';
@@ -573,7 +573,7 @@ export const warehouseModule: WorkerModule = {
       const warehouseFilter = cleanText(url.searchParams.get('warehouse_id'), 64);
       const asOfDate = new Date().toISOString().slice(0, 10);
 
-      const [branchesRes, warehousesRes, stockRes, skusRes, rulesRes, reservationsRes, transitRes] =
+      const [branchesRes, warehousesRes, stockRes, catalogue, rulesRes, reservationsRes, transitRes] =
         await Promise.all([
           env.DB.prepare(
             'SELECT id, code, name, is_default, active FROM branches WHERE business_id = ? AND active = 1 ORDER BY is_default DESC, name ASC LIMIT 50'
@@ -601,24 +601,7 @@ export const warehouseModule: WorkerModule = {
               reserved_qty: number;
               updated_at: string;
             }>(),
-          env.DB.prepare(
-            `SELECT id, sku_code, barcode, name, category, unit, cost_price_minor, reorder_level
-             FROM vendor_skus
-             WHERE business_id = ? AND deleted_at IS NULL
-             ORDER BY name ASC
-             LIMIT 1000`
-          )
-            .bind(businessId)
-            .all<{
-              id: string;
-              sku_code: string;
-              barcode: string | null;
-              name: string;
-              category: string;
-              unit: string;
-              cost_price_minor: number;
-              reorder_level: number;
-            }>(),
+          loadWarehouseProducts(env.DB, businessId),
           env.DB.prepare(
             `SELECT * FROM warehouse_reorder_rules
              WHERE business_id = ? AND active = 1
@@ -653,7 +636,7 @@ export const warehouseModule: WorkerModule = {
             }>(),
         ]);
 
-      const skuMap = new Map((skusRes.results || []).map((s) => [s.id, s]));
+      const skuMap = new Map(catalogue.products.map((s) => [s.id, s]));
       const whMap = new Map((warehousesRes.results || []).map((w) => [w.id, w]));
       const transitMap = new Map<string, number>();
       for (const t of transitRes.results || []) {
@@ -726,7 +709,26 @@ export const warehouseModule: WorkerModule = {
         });
       };
 
-      for (const s of stockRes.results || []) {
+      const levels = stockRes.results || [];
+      const mainStock = catalogue.mainStock;
+      if (mainStock) {
+        // The product record carries main-location stock; a level row there only adds holds and reorder level.
+        const held = new Map(
+          levels.filter((s) => s.branch_id === 'main' && s.warehouse_id === 'default').map((s) => [s.sku_id, s])
+        );
+        for (const [skuId, qty] of mainStock) {
+          const level = held.get(skuId);
+          pushRow({
+            sku_id: skuId,
+            branch_id: 'main',
+            warehouse_id: 'default',
+            qty,
+            reserved_qty: Number(level?.reserved_qty || 0),
+            reorder_level: Number(level?.reorder_level || 0),
+          });
+        }
+      }
+      for (const s of levels) {
         pushRow(s);
       }
 
@@ -735,7 +737,7 @@ export const warehouseModule: WorkerModule = {
         business_id: businessId,
         branches: (branchesRes.results || []).filter((row) => !branchFilter || row.id === branchFilter),
         warehouses: (warehousesRes.results || []).filter((row) => !branchFilter || row.branch_id === branchFilter),
-        skus: skusRes.results || [], // Tenant-wide SKU catalogue; stock quantities and warehouse resources are branch-filtered above.
+        skus: catalogue.products, // Tenant-wide SKU catalogue; stock quantities and warehouse resources are branch-filtered above.
         stock: projections,
         reorder_rules: rules.filter((row) => !branchFilter || row.branch_id === branchFilter || row.branch_id === '*'),
         reservations: (reservationsRes.results || []).filter((row) => !branchFilter || row.branch_id === branchFilter),
@@ -865,11 +867,7 @@ export const warehouseModule: WorkerModule = {
         if (!skuId) {
           throw new GuardError(400, 'MISSING_SKU', 'sku_id is required.');
         }
-        const sku = await env.DB.prepare(
-          'SELECT id FROM vendor_skus WHERE business_id = ? AND id = ? AND deleted_at IS NULL LIMIT 1'
-        )
-          .bind(businessId, skuId)
-          .first<{ id: string }>();
+        const [sku] = (await loadWarehouseProducts(env.DB, businessId, [skuId])).products;
         if (!sku) {
           throw new GuardError(404, 'SKU_NOT_FOUND', 'SKU was not found in this business.');
         }
@@ -1074,11 +1072,7 @@ export const warehouseModule: WorkerModule = {
           throw new GuardError(400, 'INVALID_RESERVATION', 'sku_id and reference_id are required.');
         }
 
-        const sku = await env.DB.prepare(
-          'SELECT id FROM vendor_skus WHERE business_id = ? AND id = ? AND deleted_at IS NULL LIMIT 1'
-        )
-          .bind(businessId, skuId)
-          .first<{ id: string }>();
+        const [sku] = (await loadWarehouseProducts(env.DB, businessId, [skuId])).products;
         if (!sku) {
           throw new GuardError(404, 'SKU_NOT_FOUND', 'SKU was not found in this business.');
         }
@@ -1316,12 +1310,10 @@ export const warehouseModule: WorkerModule = {
         const transferDate = cleanText(body.transfer_date, 10) || nowIso.slice(0, 10);
         const autoReserve = body.reserve_stock !== false;
 
-        const skusRes = await env.DB.prepare(
-          'SELECT id, name, barcode, cost_price_minor FROM vendor_skus WHERE business_id = ? AND deleted_at IS NULL LIMIT 1000'
-        )
-          .bind(businessId)
-          .all<{ id: string; name: string; barcode: string | null; cost_price_minor: number }>();
-        const skuMap = new Map((skusRes.results || []).map((s) => [s.id, s]));
+        const lineSkuIds = rawLines.map((item) => cleanText((item as Record<string, unknown>).sku_id, 64) || '');
+        const skuMap = new Map(
+          (await loadWarehouseProducts(env.DB, businessId, lineSkuIds)).products.map((s) => [s.id, s])
+        );
 
         const stockRes = await env.DB.prepare(
           `SELECT sku_id, qty, COALESCE(reserved_qty, 0) AS reserved_qty
