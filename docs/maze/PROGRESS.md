@@ -1151,3 +1151,9 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 ## biz_* consolidation, step 2a: warehouse product reads (1 Jan 2027, branch feat/biz-warehouse)
 - Done: stock list, reorder rules, reservations and transfers find products in the product record or biz_products, not only vendor_skus. Main/default stock is listed from the product.
 - Open: reserving or transferring out of main/default stock still checks vendor_stock_levels only; non-main levels not yet in biz_stock_levels. Both need the write paths moved together.
+
+## biz_* consolidation, step 2b: main-location moves (1 Jan 2027, branch feat/biz-warehouse-moves)
+- Done: for rows_store businesses, reservations and transfers use biz_products stock for main/default, changed in the same batch as the ledger. Goods in Transit (1320) is now in the chart template and topped up on older charts.
+- Not done for non-rows_store businesses (they move to biz_* next). Stocktake is unchanged. Layer costing is not applied to main/default moves (product cost is used).
+- Correction: vendor_stock_levels stays as the other-location stock table. biz_stock_levels (0128) duplicates it and is unused; dropping it needs approval.
+- Found, open: etims routes JSON.parse the vendor_states payload, which fails on the compressed form.

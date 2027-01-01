@@ -503,9 +503,10 @@ export async function applyOnboardingCoaTemplate(
   };
 }
 
-const INTERCOMPANY_ACCOUNT_CODES = ['1195', '2195'] as const;
+/** Accounts that joined the template after charts already existed: intercompany, and goods in transit. */
+const LATE_ACCOUNT_CODES = ['1195', '2195', '1320'] as const;
 
-async function topUpIntercompanyAccounts(
+async function topUpLateAccounts(
   db: Env['DB'],
   businessId: string,
   codes: readonly string[],
@@ -616,12 +617,11 @@ export async function loadBusinessCoaWithRoles(
     };
   }
 
-  // Charts created before the intercompany accounts joined the template lack 1195/2195, which the
-  // treasury intercompany route posts to. Add just those two (idempotent) instead of re-applying
-  // the whole template to a chart the owner may have customised.
-  const missingIntercompany = INTERCOMPANY_ACCOUNT_CODES.filter((code) => !existingCodes.has(code));
-  if (missingIntercompany.length > 0) {
-    const topped = await topUpIntercompanyAccounts(db, businessId, missingIntercompany, businessType);
+  // Older charts lack accounts that treasury and stock transfers post to. Add just those
+  // (idempotent) instead of re-applying the whole template to a chart the owner may have customised.
+  const missingLate = LATE_ACCOUNT_CODES.filter((code) => !existingCodes.has(code));
+  if (missingLate.length > 0) {
+    const topped = await topUpLateAccounts(db, businessId, missingLate, businessType);
     rawRows.push(...topped);
   }
 
