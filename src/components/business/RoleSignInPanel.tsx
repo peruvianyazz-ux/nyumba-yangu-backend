@@ -139,7 +139,8 @@ export const RoleSignInPanel: React.FC<RoleSignInPanelProps> = ({ uid, token, on
     setError('');
     if (newPassword.length < 12 || newPassword.length > 128 || /\\s/.test(newPassword) ||
         !/[A-Za-z]/.test(newPassword) || !/[0-9]/.test(newPassword) ||
-        newPassword.toUpperCase().replace(/[^A-Z0-9]/g, '').includes(companyId.replace(/[^A-Z0-9]/gi, '').toUpperCase())) {
+        (companyId.replace(/[^A-Z0-9]/gi, '').length > 0 &&
+          newPassword.toUpperCase().replace(/[^A-Z0-9]/g, '').includes(companyId.replace(/[^A-Z0-9]/gi, '').toUpperCase()))) {
       setError('Use 12–128 characters with at least one letter and one number. Do not include your Company ID or spaces.');
       return;
     }
