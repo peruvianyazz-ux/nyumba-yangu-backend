@@ -1222,7 +1222,7 @@ export const StaffManagerModal: React.FC<{
   const [contractEnd, setContractEnd] = useState('');
   const [error, setError] = useState('');
   const [quotaError, setQuotaError] = useState(false);
-  // Company sign-in credentials are shown once, then cleared from the screen.
+  // The one-time staff setup code is shown once, then cleared from the screen.
   const [issued, setIssued] = useState<{ name: string; company_id: string; setup_code: string; expires_at: string } | null>(null);
   const [issueError, setIssueError] = useState('');
   const [issuingId, setIssuingId] = useState('');
@@ -1382,7 +1382,7 @@ export const StaffManagerModal: React.FC<{
             </h4>
             {staff.some((m) => m.status === 'paused_by_downgrade') && (
               <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-950">
-                Extra cashiers or managers paused after plan expiry retain their 4-digit PINs and sales history, and are automatically restored when your subscription is renewed.
+                Extra cashiers or managers paused after plan expiry retain their employee records and sales history, and are automatically restored when your subscription is renewed.
               </div>
             )}
             {staff.length === 0 ? (
