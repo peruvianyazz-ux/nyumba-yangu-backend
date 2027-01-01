@@ -91,16 +91,17 @@ test('the server enforces clearance when saving staff and issuing sign-in detail
     (sqlite.prepare("SELECT COUNT(*) AS count FROM hr_employees WHERE business_id = 'biz_r' AND staff_id = 'st_new'").get() as { count: number }).count,
     1
   );
-  sqlite.prepare("UPDATE hr_employees SET department = 'Finance', job_title = 'Accountant' WHERE id = ?").run(firstHr.id);
+  sqlite.prepare("UPDATE hr_employees SET department = 'Finance', job_title = 'Accountant', status = 'SUSPENDED' WHERE id = ?").run(firstHr.id);
   const updatedStaff = await post('st_owner', '/api/business/staff/save', {
     id: 'st_new', name: 'New Updated', role: 'procurement',
   });
   assert.equal(updatedStaff.status, 200, JSON.stringify(updatedStaff.json));
-  const syncedHr = sqlite.prepare('SELECT id, full_name, department, job_title FROM hr_employees WHERE id = ?')
-    .get(firstHr.id) as { id: string; full_name: string; department: string; job_title: string };
+  const syncedHr = sqlite.prepare('SELECT id, full_name, department, job_title, status FROM hr_employees WHERE id = ?')
+    .get(firstHr.id) as { id: string; full_name: string; department: string; job_title: string; status: string };
   assert.equal(syncedHr.full_name, 'New Updated');
   assert.equal(syncedHr.department, 'Finance');
   assert.equal(syncedHr.job_title, 'Accountant');
+  assert.equal(syncedHr.status, 'SUSPENDED', 'Staff edits must not override an HR suspension.');
 
   // Deactivating staff suspends, but does not delete, the linked HR identity.
   const deactivated = await post('st_owner', '/api/business/staff/save', {
