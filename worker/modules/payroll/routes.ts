@@ -880,11 +880,11 @@ export const payrollModule: WorkerModule = {
 
       const nationalId =
         typeof body.national_id === 'string' && body.national_id.trim()
-          ? body.national_id.trim().slice(0, 32)
+          ? body.national_id.trim().toUpperCase().slice(0, 32)
           : null;
       if (nationalId) {
         const duplicateNationalId = await env.DB
-          .prepare('SELECT id FROM hr_employees WHERE business_id = ? AND national_id = ? LIMIT 1')
+          .prepare('SELECT id FROM hr_employees WHERE business_id = ? AND upper(trim(national_id)) = ? LIMIT 1')
           .bind(businessId, nationalId)
           .first<{ id: string }>();
         if (duplicateNationalId && duplicateNationalId.id !== (explicitId || linkedEmployee?.id)) {
