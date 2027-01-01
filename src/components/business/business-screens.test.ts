@@ -156,7 +156,7 @@ describe('staff modal: issue company ID', () => {
   };
 
   it('offers Issue company ID for each member when the handler is provided', () => {
-    const html = renderToStaticMarkup(h(StaffManagerModal, { ...common, onIssueCredentials: async () => ({ company_id: 'CAS-P34', password: 'x' }) }));
+    const html = renderToStaticMarkup(h(StaffManagerModal, { ...common, onIssueCredentials: async () => ({ company_id: 'CAS-P34', setup_code: 'AbC234DeF567', expires_at: '2027-01-02T00:00:00.000Z' }) }));
     assert.match(html, /Issue company ID/);
   });
 
