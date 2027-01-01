@@ -390,6 +390,16 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                       setEmpId(linked?.id || '');
                       setEmpCode(linked?.employee_code || '');
                       setEmpName(selected?.name || linked?.full_name || '');
+                      setEmpDept(linked?.department || 'Operations');
+                      setEmpTitle(linked?.job_title || 'Staff');
+                      setEmpType(linked?.employment_type || 'PERMANENT');
+                      setEmpPayMethod(linked?.payment_method || 'MPESA');
+                      setEmpPhone(linked?.mpesa_phone || linked?.phone || '');
+                      setEmpKraPin(linked?.kra_pin || '');
+                      setEmpNssfNo(linked?.nssf_no || '');
+                      setEmpShifNo(linked?.shif_no || '');
+                      setEmpNationalId(linked?.national_id || '');
+                      setEmpVerifyStatus(linked?.verification_status || 'NEEDS_VERIFICATION');
                     }}
                     className="px-3 py-2 rounded-lg border border-slate-200 bg-white"
                   >
