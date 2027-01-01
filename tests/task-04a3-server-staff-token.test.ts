@@ -587,6 +587,34 @@ test('04A-3: server.ts and Worker return identical answers for valid, forged, ex
     assert.equal(hrCanCreateSupervisor.node.status, 200, JSON.stringify(hrCanCreateSupervisor.node.json));
     assert.equal((sqlite.prepare("SELECT role FROM shop_staff WHERE id = 'stf_new_supervisor'").get() as { role: string }).role, 'supervisor');
 
+    const firstHrIdentity = sqlite.prepare(
+      "SELECT id, employee_code, full_name, staff_id FROM hr_employees WHERE business_id = 'biz_a' AND staff_id = 'stf_new_supervisor'"
+    ).get() as { id: string; employee_code: string; full_name: string; staff_id: string } | undefined;
+    assert.ok(firstHrIdentity, 'saving operational staff must provision a linked ERP employee');
+    assert.equal(firstHrIdentity.full_name, 'New Supervisor');
+    assert.equal(firstHrIdentity.staff_id, 'stf_new_supervisor');
+    assert.match(firstHrIdentity.employee_code, /^STAFF-/);
+
+    const hrStaffRename = await both({
+      method: 'POST',
+      path: '/api/business/staff/save',
+      token: 'tok_a',
+      headers: { 'x-staff-token': hrToken },
+      body: { id: 'stf_new_supervisor', name: 'Updated Supervisor', role: 'supervisor', active: true },
+    });
+    assert.equal(hrStaffRename.worker.status, 200, JSON.stringify(hrStaffRename.worker.json));
+    assert.equal(hrStaffRename.node.status, 200, JSON.stringify(hrStaffRename.node.json));
+    const linkedAfterRename = sqlite.prepare(
+      "SELECT id, employee_code, full_name FROM hr_employees WHERE business_id = 'biz_a' AND staff_id = 'stf_new_supervisor'"
+    ).get() as { id: string; employee_code: string; full_name: string };
+    assert.equal(linkedAfterRename.id, firstHrIdentity.id);
+    assert.equal(linkedAfterRename.employee_code, firstHrIdentity.employee_code);
+    assert.equal(linkedAfterRename.full_name, 'Updated Supervisor');
+    assert.equal(
+      (sqlite.prepare("SELECT COUNT(*) AS count FROM hr_employees WHERE business_id = 'biz_a' AND staff_id = 'stf_new_supervisor'").get() as { count: number }).count,
+      1
+    );
+
     const hrCannotPostManualJournal = await both({
       method: 'POST',
       path: '/api/business/erp/manual-journal',
