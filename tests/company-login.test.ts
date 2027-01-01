@@ -385,6 +385,8 @@ test('owner, HR and the IT admin can issue sign-ins; a manager or cashier cannot
   for (const [id, role] of [['stf_hr', 'hr_manager'], ['stf_it', 'it_admin'], ['stf_mgr', 'manager'], ['stf_cash_1', 'cashier']]) {
     seedStaff(sqlite, 'biz_a', id, role);
   }
+  const issue = (staffId: string, staffToken?: string) =>
+    call(env, 'POST', '/api/business/staff/credentials', 'tok_a_owner', { staff_id: staffId }, staffToken);
   const signIn = async (staffId: string) => {
     const made = await issueAndSetPassword(env, staffId);
     const res = await call(env, 'POST', '/api/business/staff/company-login', 'tok_a_owner', {
