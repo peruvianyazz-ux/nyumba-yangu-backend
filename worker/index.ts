@@ -11396,6 +11396,67 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         return json({ settings: await listApprovalSettings(env.DB, user.uid) });
       }
 
+      // Staff complete their own password setup using the one-time code issued by HR/IT.
+      if (pathname === '/api/business/staff/complete-setup' && request.method === 'POST') {
+        const { user } = await requireSession(request, env, body, { allowSignin: true });
+        if (user.role !== 'vendor' || !parseVendorProfile(user.vendor_profile)) {
+          return json({ error: 'A Business account is required for staff sign-in.', code: 'BUSINESS_ACCOUNT_REQUIRED' }, 403);
+        }
+        const companyId = normaliseCompanyId(body.company_id);
+        const setupCode = typeof body.setup_code === 'string' ? body.setup_code.trim() : '';
+        const password = typeof body.password === 'string' ? body.password : '';
+        const passwordCheck = checkOwnerCompanyPassword(password, companyId);
+        if (!passwordCheck.ok) return json({ error: passwordCheck.message, code: passwordCheck.code }, 400);
+        const { userKey, ipKey } = await gateLoginLimit(request, env.DB, `${user.username}:staff-setup:${companyId}`);
+        const invite = COMPANY_ID_PATTERN.test(companyId)
+          ? await env.DB.prepare(
+              `SELECT i.id, i.token_hash, i.expires_at, i.used_at, s.id AS staff_id
+               FROM staff_credential_invites i
+               JOIN shop_staff s ON s.id = i.staff_id AND s.shop_uid = i.business_id
+               WHERE i.business_id = ? AND s.company_id = ? AND s.active = 1
+               ORDER BY i.created_at DESC LIMIT 1`
+            ).bind(user.uid, companyId).first<{ id: string; token_hash: string; expires_at: number; used_at: number | null; staff_id: string }>()
+          : null;
+        const nowSec = Math.floor(Date.now() / 1000);
+        const candidateHash = await sha256Hex(setupCode);
+        const valid = Boolean(
+          invite &&
+          invite.used_at === null &&
+          Number(invite.expires_at) > nowSec &&
+          constantTimeEqualText(candidateHash, invite.token_hash)
+        );
+        if (!valid || !invite) {
+          await kvCountFailure(env.DB, `rl:${userKey}`, WINDOW_SECONDS);
+          await kvCountFailure(env.DB, `rl:${ipKey}`, WINDOW_SECONDS);
+          return json({ error: 'Company ID or setup code is not recognised or has expired.' }, 401);
+        }
+        const salt = randomHex(16);
+        const hash = await hashPasswordWeb(password, salt);
+        const results = await env.DB.batch!([
+          env.DB.prepare(
+            `UPDATE shop_staff SET password_salt = ?, password_hash = ?, password_set_at = ?,
+               credentials_version = COALESCE(credentials_version, 1) + 1,
+               lock_stage = 0, failed_attempts = 0, locked_until = NULL, permanently_locked = 0
+             WHERE shop_uid = ? AND id = ? AND company_id = ? AND active = 1
+               AND EXISTS (
+                 SELECT 1 FROM staff_credential_invites i
+                 WHERE i.id = ? AND i.business_id = ? AND i.staff_id = shop_staff.id
+                   AND i.token_hash = ? AND i.used_at IS NULL AND i.expires_at > ?
+               )`
+          ).bind(salt, hash, nowSec, user.uid, invite.staff_id, companyId, invite.id, user.uid, candidateHash, nowSec),
+          env.DB.prepare(
+            'UPDATE staff_credential_invites SET used_at = ? WHERE id = ? AND business_id = ? AND staff_id = ? AND token_hash = ? AND used_at IS NULL AND expires_at > ?'
+          ).bind(nowSec, invite.id, user.uid, invite.staff_id, candidateHash, nowSec),
+        ]);
+        if (
+          Number(results[0]?.meta?.changes ?? 0) !== 1 ||
+          Number(results[1]?.meta?.changes ?? 0) !== 1
+        ) {
+          return json({ error: 'Company ID or setup code is not recognised or has expired.' }, 401);
+        }
+        return json({ ok: true, company_id: companyId });
+      }
+
       // Company ID and password for staff (step 1). The business device session must already exist.
       // A wrong ID, an unknown person and a wrong password return the same 401.
       if (pathname === '/api/business/staff/company-login' && request.method === 'POST') {
@@ -11505,19 +11566,37 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           if (!taken) companyId = candidate;
         }
         if (!companyId) return json({ error: 'Could not issue a unique company ID. Try again.' }, 503);
-        const password = generatePassword(secureRandomIndex);
-        const saltBytes = new Uint8Array(16);
-        crypto.getRandomValues(saltBytes);
-        const salt = [...saltBytes].map((b) => b.toString(16).padStart(2, '0')).join('');
-        const hash = await hashPasswordWeb(password, salt);
-        await env.DB.prepare(
-          `UPDATE shop_staff SET company_id = ?, password_salt = ?, password_hash = ?, password_set_at = ?,
-             lock_stage = 0, failed_attempts = 0, locked_until = NULL, permanently_locked = 0
-           WHERE shop_uid = ? AND id = ?`
-        )
-          .bind(companyId, salt, hash, Math.floor(Date.now() / 1000), ctx.business_id, member.id)
-          .run();
-        return json({ ok: true, company_id: companyId, password, shown_once: true });
+        // The employee chooses their own password. This code is random, short-lived and stored only as a hash.
+        const setupCode = generatePassword(secureRandomIndex);
+        const nowSec = Math.floor(Date.now() / 1000);
+        const inviteId = `sci_${randomHex(16)}`;
+        const tokenHash = await sha256Hex(setupCode);
+        const expiresAt = nowSec + 24 * 60 * 60;
+        const results = await env.DB.batch!([
+          env.DB.prepare(
+            'UPDATE staff_credential_invites SET used_at = ? WHERE business_id = ? AND staff_id = ? AND used_at IS NULL'
+          ).bind(nowSec, ctx.business_id, member.id),
+          env.DB.prepare(
+            `UPDATE shop_staff SET company_id = ?, password_salt = NULL, password_hash = NULL, password_set_at = NULL,
+               credentials_version = COALESCE(credentials_version, 1) + 1,
+               lock_stage = 0, failed_attempts = 0, locked_until = NULL, permanently_locked = 0
+             WHERE shop_uid = ? AND id = ? AND active = 1`
+          ).bind(companyId, ctx.business_id, member.id),
+          env.DB.prepare(
+            'INSERT INTO staff_credential_invites (id, business_id, staff_id, token_hash, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+          ).bind(inviteId, ctx.business_id, member.id, tokenHash, expiresAt, nowSec),
+        ]);
+        if (Number(results[1]?.meta?.changes ?? 0) !== 1) {
+          await env.DB.prepare('UPDATE staff_credential_invites SET used_at = ? WHERE id = ?').bind(nowSec, inviteId).run();
+          return json({ error: 'Staff member changed while issuing the setup code. Retry.' }, 409);
+        }
+        return json({
+          ok: true,
+          company_id: companyId,
+          setup_code: setupCode,
+          expires_at: new Date(expiresAt * 1000).toISOString(),
+          shown_once: true,
+        });
       }
 
       // Owner company sign-in: first-time setup, and recovery of a lost ID or password. Every computer
