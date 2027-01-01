@@ -2224,8 +2224,15 @@ async function loadCatalogue(db: D1Database, uid: string): Promise<VendorSku[]> 
   }));
 }
 
-/** The record with products and sales filled in, for reports. Reads every row of a row-store business. */
-async function loadVendorStateForReport(db: D1Database, uid: string): Promise<VendorStateDoc> {
+/**
+ * The record with products and sales filled in, for reports. Loading products reads every one a row-store
+ * business has, so a caller that only needs sales passes products: false.
+ */
+async function loadVendorStateForReport(
+  db: D1Database,
+  uid: string,
+  { products = true }: { products?: boolean } = {}
+): Promise<VendorStateDoc> {
   const state = await loadVendorState(db, uid);
   if (!state.rows_store) return state;
   const sales = await db
@@ -2235,7 +2242,7 @@ async function loadVendorStateForReport(db: D1Database, uid: string): Promise<Ve
   state.sales = (sales.results || [])
     .map((row) => JSON.parse(row.doc) as VendorSale)
     .sort((a, b) => (b.created_at || b.date || '').localeCompare(a.created_at || a.date || ''));
-  state.skus = await loadCatalogue(db, uid);
+  if (products) state.skus = await loadCatalogue(db, uid);
   return state;
 }
 
@@ -4983,7 +4990,7 @@ function validateSyncChange(change: unknown): SyncChange {
 
 // ---------- Main Edge Router ----------
 setIotaHost({
-  sales: async (env, uid) => (await loadVendorStateForReport(env.DB, uid)).sales,
+  sales: async (env, uid) => (await loadVendorStateForReport(env.DB, uid, { products: false })).sales,
   products: (env, uid) => loadCatalogue(env.DB, uid),
   async household(env, uid) {
     const row = await env.DB.prepare('SELECT payload FROM household_ledgers WHERE uid = ?')
@@ -18209,7 +18216,8 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           : todayIso(env).slice(0, 7);
 
         const [state, entitlements] = await Promise.all([
-          loadVendorStateForReport(env.DB, user.uid),
+          // Nothing in this summary is computed from the product list.
+          loadVendorStateForReport(env.DB, user.uid, { products: false }),
           computeVendorEntitlementsEdge(env.DB, user),
         ]);
         const prof = parseVendorProfile(user.vendor_profile);

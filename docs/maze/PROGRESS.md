@@ -1187,3 +1187,8 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Plan catalogue cached 60s per isolate.
 - Measured on local D1, 80,000 listings, rows read before -> after: storefront 160,040 -> 411; search "item" 320,339 -> 2,948; county or category with no match 80,047 -> 5; repeat app load 625 -> 7.
 - Open: z-report and ERP summary load every product (~22,000 reads at 20,000 products); town and business-type filters still walk listings; a 20,000-product upload writes ~260,000 rows, over the free plan's 100,000 a day.
+
+## 2027-01-01 Report reads (feat/report-reads)
+
+- ERP summary and the sales export no longer load the product list (neither uses it). Local D1, 20,000 products: ERP summary 22,947 -> 2,946 rows read on first open, 22,284 -> 2,283 after.
+- `/api/business/reports/z-report` still loads every product for stock totals. No component calls it (`getShopZReport` is only defined in `src/lib/api.ts`).
