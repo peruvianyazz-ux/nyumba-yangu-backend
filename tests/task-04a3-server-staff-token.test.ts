@@ -593,7 +593,7 @@ test('04A-3: server.ts and Worker return identical answers for valid, forged, ex
     assert.ok(firstHrIdentity, 'saving operational staff must provision a linked ERP employee');
     assert.equal(firstHrIdentity.full_name, 'New Supervisor');
     assert.equal(firstHrIdentity.staff_id, 'stf_new_supervisor');
-    assert.match(firstHrIdentity.employee_code, /^STAFF-/);
+    assert.match(firstHrIdentity.employee_code, /^EMP-[A-F0-9]{16}$/);
     sqlite.prepare(
       "UPDATE hr_employees SET department = 'Finance', job_title = 'Finance Supervisor', verification_status = 'VERIFIED' WHERE id = ?"
     ).run(firstHrIdentity.id);
