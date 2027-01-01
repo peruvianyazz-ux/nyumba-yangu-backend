@@ -878,16 +878,28 @@ export const payrollModule: WorkerModule = {
         }
       }
 
-      const nationalId =
-        typeof body.national_id === 'string' && body.national_id.trim()
-          ? body.national_id.trim().toUpperCase().slice(0, 32)
-          : null;
+      const targetEmployeeId = explicitId || linkedEmployee?.id || '';
+      const existingEmployee = targetEmployeeId
+        ? await env.DB
+            .prepare('SELECT * FROM hr_employees WHERE business_id = ? AND id = ? LIMIT 1')
+            .bind(businessId, targetEmployeeId)
+            .first<Record<string, unknown>>()
+        : null;
+      const existingText = (key: string): string | null => {
+        const value = body[key];
+        if (typeof value === 'string') return value.trim() ? value.trim() : null;
+        const stored = existingEmployee?.[key];
+        return typeof stored === 'string' ? stored : null;
+      };
+      const effectiveStaffId = staffId || (typeof existingEmployee?.staff_id === 'string' ? existingEmployee.staff_id : null);
+      const nationalIdRaw = existingText('national_id');
+      const nationalId = nationalIdRaw ? nationalIdRaw.toUpperCase().slice(0, 32) : null;
       if (nationalId) {
         const duplicateNationalId = await env.DB
           .prepare('SELECT id FROM hr_employees WHERE business_id = ? AND upper(trim(national_id)) = ? LIMIT 1')
           .bind(businessId, nationalId)
           .first<{ id: string }>();
-        if (duplicateNationalId && duplicateNationalId.id !== (explicitId || linkedEmployee?.id)) {
+        if (duplicateNationalId && duplicateNationalId.id !== targetEmployeeId) {
           throw new GuardError(
             409,
             'DUPLICATE_NATIONAL_ID',
@@ -900,7 +912,7 @@ export const payrollModule: WorkerModule = {
         .prepare('SELECT id FROM hr_employees WHERE business_id = ? AND employee_code = ? LIMIT 1')
         .bind(businessId, employeeCode)
         .first<{ id: string }>();
-      if (duplicateCode && duplicateCode.id !== (explicitId || linkedEmployee?.id)) {
+      if (duplicateCode && duplicateCode.id !== targetEmployeeId) {
         throw new GuardError(
           409,
           'DUPLICATE_EMPLOYEE_CODE',
@@ -908,10 +920,8 @@ export const payrollModule: WorkerModule = {
         );
       }
 
-      const userUid =
-        typeof body.user_uid === 'string' && body.user_uid.trim()
-          ? body.user_uid.trim().slice(0, 64)
-          : null;
+      const userUidRaw = existingText('user_uid');
+      const userUid = userUidRaw ? userUidRaw.slice(0, 64) : null;
       if (userUid && userUid !== businessId && userUid !== ctx.uid) {
         const memberRole = await env.DB
           .prepare(
@@ -924,16 +934,18 @@ export const payrollModule: WorkerModule = {
         }
       }
 
-      const id = explicitId || linkedEmployee?.id || makePayrollId('emp');
-      const empType = String(body.employment_type || 'PERMANENT').toUpperCase() as PayrollEmploymentType;
-      const payMethod = String(body.payment_method || 'MPESA').toUpperCase() as PayrollPaymentMethod;
-      const status = String(body.status || 'ACTIVE').toUpperCase() as PayrollEmployeeStatus;
+      const id = targetEmployeeId || makePayrollId('emp');
+      const empType = String(body.employment_type || existingEmployee?.employment_type || 'PERMANENT').toUpperCase() as PayrollEmploymentType;
+      const payMethod = String(body.payment_method || existingEmployee?.payment_method || 'MPESA').toUpperCase() as PayrollPaymentMethod;
+      const status = String(body.status || existingEmployee?.status || 'ACTIVE').toUpperCase() as PayrollEmployeeStatus;
       const verStatus: PayrollVerificationStatus =
-        body.verification_status === 'VERIFIED' ? 'VERIFIED' : 'NEEDS_VERIFICATION';
+        body.verification_status === 'VERIFIED' || (!body.verification_status && existingEmployee?.verification_status === 'VERIFIED')
+          ? 'VERIFIED'
+          : 'NEEDS_VERIFICATION';
       const hireDate =
         typeof body.hire_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.hire_date.trim())
           ? body.hire_date.trim()
-          : new Date().toISOString().slice(0, 10);
+          : (typeof existingEmployee?.hire_date === 'string' ? existingEmployee.hire_date : new Date().toISOString().slice(0, 10));
       const nowIso = new Date().toISOString();
 
       const resultPayload = { employee_id: id, employee_code: employeeCode };
@@ -948,24 +960,24 @@ export const payrollModule: WorkerModule = {
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
               branch_id = excluded.branch_id,
-              staff_id = excluded.staff_id,
-              user_uid = excluded.user_uid,
+              staff_id = COALESCE(excluded.staff_id, hr_employees.staff_id),
+              user_uid = COALESCE(excluded.user_uid, hr_employees.user_uid),
               full_name = excluded.full_name,
-              national_id = excluded.national_id,
-              kra_pin = excluded.kra_pin,
-              nssf_no = excluded.nssf_no,
-              shif_no = excluded.shif_no,
-              phone = excluded.phone,
-              email = excluded.email,
+              national_id = COALESCE(excluded.national_id, hr_employees.national_id),
+              kra_pin = COALESCE(excluded.kra_pin, hr_employees.kra_pin),
+              nssf_no = COALESCE(excluded.nssf_no, hr_employees.nssf_no),
+              shif_no = COALESCE(excluded.shif_no, hr_employees.shif_no),
+              phone = COALESCE(excluded.phone, hr_employees.phone),
+              email = COALESCE(excluded.email, hr_employees.email),
               department = excluded.department,
               job_title = excluded.job_title,
               employment_type = excluded.employment_type,
               payment_method = excluded.payment_method,
-              bank_name = excluded.bank_name,
-              bank_account_no = excluded.bank_account_no,
-              mpesa_phone = excluded.mpesa_phone,
+              bank_name = COALESCE(excluded.bank_name, hr_employees.bank_name),
+              bank_account_no = COALESCE(excluded.bank_account_no, hr_employees.bank_account_no),
+              mpesa_phone = COALESCE(excluded.mpesa_phone, hr_employees.mpesa_phone),
               hire_date = excluded.hire_date,
-              termination_date = excluded.termination_date,
+              termination_date = COALESCE(excluded.termination_date, hr_employees.termination_date),
               status = excluded.status,
               verification_status = excluded.verification_status,
               updated_at = excluded.updated_at
@@ -975,25 +987,25 @@ export const payrollModule: WorkerModule = {
             id,
             businessId,
             branchId,
-            staffId,
+            effectiveStaffId,
             userUid,
             employeeCode,
             fullName,
             nationalId,
-            typeof body.kra_pin === 'string' && body.kra_pin.trim() ? body.kra_pin.trim().toUpperCase().slice(0, 20) : null,
-            typeof body.nssf_no === 'string' && body.nssf_no.trim() ? body.nssf_no.trim().slice(0, 32) : null,
-            typeof body.shif_no === 'string' && body.shif_no.trim() ? body.shif_no.trim().slice(0, 32) : null,
-            typeof body.phone === 'string' && body.phone.trim() ? body.phone.trim().slice(0, 32) : null,
-            typeof body.email === 'string' && body.email.trim() ? body.email.trim().slice(0, 120) : null,
-            String(body.department || 'Operations').trim().slice(0, 64) || 'Operations',
-            String(body.job_title || 'Staff').trim().slice(0, 80) || 'Staff',
+            existingText('kra_pin')?.toUpperCase().slice(0, 20) || null,
+            existingText('nssf_no')?.slice(0, 32) || null,
+            existingText('shif_no')?.slice(0, 32) || null,
+            existingText('phone')?.slice(0, 32) || null,
+            existingText('email')?.slice(0, 120) || null,
+            String(body.department || existingEmployee?.department || 'Operations').trim().slice(0, 64) || 'Operations',
+            String(body.job_title || existingEmployee?.job_title || 'Staff').trim().slice(0, 80) || 'Staff',
             ['PERMANENT', 'CONTRACT', 'CASUAL', 'INTERN'].includes(empType) ? empType : 'PERMANENT',
             ['BANK', 'MPESA', 'CASH'].includes(payMethod) ? payMethod : 'MPESA',
-            typeof body.bank_name === 'string' && body.bank_name.trim() ? body.bank_name.trim().slice(0, 80) : null,
-            typeof body.bank_account_no === 'string' && body.bank_account_no.trim() ? body.bank_account_no.trim().slice(0, 48) : null,
-            typeof body.mpesa_phone === 'string' && body.mpesa_phone.trim() ? body.mpesa_phone.trim().slice(0, 32) : null,
+            existingText('bank_name')?.slice(0, 80) || null,
+            existingText('bank_account_no')?.slice(0, 48) || null,
+            existingText('mpesa_phone')?.slice(0, 32) || null,
             hireDate,
-            typeof body.termination_date === 'string' && body.termination_date.trim() ? body.termination_date.trim().slice(0, 10) : null,
+            existingText('termination_date')?.slice(0, 10) || null,
             ['ACTIVE', 'SUSPENDED', 'TERMINATED'].includes(status) ? status : 'ACTIVE',
             verStatus,
             ctx.staff_id || ctx.uid,
