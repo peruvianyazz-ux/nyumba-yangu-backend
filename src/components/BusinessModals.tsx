@@ -33,7 +33,8 @@ import {
 import {
   buildCategoryTaxTemplateForVertical,
   ETIMS_PAYMENT_LABELS,
-    formatKraHyphenatedCode,
+  ETIMS_TAX_TYPE_LABELS,
+  formatKraHyphenatedCode,
   getKraRefundReasonSpec,
   isValidKraPin,
   KRA_REFUND_REASONS,
@@ -146,9 +147,9 @@ function formatKenyanReceiptTimestamp(dateValue: string, createdAt?: string, fis
   const [year, month, day] = dateOnly.split('-');
   const today = formatter(new Date()).dateLabel;
   const dateLabel = year && month && day ? `${day}/${month}/${year}` : today;
-  // Older date-only records have no trustworthy transaction time. Never invent
-  // a time for them; today's date-only POS receipts use the live Nairobi time.
-  return { dateLabel, timeLabel: dateLabel === today ? formatter(new Date()).timeLabel : '—' };
+  // Legacy date-only records have no trustworthy transaction time. Never
+  // substitute the current clock; show the time as unavailable instead.
+  return { dateLabel, timeLabel: '—' };
 }
 
 export interface PosReceiptData {
