@@ -4047,7 +4047,37 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     })),
     [posSkuSearchIndex]
   );
-  const posSkuById = useMemo(() => new Map(skus.map((sku) => [sku.id, sku])), [skus]);
+  const posSkuById = useMemo(
+    () => new Map(skus.map((sku) => [sku.id, sku] as const)),
+    [skus]
+  );
+  const tillDepartments = useMemo(
+    () => skus.map((sku) => categoryBySku.get(sku.id)?.department),
+    [categoryBySku, skus]
+  );
+  const tillCategoryNames = useMemo(
+    () => tillDepartment
+      ? skus
+          .map((sku) => categoryBySku.get(sku.id))
+          .filter((category) => category?.department === tillDepartment)
+          .map((category) => category!.name)
+      : [],
+    [categoryBySku, skus, tillDepartment]
+  );
+  const quickTapSkus = useMemo(() => {
+    const limit = tillDepartment ? 90 : 18;
+    const matches: VendorSku[] = [];
+    for (const sku of skus) {
+      if (
+        matchesDepartment(categoryBySku.get(sku.id)?.department, tillDepartment) &&
+        (!tillCategory || categoryBySku.get(sku.id)?.name === tillCategory)
+      ) {
+        matches.push(sku);
+        if (matches.length >= limit) break;
+      }
+    }
+    return matches;
+  }, [categoryBySku, skus, tillCategory, tillDepartment]);
 
   const scanSuggestions = useMemo(() => {
     const q = scanInput.trim().toLocaleLowerCase();
@@ -13489,7 +13519,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           </span>
                         </div>
                         <CategoryChips
-                          departments={skus.map((s) => categoryBySku.get(s.id)?.department)}
+                          departments={tillDepartments}
                           value={tillDepartment}
                           onChange={(value) => {
                             setTillDepartment(value);
@@ -13498,20 +13528,13 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                         />
                         {tillDepartment && (
                           <CategoryChips
-                            departments={skus
-                              .map((s) => categoryBySku.get(s.id))
-                              .filter((c) => c?.department === tillDepartment)
-                              .map((c) => c!.name)}
+                            departments={tillCategoryNames}
                             value={tillCategory}
                             onChange={setTillCategory}
                           />
                         )}
                         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                          {skus
-                            .filter((s) => matchesDepartment(categoryBySku.get(s.id)?.department, tillDepartment))
-                            .filter((s) => !tillCategory || categoryBySku.get(s.id)?.name === tillCategory)
-                            .slice(0, tillDepartment ? 90 : 18)
-                            .map((sku) => {
+                          {quickTapSkus.map((sku) => {
                             const outOfStock = Number(sku.units_remaining || 0) <= 0;
                             return (
                               <button
