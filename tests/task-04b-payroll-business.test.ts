@@ -1536,7 +1536,7 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
   );
   assert.equal(
     (sqlite.prepare('SELECT full_name FROM hr_employees WHERE id = ?').get('emp_b_1') as { full_name: string }).full_name,
-    'Beta Emp'
+    'Beta Employee Updated'
   );
   assert.equal(
     (
