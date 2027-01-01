@@ -124,6 +124,13 @@ function seedBusiness(sqlite: DatabaseSync, uid: string, token: string) {
     .run(uid, `ent_${uid}`, nowIso, nowIso);
 }
 
+function seedDeviceSession(sqlite: DatabaseSync, uid: string, token: string, sessionId: string) {
+  const nowIso = new Date().toISOString();
+  const nowSec = Math.floor(Date.now() / 1000);
+  sqlite.prepare(`INSERT INTO sessions (digest, id, uid, expires, device_label, created, last_seen) VALUES (?, ?, ?, ?, 'test-device', ?, ?)`)
+    .run(sha256Hex(token), sessionId, uid, nowSec + 86_400, nowIso, nowIso);
+}
+
 function seedStaff(sqlite: DatabaseSync, businessId: string, staffId: string, role: string) {
   const nowIso = new Date().toISOString();
   sqlite
@@ -387,17 +394,20 @@ test('owner, HR and the IT admin can issue sign-ins; a manager or cashier cannot
   }
   const issue = (staffId: string, staffToken?: string) =>
     call(env, 'POST', '/api/business/staff/credentials', 'tok_a_owner', { staff_id: staffId }, staffToken);
-  const signIn = async (staffId: string) => {
+  const signIn = async (staffId: string, deviceToken: string) => {
+    seedDeviceSession(sqlite, 'biz_a', deviceToken, `sess_${staffId}`);
     const made = await issueAndSetPassword(env, staffId);
-    const res = await call(env, 'POST', '/api/business/staff/company-login', 'tok_a_owner', {
+    const res = await call(env, 'POST', '/api/business/staff/company-login', deviceToken, {
       company_id: String(made.json.company_id), password: String(made.json.password),
     });
+    assert.equal(res.status, 200, JSON.stringify(res.json));
     return String(res.json.staff_token);
   };
-  const hr = await signIn('stf_hr');
-  const it = await signIn('stf_it');
-  const mgr = await signIn('stf_mgr');
-  const cashier = await signIn('stf_cash_1');
+  // Each staff identity signs in on its own device session; a staff token is bound to that session.
+  const hr = await signIn('stf_hr', 'tok_hr_device');
+  const it = await signIn('stf_it', 'tok_it_device');
+  const mgr = await signIn('stf_mgr', 'tok_mgr_device');
+  const cashier = await signIn('stf_cash_1', 'tok_cashier_device');
 
   assert.equal((await issue('stf_cash_1', hr)).status, 200);
   assert.equal((await issue('stf_mgr', it)).status, 200);
