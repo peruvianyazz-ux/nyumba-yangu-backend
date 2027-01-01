@@ -297,7 +297,36 @@ export const PosReceiptModal: React.FC<{
   const paymentMeta =
     ETIMS_PAYMENT_LABELS[receipt.paymentMethod] || ETIMS_PAYMENT_LABELS.cash;
 
-  const signedGrandTotal = Math.abs(receipt.total) * (isCreditNote ? -1 : 1);
+  const signFactor = isCreditNote ? -1 : 1;
+  const totalTaxable = Math.round(
+    Math.abs(
+      typeof receipt.taxableAmount === 'number'
+        ? receipt.taxableAmount
+        : receipt.lines.reduce((sum, line) => sum + Number(line.taxableAmount ?? (
+            typeof line.taxAmount === 'number' ? line.lineTotal - line.taxAmount : line.lineTotal
+          )), 0)
+    ) * 100
+  ) / 100 * signFactor;
+  const totalTax = Math.round(
+    Math.abs(
+      typeof receipt.taxAmount === 'number'
+        ? receipt.taxAmount
+        : receipt.lines.reduce((sum, line) => sum + Number(line.taxAmount ?? 0), 0)
+    ) * 100
+  ) / 100 * signFactor;
+  const bandSummary = (['A', 'B', 'C', 'D', 'E'] as KraTaxTypeCode[])
+    .map((band) => {
+      const matching = receipt.lines.filter((line) => (line.taxTyCd || 'B') === band);
+      const base = Math.round(matching.reduce((sum, line) => sum + Math.abs(Number(
+        line.taxableAmount ?? (typeof line.taxAmount === 'number' ? line.lineTotal - line.taxAmount : line.lineTotal)
+      )), 0) * 100) / 100 * signFactor;
+      const tax = Math.round(matching.reduce((sum, line) => sum + Math.abs(Number(line.taxAmount ?? 0)), 0) * 100) / 100 * signFactor;
+      return { band, ratePct: ETIMS_TAX_TYPE_LABELS[band].ratePct, base, tax, total: Math.round((base + tax) * 100) / 100, count: matching.length };
+    })
+    .filter((band) => band.count > 0);
+  const hasTaxBreakdown = bandSummary.length > 0 || typeof receipt.taxableAmount === 'number' || typeof receipt.taxAmount === 'number';
+  const totalQuantity = receipt.lines.reduce((sum, line) => sum + Math.abs(Number(line.qty || 0)), 0);
+  const signedGrandTotal = Math.abs(receipt.total) * signFactor;
 
   const splitBreakdownLines =
     receipt.paymentMethod === 'split'
@@ -346,6 +375,14 @@ export const PosReceiptModal: React.FC<{
         return `${l.name} x${formatQty(q)} ${l.unit} @ ${formatMoney(Math.abs(l.unitPrice))} = ${formatMoney(tot)}`;
       }),
       '--------------------------------',
+      ...(hasTaxBreakdown ? [
+        'VAT BREAKDOWN (prices inclusive of VAT)',
+        'CODE  RATE   PRE-VAT    VAT      TOTAL',
+        ...bandSummary.map((band) => `${band.band.padEnd(4)} ${String(band.ratePct).padStart(3)}%  ${formatMoney(band.base).padStart(8)}  ${formatMoney(band.tax).padStart(7)}  ${formatMoney(band.total).padStart(8)}`),
+        `TOTAL PRE-VAT: ${formatMoney(totalTaxable)}`,
+        `TOTAL VAT:     ${formatMoney(totalTax)}`,
+      ] : []),
+      `TOTAL QTY: ${formatQty(totalQuantity)}`,
       `${isCreditNote ? 'TOTAL REFUND' : 'TOTAL'}: ${formatMoney(signedGrandTotal)}`,
       ...(showLoyaltySummary
         ? [`Loyalty points earned: +${Math.max(0, Number(receipt.loyaltyPointsEarned || 0))}`, `New points balance: ${Math.max(0, Number(receipt.loyaltyPointsBalance || 0))}`]
@@ -425,7 +462,15 @@ export const PosReceiptModal: React.FC<{
           })
           .join('')}
       </div>
+      ${hasTaxBreakdown ? `<div style="border-bottom:1px dashed #334155;padding-bottom:5px;margin-bottom:5px;font-size:9px">
+        <div style="font-weight:800;text-align:center;margin-bottom:3px">VAT BREAKDOWN · PRICES INCLUSIVE OF VAT</div>
+        <div style="display:grid;grid-template-columns:24px 34px 1fr 1fr 1fr;gap:2px;font-weight:800"><span>CODE</span><span>RATE</span><span style="text-align:right">PRE-VAT</span><span style="text-align:right">VAT</span><span style="text-align:right">TOTAL</span></div>
+        ${bandSummary.map((band) => `<div style="display:grid;grid-template-columns:24px 34px 1fr 1fr 1fr;gap:2px"><span>${band.band}</span><span>${band.ratePct}%</span><span style="text-align:right">${escapeReceiptHtml(formatMoney(band.base))}</span><span style="text-align:right">${escapeReceiptHtml(formatMoney(band.tax))}</span><strong style="text-align:right">${escapeReceiptHtml(formatMoney(band.total))}</strong></div>`).join('')}
+        <div style="display:flex;justify-content:space-between"><strong>TOTAL PRE-VAT</strong><strong>${escapeReceiptHtml(formatMoney(totalTaxable))}</strong></div>
+        <div style="display:flex;justify-content:space-between"><strong>TOTAL VAT</strong><strong>${escapeReceiptHtml(formatMoney(totalTax))}</strong></div>
+      </div>` : ''}
       <div style="border-bottom:1px dashed #334155;padding-bottom:6px;margin-bottom:6px">
+        <div style="display:flex;justify-content:space-between;font-size:9px"><span>Total Qty</span><strong>${escapeReceiptHtml(formatQty(totalQuantity))}</strong></div>
         <div style="display:flex;justify-content:space-between;font-size:${thermalWidth === 58 ? '12px' : '13px'};font-weight:800;margin-top:3px">
           <span>${isCreditNote ? 'TOTAL REFUND' : 'TOTAL'}</span>
           <span>${escapeReceiptHtml(formatMoney(signedGrandTotal))}</span>
@@ -575,7 +620,23 @@ export const PosReceiptModal: React.FC<{
               })}
             </div>
 
+            {hasTaxBreakdown && (
+              <div className="border-t border-dashed border-slate-300 pt-2.5 space-y-1">
+                <p className="text-[10px] font-bold text-slate-600 text-center">VAT BREAKDOWN · PRICES INCLUSIVE OF VAT</p>
+                <div className="grid grid-cols-[28px_38px_1fr_1fr_1fr] gap-1 text-[9px] font-bold text-slate-500">
+                  <span>CODE</span><span>RATE</span><span className="text-right">PRE-VAT</span><span className="text-right">VAT</span><span className="text-right">TOTAL</span>
+                </div>
+                {bandSummary.map((band) => (
+                  <div key={band.band} className="grid grid-cols-[28px_38px_1fr_1fr_1fr] gap-1 text-[10px] text-slate-700 tabular-nums">
+                    <span>{band.band}</span><span>{band.ratePct}%</span><span className="text-right">{formatMoney(band.base)}</span><span className="text-right">{formatMoney(band.tax)}</span><strong className="text-right">{formatMoney(band.total)}</strong>
+                  </div>
+                ))}
+                <div className="flex justify-between text-[10px] text-slate-600 pt-1"><span>TOTAL PRE-VAT</span><strong>{formatMoney(totalTaxable)}</strong></div>
+                <div className="flex justify-between text-[10px] text-slate-600"><span>TOTAL VAT</span><strong>{formatMoney(totalTax)}</strong></div>
+              </div>
+            )}
             <div className="border-t border-dashed border-slate-300 pt-2.5 space-y-1">
+              <div className="flex justify-between text-[10px] text-slate-500"><span>Total Qty</span><strong>{formatQty(totalQuantity)}</strong></div>
               <div className="flex justify-between text-sm font-bold text-slate-900 pt-0.5">
                 <span>{isCreditNote ? 'TOTAL REFUND' : 'TOTAL'}</span>
                 <span className="tabular-nums">{formatMoney(signedGrandTotal)}</span>
