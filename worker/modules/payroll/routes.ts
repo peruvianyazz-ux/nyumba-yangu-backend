@@ -909,7 +909,7 @@ export const payrollModule: WorkerModule = {
       }
 
       const duplicateCode = await env.DB
-        .prepare('SELECT id FROM hr_employees WHERE business_id = ? AND employee_code = ? LIMIT 1')
+        .prepare('SELECT id FROM hr_employees WHERE business_id = ? AND upper(trim(employee_code)) = upper(trim(?)) LIMIT 1')
         .bind(businessId, employeeCode)
         .first<{ id: string }>();
       if (duplicateCode && duplicateCode.id !== targetEmployeeId) {
