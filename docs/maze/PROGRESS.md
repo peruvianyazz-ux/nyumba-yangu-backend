@@ -1142,3 +1142,8 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Done: one DELETE per save. Row store (off by default): sale/edit statements now look rows up by primary key or code index instead of walking the business's catalogue.
 - Files: worker/index.ts, worker/modules/rowStore/salesStore.ts, tests/bulk-import-reads.test.ts.
 - Open: real D1 rows-read NOT MEASURED. server.ts has no FTS table. A single product edit still scans the index once.
+
+## biz_* consolidation, step 1: schema (1 Jan 2027, branch feat/biz-schema-step1)
+- Done: biz_daily (per product per day, kept by triggers) and biz_stock_levels (locations other than main/default).
+- Files: migrations/0127, 0128, tests/biz-daily-summary.test.ts.
+- Open: nothing reads either table yet. Next: move product and stock modules to biz_*. Real D1 NOT RUN.
