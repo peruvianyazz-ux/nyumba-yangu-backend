@@ -130,10 +130,34 @@ export const QrSvgGraphic: React.FC<{
   );
 };
 
+function formatKenyanReceiptTimestamp(dateValue: string, createdAt?: string, fiscalizedAt?: string): { dateLabel: string; timeLabel: string } {
+  const source = fiscalizedAt || createdAt || (dateValue.includes('T') ? dateValue : '');
+  const formatter = (value: Date) => ({
+    dateLabel: new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Africa/Nairobi', day: '2-digit', month: '2-digit', year: 'numeric',
+    }).format(value),
+    timeLabel: new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Africa/Nairobi', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+    }).format(value),
+  });
+  if (source) {
+    const parsed = new Date(source);
+    if (Number.isFinite(parsed.getTime())) return formatter(parsed);
+  }
+  const dateOnly = String(dateValue || '').slice(0, 10);
+  const [year, month, day] = dateOnly.split('-');
+  const today = formatter(new Date()).dateLabel;
+  const dateLabel = year && month && day ? `${day}/${month}/${year}` : today;
+  // Older date-only records have no trustworthy transaction time. Never invent
+  // a time for them; today's date-only POS receipts use the live Nairobi time.
+  return { dateLabel, timeLabel: dateLabel === today ? formatter(new Date()).timeLabel : '—' };
+}
+
 export interface PosReceiptData {
   receiptId?: string;
   receiptNo: string;
   date: string;
+  createdAt?: string;
   shopName: string;
   shopPhone?: string;
   kraPin?: string;
@@ -252,7 +276,6 @@ export const PosReceiptModal: React.FC<{
     queuedOffline: receipt.etims?.queued_offline,
   });
   const isFiscalized = complianceBadge.isCompliantTaxInvoice;
-  const hasEtimsActive = Boolean(receipt.etims && receipt.etims.mode !== 'disabled');
   const isProvisionalOffline = complianceBadge.isProvisionalOffline;
   const canFiscalize =
     Boolean(onFiscalize) &&
@@ -316,9 +339,10 @@ export const PosReceiptModal: React.FC<{
         ]
       : [];
 
-  const kraTimestamp = formatKraDateAndTime(
-    receipt.etims?.fiscalized_at,
-    `${receipt.date || new Date().toISOString().slice(0, 10)}T12:00:00`
+  const kraTimestamp = formatKenyanReceiptTimestamp(
+    receipt.date,
+    receipt.createdAt,
+    receipt.etims?.fiscalized_at
   );
   const resolvedRefundReason = isCreditNote
     ? getKraRefundReasonSpec(receipt.rfdRsnCd || receipt.etims?.rfd_rsn_cd)
@@ -333,8 +357,6 @@ export const PosReceiptModal: React.FC<{
       ...(receipt.shopPhone ? [`TEL: ${receipt.shopPhone}`] : []),
       ...(receipt.kraPin ? [`PIN: ${receipt.kraPin}`] : []),
       '--------------------------------',
-      `*** ${complianceBadge.documentTitle} ***`,
-      ...(!isFiscalized ? [complianceBadge.bannerText] : []),
       ...(isCreditNote
         ? [
             '*** CREDIT NOTE ***',
@@ -380,7 +402,7 @@ export const PosReceiptModal: React.FC<{
       '--------------------------------',
       ...(isFiscalized && receipt.etims
         ? [
-            'KRA SCU INFORMATION',
+            'FISCAL RECEIPT DETAILS',
             `Date: ${kraTimestamp.dateLabel}  Time: ${kraTimestamp.timeLabel}`,
             `SCU ID: ${receipt.etims.sdc_id || '—'}`,
             `CU Invoice No: ${receipt.etims.cu_invc_no || '—'}`,
@@ -393,8 +415,6 @@ export const PosReceiptModal: React.FC<{
             ...(receipt.etims.qr_url ? [`Verify: ${receipt.etims.qr_url}`] : []),
           ]
         : [
-            `eTIMS Status: ${complianceBadge.badgeText}`,
-            complianceBadge.bannerText,
           ]),
       'Thank you for shopping with us!',
     ];
@@ -406,7 +426,7 @@ export const PosReceiptModal: React.FC<{
     const qrTarget = receipt.etims?.qr_url || receipt.paymentQrPayload || '';
     const qrSvg = qrTarget ? buildQrSvgData(qrTarget) : null;
     const qrSizePx = thermalWidth === 58 ? 92 : 116;
-    const qrCaption = receipt.etims?.qr_url ? 'Scan to Verify KRA eTIMS' : 'Scan to Pay QR';
+    const qrCaption = receipt.etims?.qr_url ? 'Scan to verify receipt' : 'Scan to Pay QR';
 
     const html = `<div style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#0f172a;font-size:${fontSize};line-height:1.35">
       <div style="text-align:center;border-bottom:1px dashed #334155;padding-bottom:6px;margin-bottom:6px">
@@ -490,7 +510,7 @@ export const PosReceiptModal: React.FC<{
               ${receipt.etims.intrl_data ? `<div style="word-break:break-all">Internal Data: ${escapeReceiptHtml(formatKraHyphenatedCode(receipt.etims.intrl_data))}</div>` : ''}
               ${receipt.etims.rcpt_sign ? `<div style="word-break:break-all">Receipt Sign: ${escapeReceiptHtml(formatKraHyphenatedCode(receipt.etims.rcpt_sign))}</div>` : ''}
             </div>`
-          : `<div style="border-bottom:1px dashed #334155;padding-bottom:5px;margin-bottom:5px;text-align:center;font-size:9px;font-weight:700">${escapeReceiptHtml(complianceBadge.documentTitle)}<div style="font-weight:500">${escapeReceiptHtml(complianceBadge.bannerText)}</div></div>`
+          : ''
       }
       ${
         qrDataUrl
@@ -518,32 +538,15 @@ export const PosReceiptModal: React.FC<{
       className="fixed inset-0 z-50 w-full h-full bg-[#F8F8F8] dark:bg-black flex flex-col overflow-y-auto"
       role="dialog"
       aria-modal="true"
-      aria-label={isCreditNote ? 'KRA Credit Note' : 'POS Sale Receipt'}
+      aria-label={isCreditNote ? 'Return Receipt' : 'Sale Receipt'}
     >
       <div className="bg-white dark:bg-[#0A0A0A] border-x border-slate-200 dark:border-neutral-800 max-w-2xl mx-auto w-full flex-1 flex flex-col overflow-hidden">
         <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
           <div>
             <div className="flex items-center gap-2">
               <h3 className="text-base font-bold text-slate-900">
-                {isFiscalized
-                  ? isCreditNote
-                    ? 'KRA Credit Note'
-                    : 'Compliant KRA Tax Invoice'
-                  : isCreditNote
-                    ? 'Provisional Credit Receipt'
-                    : 'Provisional Receipt'}
+                {isCreditNote ? 'Return Receipt' : 'Sale Receipt'}
               </h3>
-              <span
-                className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase ${
-                  isFiscalized
-                    ? 'bg-[#ECF9F0] text-[#248F3B]'
-                    : complianceBadge.canonicalStatus === 'rejected'
-                      ? 'bg-red-50 text-[#D92B2B]'
-                      : 'bg-amber-50 text-[#D97706]'
-                }`}
-              >
-                {complianceBadge.badgeText}
-              </span>
             </div>
             <p className="text-xs text-slate-500 font-mono">{receipt.receiptNo}</p>
           </div>
@@ -561,9 +564,9 @@ export const PosReceiptModal: React.FC<{
           <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-2.5">
             {isCreditNote && (
               <div className="rounded-lg bg-amber-50 border border-amber-300 px-3 py-2 text-[11px] text-amber-950 space-y-0.5 text-center">
-                <p className="font-extrabold tracking-wide">CREDIT NOTE (rcptTyCd: R)</p>
+                <p className="font-extrabold tracking-wide">RETURN / REFUND</p>
                 <p className="text-[10px]">
-                  Original CU Inv No: <strong>{resolvedOrigCuInv || '—'}</strong>
+                  Original receipt: <strong>{receipt.receiptNo}</strong>
                 </p>
                 {resolvedRefundReason && (
                   <p className="text-[10px]">
@@ -772,7 +775,7 @@ export const PosReceiptModal: React.FC<{
                     {qrDataUrl ? (
                       <img
                         src={qrDataUrl}
-                        alt={receipt.etims?.qr_url ? 'KRA eTIMS Verification QR Code' : 'Payment QR Code'}
+                        alt={receipt.etims?.qr_url ? 'Receipt verification QR Code' : 'Payment QR Code'}
                         width={112}
                         height={112}
                         className="bg-white rounded-lg border border-slate-200 p-1"
@@ -800,7 +803,7 @@ export const PosReceiptModal: React.FC<{
           {!onOpenCreditNote && confirmCredit && canCreditNote && receipt.receiptId && onIssueCreditNote && (
             <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 space-y-2 font-sans">
               <p className="text-xs font-bold text-amber-950">
-                Issue KRA Credit Note (Returns Stock &amp; Reverses Output VAT)
+                Issue Return Receipt (Returns Stock &amp; Reverses Output VAT)
               </p>
               <input
                 type="text"
