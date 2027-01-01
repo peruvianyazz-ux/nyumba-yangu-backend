@@ -11269,7 +11269,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
              created_at, updated_at
            ) VALUES (?, ?, 'main', ?, ?, ?, 'Operations', ?, 'PERMANENT', 'MPESA', ?, ?, 'NEEDS_VERIFICATION', ?, ?, ?)
            ON CONFLICT(business_id, staff_id) WHERE staff_id IS NOT NULL AND trim(staff_id) <> ''
-           DO UPDATE SET full_name = excluded.full_name, status = excluded.status, updated_at = excluded.updated_at\`
+           DO UPDATE SET full_name = excluded.full_name, status = CASE WHEN hr_employees.status = 'TERMINATED' THEN 'TERMINATED' ELSE excluded.status END, updated_at = excluded.updated_at\`
         ).bind(
           employeeId, user.uid, id, employeeCode, name,
           role.replace(/_/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase()),
