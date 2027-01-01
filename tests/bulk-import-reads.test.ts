@@ -85,15 +85,16 @@ async function call(env: Parameters<typeof workerApp.fetch>[1], method: 'GET' | 
   return { status: res.status, json: (text ? JSON.parse(text) : {}) as Record<string, unknown> };
 }
 
-// The FTS table has no index on listing_id, so each DELETE by id reads all of it. An import must do that once.
-test('a bulk import scans the listing search index once, not once per product', async () => {
+// The FTS table has no index on listing_id, so rows are found by rowid, and a save of published products
+// replaces them without any delete.
+test('a bulk import writes each search entry once and deletes nothing', async () => {
   const { sqlite, env } = createEnv();
   seedBusiness(sqlite, 'biz_reads', 'tok_reads');
   const db = env.DB as unknown as { prepare: (sql: string) => unknown };
   const prepare = db.prepare.bind(db);
   let ftsDeletes = 0;
   db.prepare = (sql: string) => {
-    if (/^DELETE FROM vendor_listings_fts/.test(sql)) ftsDeletes += 1;
+    if (/^DELETE FROM vendor_listings_fts WHERE/.test(sql)) ftsDeletes += 1;
     return prepare(sql);
   };
   const upserts = Array.from({ length: 300 }, (_, i) => ({ id: `p${i}`, name: `Item ${i}`, cost_price: 1, sell_price: 2, units_remaining: 3 }));
@@ -111,7 +112,66 @@ test('a bulk import scans the listing search index once, not once per product', 
     ftsDeletes = 0;
     const res = await send();
     assert.equal(res.status, 200, await res.clone().text());
-    assert.equal(ftsDeletes, 1, `import ${attempt}`);
+    assert.equal(ftsDeletes, 0, `import ${attempt}`);
     assert.equal(indexed(), 300, 'every product is searchable exactly once');
   }
+});
+
+// Rows indexed before the rowid was derived from listing_id cannot be found by rowid.
+test('an index written before rowids were keyed is rebuilt once, leaving one entry per product', async () => {
+  const { sqlite, env } = createEnv();
+  seedBusiness(sqlite, 'biz_old', 'tok_old');
+  const upserts = [{ id: 'p1', name: 'Rice', cost_price: 1, sell_price: 2, units_remaining: 3 }];
+  const send = () =>
+    workerApp.fetch(
+      new Request('https://maze.test/api/business/skus/bulk', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer tok_old' },
+        body: JSON.stringify({ upserts }),
+      }),
+      env
+    );
+  assert.equal((await send()).status, 200);
+  const rows = () =>
+    sqlite.prepare("SELECT rowid, listing_id FROM vendor_listings_fts").all() as { rowid: number; listing_id: string }[];
+  const keyed = rows();
+  assert.equal(keyed.length, 1);
+
+  // Put the index back the way the old code left it, in a fresh Worker.
+  sqlite.prepare('UPDATE vendor_listings_fts SET rowid = 1').run();
+  sqlite.prepare("DELETE FROM kv_store WHERE k = 'migration:listings_fts_keyed_rowid_v1'").run();
+  const fresh = { ...env, DB: { ...env.DB, prepare: env.DB.prepare.bind(env.DB), batch: env.DB.batch?.bind(env.DB) } };
+  const res = await workerApp.fetch(
+    new Request('https://maze.test/api/business/skus/bulk', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer tok_old' },
+      body: JSON.stringify({ upserts }),
+    }),
+    fresh as typeof env
+  );
+  assert.equal(res.status, 200, await res.clone().text());
+  assert.deepEqual(rows(), keyed);
+});
+
+test('renaming replaces the search entry and unpublishing removes it', async () => {
+  const { sqlite, env } = createEnv();
+  seedBusiness(sqlite, 'biz_edit', 'tok_edit');
+  const save = async (name: string, published: boolean) => {
+    const res = await workerApp.fetch(
+      new Request('https://maze.test/api/business/skus/bulk', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer tok_edit' },
+        body: JSON.stringify({ upserts: [{ id: 'p1', name, published, cost_price: 1, sell_price: 2, units_remaining: 3 }] }),
+      }),
+      env
+    );
+    assert.equal(res.status, 200, await res.clone().text());
+  };
+  const names = () =>
+    (sqlite.prepare('SELECT product FROM vendor_listings_fts').all() as { product: string }[]).map((r) => r.product);
+  await save('Rice', true);
+  await save('Beans', true);
+  assert.deepEqual(names(), ['Beans']);
+  await save('Beans', false);
+  assert.deepEqual(names(), []);
 });

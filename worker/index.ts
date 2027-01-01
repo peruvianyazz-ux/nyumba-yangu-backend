@@ -2613,15 +2613,74 @@ async function syncTouchedVendorListingsEdge(
   if (includeText) {
     await syncVendorListingsFtsEdge(db, user, skus, touchedIds, skuById).catch(() => undefined);
   } else if (ftsDeleteListingIds.length > 0) {
+    // A sale never triggers the one-time rebuild: a leftover entry for a removed listing matches nothing.
     await deleteListingsFtsEdge(db, ftsDeleteListingIds).run().catch(() => undefined);
   }
   return kvBump(db, 'vendor:rev');
 }
 
+const FTS_INSERT_SQL =
+  'INSERT OR REPLACE INTO vendor_listings_fts (rowid, listing_id, product, brand, category, specs, shop_name, county, town) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)';
+const FTS_KEYED_FLAG = 'migration:listings_fts_keyed_rowid_v1';
+const keyedFtsDbs = new WeakSet<D1Database>();
+
+/**
+ * listing_id is UNINDEXED in the FTS table, so finding a row by it scans the whole index.
+ * Each row's rowid is therefore a hash of its listing_id (53 bits), which deletes can look up directly.
+ */
+function listingFtsRowid(listingId: string): number {
+  let high = 0x811c9dc5;
+  let low = 0x01000193;
+  for (let i = 0; i < listingId.length; i += 1) {
+    const code = listingId.charCodeAt(i);
+    high = Math.imul(high ^ code, 0x01000193);
+    low = Math.imul(low ^ code, 0x5bd1e995);
+  }
+  return (high & 0x1fffff) * 0x100000000 + (low >>> 0);
+}
+
+/** Rebuilds the search index once, because rows written before it was keyed cannot be found by rowid. */
+async function ensureKeyedListingsFts(db: D1Database, refillIfEmpty = false): Promise<void> {
+  if (!refillIfEmpty && keyedFtsDbs.has(db)) return;
+  if ((await kvGet(db, FTS_KEYED_FLAG)) === '1') {
+    const filled =
+      !refillIfEmpty || (await db.prepare('SELECT 1 AS n FROM vendor_listings_fts LIMIT 1').first());
+    if (filled) {
+      keyedFtsDbs.add(db);
+      return;
+    }
+  }
+  await db.prepare('DELETE FROM vendor_listings_fts').run();
+  let after = '';
+  for (;;) {
+    const page = await db
+      .prepare(
+        'SELECT id, product, brand, category, specs, shop_name, county, town FROM vendor_listings WHERE id > ? ORDER BY id LIMIT 500'
+      )
+      .bind(after)
+      .all<Record<'id' | 'product' | 'brand' | 'category' | 'specs' | 'shop_name' | 'county' | 'town', string | null>>();
+    const rows = page.results || [];
+    if (rows.length === 0) break;
+    const inserts = rows.map((r) =>
+      db
+        .prepare(FTS_INSERT_SQL)
+        .bind(listingFtsRowid(r.id as string), r.id, r.product, r.brand || '', r.category, r.specs || '', r.shop_name, r.county, r.town)
+    );
+    if (typeof db.batch === 'function') {
+      for (let i = 0; i < inserts.length; i += 40) await db.batch(inserts.slice(i, i + 40));
+    } else {
+      for (const stmt of inserts) await stmt.run();
+    }
+    after = rows[rows.length - 1].id as string;
+  }
+  await kvSet(db, FTS_KEYED_FLAG, '1', null);
+  keyedFtsDbs.add(db);
+}
+
 function deleteListingsFtsEdge(db: D1Database, listingIds: string[]): D1PreparedStatement {
   return db
-    .prepare('DELETE FROM vendor_listings_fts WHERE listing_id IN (SELECT value FROM json_each(?))')
-    .bind(JSON.stringify(listingIds));
+    .prepare('DELETE FROM vendor_listings_fts WHERE rowid IN (SELECT value FROM json_each(?))')
+    .bind(JSON.stringify(listingIds.map(listingFtsRowid)));
 }
 
 async function syncVendorListingsFtsEdge(
@@ -2634,20 +2693,19 @@ async function syncVendorListingsFtsEdge(
   if (touchedIds.size === 0) return;
   const profile = parseVendorProfile(user.vendor_profile);
   const skuById = skuByIdArg ?? new Map<string, VendorSku>(skus.map((s) => [s.id, s]));
-  // listing_id is not indexed in the FTS table, so every DELETE scans all of it: delete once for the whole save.
-  const stmts: D1PreparedStatement[] = [
-    deleteListingsFtsEdge(db, [...touchedIds].map((skuId) => `${user.uid}:${skuId}`)),
-  ];
+  await ensureKeyedListingsFts(db);
+  // INSERT OR REPLACE overwrites a listing's entry by rowid, so only listings leaving the index need a delete.
+  const stmts: D1PreparedStatement[] = [];
+  const goneIds: string[] = [];
   for (const skuId of touchedIds) {
     const listingId = `${user.uid}:${skuId}`;
     const sku = skuById.get(skuId);
     if (sku && sku.published !== false && profile?.county && profile?.town) {
       stmts.push(
         db
-          .prepare(
-            'INSERT INTO vendor_listings_fts (listing_id, product, brand, category, specs, shop_name, county, town) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-          )
+          .prepare(FTS_INSERT_SQL)
           .bind(
+            listingFtsRowid(listingId),
             listingId,
             sku.name,
             sku.brand || '',
@@ -2658,8 +2716,11 @@ async function syncVendorListingsFtsEdge(
             profile.town
           )
       );
+    } else {
+      goneIds.push(listingId);
     }
   }
+  if (goneIds.length > 0) stmts.unshift(deleteListingsFtsEdge(db, goneIds));
   if (stmts.length === 0) return;
   if (typeof db.batch === 'function') {
     for (let i = 0; i < stmts.length; i += 40) {
@@ -3008,11 +3069,8 @@ async function runExtendedTablesBootstrapLocalTest(db: D1Database): Promise<void
     'CREATE INDEX IF NOT EXISTS idx_chat_threads_kind_updated ON chat_threads (kind, updated DESC)',
     'CREATE INDEX IF NOT EXISTS idx_events_date_feat ON events (event_date, is_featured DESC)',
     'CREATE INDEX IF NOT EXISTS idx_market_prices_date ON market_prices (date DESC)',
-    'CREATE INDEX IF NOT EXISTS idx_vendor_listings_btype ON vendor_listings (business_type, price ASC)',
     'CREATE INDEX IF NOT EXISTS idx_encrypted_files_user ON encrypted_files (user_id, created_at DESC)',
     'CREATE INDEX IF NOT EXISTS idx_vendor_listings_canonical_price ON vendor_listings (canonical_key, price ASC)',
-    'CREATE INDEX IF NOT EXISTS idx_vendor_listings_cat_loc_price ON vendor_listings (category, county, town, price ASC)',
-    'CREATE INDEX IF NOT EXISTS idx_vendor_listings_vendor ON vendor_listings (vendor_uid)',
     'CREATE INDEX IF NOT EXISTS idx_canonical_catalog_key ON canonical_catalog (canonical_key)',
     'CREATE INDEX IF NOT EXISTS idx_canonical_catalog_dept_price ON canonical_catalog (department, ref_price ASC)',
     'CREATE INDEX IF NOT EXISTS idx_canonical_catalog_barcode ON canonical_catalog (barcode)',
@@ -3021,8 +3079,6 @@ async function runExtendedTablesBootstrapLocalTest(db: D1Database): Promise<void
     'CREATE INDEX IF NOT EXISTS idx_etims_queue_uid_status ON etims_queue (uid, status, created DESC)',
     'CREATE INDEX IF NOT EXISTS idx_etims_queue_receipt ON etims_queue (uid, receipt_id)',
     'CREATE INDEX IF NOT EXISTS idx_events_county_date_feat ON events (county, event_date, is_featured DESC)',
-    'CREATE INDEX IF NOT EXISTS idx_vendor_listings_btype_loc_price ON vendor_listings (business_type, county, town, price ASC)',
-    'CREATE INDEX IF NOT EXISTS idx_vendor_listings_town_price ON vendor_listings (county, town, price ASC)',
     'CREATE INDEX IF NOT EXISTS idx_kv_store_expires ON kv_store (expires_at)',
     'CREATE INDEX IF NOT EXISTS idx_market_prices_canon_date ON market_prices (product, date DESC)',
     'CREATE INDEX IF NOT EXISTS idx_register_shifts_tenant_opened ON register_shifts (tenant_id, opened_at DESC)',
@@ -3069,16 +3125,7 @@ async function runExtendedTablesBootstrapLocalTest(db: D1Database): Promise<void
         "CREATE VIRTUAL TABLE IF NOT EXISTS vendor_listings_fts USING fts5(listing_id UNINDEXED, product, brand, category, specs, shop_name, county, town, tokenize='unicode61')"
       )
       .run();
-    const hasFts = await db
-      .prepare('SELECT listing_id FROM vendor_listings_fts LIMIT 1')
-      .first<{ listing_id: string }>();
-    if (!hasFts) {
-      await db
-        .prepare(
-          "INSERT INTO vendor_listings_fts (listing_id, product, brand, category, specs, shop_name, county, town) SELECT id, product, COALESCE(brand, ''), category, COALESCE(specs, ''), shop_name, county, town FROM vendor_listings"
-        )
-        .run();
-    }
+    await ensureKeyedListingsFts(db, true);
   } catch {
     // Non-fatal if FTS5 not enabled in local SQLite mock
   }

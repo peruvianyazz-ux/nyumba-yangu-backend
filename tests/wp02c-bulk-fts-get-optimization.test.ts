@@ -429,7 +429,7 @@ test('2. POS sales, batch sales, sale edits, and existing-SKU restocks skip vend
   });
   assert.equal(restockNewRes.status, 200);
   const ftsWritesOnNewRestock = recorder.executed.filter(
-    (q) => /\bINSERT INTO vendor_listings_fts\b/i.test(q.sql)
+    (q) => /\bINSERT (OR REPLACE )?INTO vendor_listings_fts\b/i.test(q.sql)
   );
   assert.ok(
     ftsWritesOnNewRestock.length >= 1,

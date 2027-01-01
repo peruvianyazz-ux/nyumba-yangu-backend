@@ -1162,3 +1162,10 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Done: ROW_STORE_MOVES=on in wrangler.toml; a business still on the single record moves when its app next loads.
 - Measured on local D1, one business, 5,000 products (rows read / written): import new 10,009 / 75,008; re-import unchanged 15,010 / 4; second sale 143 / 67; first sale 5,241 / 368; edit one product 5,023 / 22; app load 625 / 0; idle poll 4 / 0.
 - Open: import writes are high (vendor_listings has 8 indexes); a product edit scans the whole FTS table; first-sale reads not traced. Production D1 NOT RUN.
+
+## 2027-01-01 Listing writes and search-index reads (feat/listing-writes)
+
+- Migration 0129 drops five `vendor_listings` indexes no query uses; their runtime `CREATE INDEX` lines are removed too.
+- Search-index rows are keyed by a hash of `listing_id`, so saves no longer scan the whole index. Existing rows are rebuilt once, on the next product save (flag `migration:listings_fts_keyed_rowid_v1`).
+- Measured on local D1, 5,000 products, rows read / written, before -> after: import new 20,013 / 75,008 -> 15,012 / 50,008; re-import 15,010 / 4 unchanged; edit one product 5,024 / 22 -> 22 / 16. Production: NOT RUN.
+- Noted, not fixed: marketplace text filters scan all listings; `pricingAnalytics/routes.ts` updates `vendor_listings.updated_at`, a column I found no definition for.
