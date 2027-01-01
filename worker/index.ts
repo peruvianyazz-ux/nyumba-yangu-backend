@@ -11265,6 +11265,61 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             contractEnd
           )
           .run();
+
+        // Provision exactly one ERP employee identity for this operational staff row.
+        // HR-owned fields (contracts, salary, statutory identifiers, deductions and payroll
+        // history) are deliberately not touched by Staff Manager updates.
+        const linkedEmployee = await env.DB.prepare(
+          'SELECT id FROM hr_employees WHERE business_id = ? AND staff_id = ? LIMIT 1'
+        )
+          .bind(user.uid, id)
+          .first<{ id: string }>();
+        if (linkedEmployee) {
+          await env.DB.prepare(
+            `UPDATE hr_employees
+             SET full_name = ?, status = CASE WHEN status = 'TERMINATED' THEN status ELSE ? END,
+                 updated_at = ?
+             WHERE business_id = ? AND staff_id = ?`
+          )
+            .bind(name, active ? 'ACTIVE' : 'SUSPENDED', stamp, user.uid, id)
+            .run();
+        } else {
+          const employeeId = `emp_${randomHex(12)}`;
+          const employeeCode = `STAFF-${randomHex(12).toUpperCase()}`;
+          await env.DB.prepare(
+            `INSERT OR IGNORE INTO hr_employees (
+              id, business_id, branch_id, staff_id, user_uid, employee_code, full_name,
+              department, job_title, employment_type, payment_method, hire_date, status,
+              verification_status, created_by, created_at, updated_at
+            ) VALUES (?, ?, 'main', ?, NULL, ?, ?, 'Operations', 'Staff', 'PERMANENT',
+              'MPESA', ?, ?, 'NEEDS_VERIFICATION', ?, ?, ?)`
+          )
+            .bind(
+              employeeId,
+              user.uid,
+              id,
+              employeeCode,
+              name,
+              stamp.slice(0, 10),
+              active ? 'ACTIVE' : 'SUSPENDED',
+              user.uid,
+              stamp,
+              stamp
+            )
+            .run();
+          const confirmed = await env.DB.prepare(
+            'SELECT id FROM hr_employees WHERE business_id = ? AND staff_id = ? LIMIT 1'
+          )
+            .bind(user.uid, id)
+            .first<{ id: string }>();
+          if (!confirmed) {
+            return json({
+              error: 'The staff account was saved, but its ERP employee record could not be created. Please retry or contact support.',
+              code: 'HR_EMPLOYEE_LINK_FAILED',
+            }, 409);
+          }
+        }
+
         if (active) {
           await env.DB.prepare(
             'UPDATE role_assignments SET role_id = ?, updated_at = ? WHERE business_id = ? AND (subject_uid = ? OR staff_id = ?)'
