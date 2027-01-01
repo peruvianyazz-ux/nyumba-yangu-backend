@@ -815,13 +815,9 @@ export const payrollModule: WorkerModule = {
       if (dup) return jsonResponse({ ok: true, deduplicated: true, ...dup });
 
       const fullName = String(body.full_name || '').trim().slice(0, 120);
-      const employeeCode = String(body.employee_code || '').trim().toUpperCase().slice(0, 32);
-      if (!fullName || !employeeCode) {
-        throw new GuardError(
-          400,
-          'INVALID_EMPLOYEE',
-          'full_name and employee_code are required.'
-        );
+      let employeeCode = String(body.employee_code || '').trim().toUpperCase().slice(0, 32);
+      if (!fullName) {
+        throw new GuardError(400, 'INVALID_EMPLOYEE', 'full_name is required.');
       }
 
       const explicitId =
@@ -849,7 +845,7 @@ export const payrollModule: WorkerModule = {
         typeof body.staff_id === 'string' && body.staff_id.trim()
           ? body.staff_id.trim().slice(0, 64)
           : null;
-      let linkedEmployee: { id: string; branch_id: string } | null = null;
+      let linkedEmployee: { id: string; branch_id: string; employee_code: string } | null = null;
       if (staffId) {
         const staffRow = await env.DB
           .prepare('SELECT id FROM shop_staff WHERE shop_uid = ? AND id = ? LIMIT 1')
@@ -859,9 +855,9 @@ export const payrollModule: WorkerModule = {
           throw new GuardError(404, 'STAFF_NOT_FOUND', 'Referenced staff member not found.');
         }
         linkedEmployee = await env.DB
-          .prepare('SELECT id, branch_id FROM hr_employees WHERE business_id = ? AND staff_id = ? LIMIT 1')
+          .prepare('SELECT id, branch_id, employee_code FROM hr_employees WHERE business_id = ? AND staff_id = ? LIMIT 1')
           .bind(businessId, staffId)
-          .first<{ id: string; branch_id: string }>();
+          .first<{ id: string; branch_id: string; employee_code: string }>();
         if (linkedEmployee && explicitId && explicitId !== linkedEmployee.id) {
           throw new GuardError(
             409,
@@ -891,6 +887,10 @@ export const payrollModule: WorkerModule = {
         const stored = existingEmployee?.[key];
         return typeof stored === 'string' ? stored : null;
       };
+      employeeCode = employeeCode || String(existingEmployee?.employee_code || '').trim().toUpperCase().slice(0, 32);
+      if (!employeeCode) {
+        throw new GuardError(400, 'INVALID_EMPLOYEE', 'employee_code is required for a new HR-only employee.');
+      }
       const effectiveStaffId = staffId || (typeof existingEmployee?.staff_id === 'string' ? existingEmployee.staff_id : null);
       const nationalIdRaw = existingText('national_id');
       const nationalId = nationalIdRaw ? nationalIdRaw.toUpperCase().slice(0, 32) : null;
