@@ -33,9 +33,7 @@ import {
 import {
   buildCategoryTaxTemplateForVertical,
   ETIMS_PAYMENT_LABELS,
-  ETIMS_TAX_TYPE_LABELS,
-  formatKraDateAndTime,
-  formatKraHyphenatedCode,
+    formatKraHyphenatedCode,
   getKraRefundReasonSpec,
   isValidKraPin,
   KRA_REFUND_REASONS,
@@ -298,43 +296,16 @@ export const PosReceiptModal: React.FC<{
   const paymentMeta =
     ETIMS_PAYMENT_LABELS[receipt.paymentMethod] || ETIMS_PAYMENT_LABELS.cash;
 
-  const signFactor = isCreditNote ? -1 : 1;
-  const totalTaxable =
-    typeof receipt.taxableAmount === 'number'
-      ? Math.abs(receipt.taxableAmount) * signFactor
-      : receipt.lines.reduce((acc, l) => acc + Math.abs(l.taxableAmount ?? l.lineTotal), 0) * signFactor;
-  const totalTax =
-    typeof receipt.taxAmount === 'number'
-      ? Math.abs(receipt.taxAmount) * signFactor
-      : receipt.lines.reduce((acc, l) => acc + Math.abs(l.taxAmount ?? 0), 0) * signFactor;
-  const signedGrandTotal = Math.abs(receipt.total) * signFactor;
-
-  const bandSummary = (['B', 'E', 'A', 'C', 'D'] as KraTaxTypeCode[])
-    .map((band) => {
-      const matching = receipt.lines.filter((l) => (l.taxTyCd || 'B') === band);
-      const base =
-        matching.reduce((acc, l) => acc + Math.abs(Number(l.taxableAmount ?? l.lineTotal ?? 0)), 0) *
-        signFactor;
-      const tax =
-        matching.reduce((acc, l) => acc + Math.abs(Number(l.taxAmount ?? 0)), 0) * signFactor;
-      return {
-        band,
-        label: ETIMS_TAX_TYPE_LABELS[band]?.shortLabel || band,
-        base: Math.round(base * 100) / 100,
-        tax: Math.round(tax * 100) / 100,
-        count: matching.length,
-      };
-    })
-    .filter((b) => b.count > 0 && (b.base !== 0 || b.tax !== 0));
+  const signedGrandTotal = Math.abs(receipt.total) * (isCreditNote ? -1 : 1);
 
   const splitBreakdownLines =
     receipt.paymentMethod === 'split'
       ? [
-          ...(receipt.cashAmount ? [{ label: 'Cash (01)', amount: receipt.cashAmount }] : []),
-          ...(receipt.mpesaAmount ? [{ label: 'M-Pesa (05)', amount: receipt.mpesaAmount }] : []),
-          ...(receipt.cardAmount ? [{ label: 'Bank Card (04)', amount: receipt.cardAmount }] : []),
-          ...(receipt.walletAmount ? [{ label: 'Wallet/QR (05)', amount: receipt.walletAmount }] : []),
-          ...(receipt.bankAmount ? [{ label: 'Bank Transfer (06)', amount: receipt.bankAmount }] : []),
+          ...(receipt.cashAmount ? [{ label: 'Cash', amount: receipt.cashAmount }] : []),
+          ...(receipt.mpesaAmount ? [{ label: 'M-Pesa', amount: receipt.mpesaAmount }] : []),
+          ...(receipt.cardAmount ? [{ label: 'Bank card', amount: receipt.cardAmount }] : []),
+          ...(receipt.walletAmount ? [{ label: 'Wallet / QR', amount: receipt.walletAmount }] : []),
+          ...(receipt.bankAmount ? [{ label: 'Bank transfer', amount: receipt.bankAmount }] : []),
         ]
       : [];
 
@@ -346,15 +317,12 @@ export const PosReceiptModal: React.FC<{
   const resolvedRefundReason = isCreditNote
     ? getKraRefundReasonSpec(receipt.rfdRsnCd || receipt.etims?.rfd_rsn_cd)
     : null;
-  const resolvedOrigCuInv =
-    receipt.orgInvcNo ?? receipt.etims?.org_invc_no ?? null;
-
   const buildPlainText = () => {
     const lines = [
       receipt.shopName,
       ...(receipt.location ? [receipt.location] : []),
       ...(receipt.shopPhone ? [`TEL: ${receipt.shopPhone}`] : []),
-      ...(receipt.kraPin ? [`PIN: ${receipt.kraPin}`] : []),
+      ...(isFiscalized && receipt.kraPin ? [`PIN: ${receipt.kraPin}`] : []),
       '--------------------------------',
       ...(isCreditNote
         ? [
@@ -369,7 +337,7 @@ export const PosReceiptModal: React.FC<{
       ...(receiptCustomerFirstName
         ? [`Customer: ${receiptCustomerFirstName}${receipt.customerPhone ? ` (${receipt.customerPhone})` : ''}`]
         : []),
-      ...(receipt.customerKraPin ? [`Customer PIN: ${receipt.customerKraPin}`] : []),
+      
       ...(receipt.creditDueDate ? [`Credit Due Date: ${receipt.creditDueDate}`] : []),
       '--------------------------------',
       ...receipt.lines.map((l) => {
@@ -423,7 +391,7 @@ export const PosReceiptModal: React.FC<{
         <div style="font-size:${thermalWidth === 58 ? '12px' : '14px'};font-weight:800">${escapeReceiptHtml(receipt.shopName)}</div>
         ${receipt.location ? `<div style="font-size:9px;color:#334155">${escapeReceiptHtml(receipt.location)}</div>` : ''}
         ${receipt.shopPhone ? `<div>TEL: ${escapeReceiptHtml(receipt.shopPhone)}</div>` : ''}
-        ${receipt.kraPin ? `<div style="font-weight:700">PIN: ${escapeReceiptHtml(receipt.kraPin)}</div>` : ''}
+        ${isFiscalized && receipt.kraPin ? `<div style="font-weight:700">PIN: ${escapeReceiptHtml(receipt.kraPin)}</div>` : ''}
       </div>
       ${
         isCreditNote
@@ -440,7 +408,7 @@ export const PosReceiptModal: React.FC<{
                <div>Date: ${escapeReceiptHtml(kraTimestamp.dateLabel)} &nbsp; Time: ${escapeReceiptHtml(kraTimestamp.timeLabel)}</div>
                <div>Cashier: ${escapeReceiptHtml(receipt.cashierName)}</div>
                ${receiptCustomerFirstName ? `<div>Customer: ${escapeReceiptHtml(receiptCustomerFirstName)}${receipt.customerPhone ? ` (${escapeReceiptHtml(receipt.customerPhone)})` : ''}</div>` : ''}
-               ${receipt.customerKraPin ? `<div>Customer PIN: ${escapeReceiptHtml(receipt.customerKraPin)}</div>` : ''}
+               
              </div>`
       }
       <div style="border-bottom:1px dashed #334155;padding-bottom:6px;margin-bottom:6px">
@@ -557,7 +525,7 @@ export const PosReceiptModal: React.FC<{
               {receipt.shopPhone && (
                 <p className="text-[11px] text-slate-700">TEL: {receipt.shopPhone}</p>
               )}
-              {receipt.kraPin && (
+              {isFiscalized && receipt.kraPin && (
                 <p className="text-[11px] font-semibold text-slate-800">PIN: {receipt.kraPin}</p>
               )}
               <p className="text-[11px] text-slate-500 mt-1">
@@ -565,7 +533,7 @@ export const PosReceiptModal: React.FC<{
               </p>
             </div>
 
-            {(receiptCustomerFirstName || receipt.customerKraPin) && (
+            {receiptCustomerFirstName && (
               <div className="border-b border-dashed border-slate-200 pb-2 text-[11px] text-slate-700 space-y-0.5">
                 {receiptCustomerFirstName && (
                   <div className="flex justify-between">
@@ -574,12 +542,6 @@ export const PosReceiptModal: React.FC<{
                       {receiptCustomerFirstName}
                       {receipt.customerPhone ? ` · ${receipt.customerPhone}` : ''}
                     </span>
-                  </div>
-                )}
-                {receipt.customerKraPin && (
-                  <div className="flex justify-between">
-                    <span>Customer PIN</span>
-                    <span className="font-semibold">{receipt.customerKraPin}</span>
                   </div>
                 )}
               </div>
