@@ -1,4 +1,5 @@
 import { MazeSelect } from '../MazeSelect.tsx';
+import { api } from '../../lib/api.ts';
 import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -22,6 +23,7 @@ import type {
   StatutoryReturnExport,
   StatutoryReturnType,
 } from '../../shared/payroll/engine.ts';
+import type { VendorStaffMember } from '../../shared/types.ts';
 
 interface PayrollHrConsoleProps {
   sessionToken: string;
@@ -69,8 +71,11 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
   const [overview, setOverview] = useState<PayrollOverviewResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [staffMembers, setStaffMembers] = useState<VendorStaffMember[]>([]);
 
   // Employee form
+  const [empId, setEmpId] = useState('');
+  const [empStaffId, setEmpStaffId] = useState('');
   const [empCode, setEmpCode] = useState('');
   const [empName, setEmpName] = useState('');
   const [empDept, setEmpDept] = useState('Operations');
@@ -220,6 +225,21 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
     void loadOverview();
   }, [loadOverview, periodYm]);
 
+  useEffect(() => {
+    let active = true;
+    void api.listStaff(sessionToken)
+      .then((res) => {
+        if (active) setStaffMembers(res.staff || []);
+      })
+      .catch(() => {
+        // Payroll remains usable for HR-only employee records if the operational
+        // staff directory is unavailable to the current session.
+      });
+    return () => {
+      active = false;
+    };
+  }, [sessionToken]);
+
   const unverifiedStatutoryCount = useMemo(
     () =>
       (overview?.statutory_rules || []).filter((r) => r.verification_status === 'NEEDS_VERIFICATION')
@@ -333,6 +353,8 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                   e.preventDefault();
                   void runAction(async () => {
                     await payrollApi.upsertEmployee(sessionToken, {
+                      id: empId || undefined,
+                      staff_id: empStaffId || undefined,
                       employee_code: empCode,
                       full_name: empName,
                       department: empDept,
@@ -346,6 +368,8 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                       national_id: empNationalId || undefined,
                       verification_status: empVerifyStatus,
                     });
+                    setEmpId('');
+                    setEmpStaffId('');
                     setEmpCode('');
                     setEmpName('');
                     onNotify('Employee record saved', 'ok');
@@ -354,7 +378,38 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                 className="rounded-xl border border-slate-200 bg-white p-5 space-y-3"
               >
                 <h4 className="text-sm font-bold text-slate-900">Add / Update Employee</h4>
+                <p className="text-xs text-slate-500">Link an existing More → Staff identity to update its ERP record. Staff identities already linked to payroll cannot be registered twice.</p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                  <MazeSelect
+                    value={empStaffId}
+                    onChange={(e) => {
+                      const nextStaffId = e.target.value;
+                      const selected = staffMembers.find((member) => member.id === nextStaffId);
+                      const linked = overview?.employees.find((employee) => employee.staff_id === nextStaffId);
+                      setEmpStaffId(nextStaffId);
+                      setEmpId(linked?.id || '');
+                      setEmpCode(linked?.employee_code || '');
+                      setEmpName(selected?.name || linked?.full_name || '');
+                      setEmpDept(linked?.department || 'Operations');
+                      setEmpTitle(linked?.job_title || 'Staff');
+                      setEmpType(linked?.employment_type || 'PERMANENT');
+                      setEmpPayMethod(linked?.payment_method || 'MPESA');
+                      setEmpPhone(linked?.mpesa_phone || linked?.phone || '');
+                      setEmpKraPin(linked?.kra_pin || '');
+                      setEmpNssfNo(linked?.nssf_no || '');
+                      setEmpShifNo(linked?.shif_no || '');
+                      setEmpNationalId(linked?.national_id || '');
+                      setEmpVerifyStatus(linked?.verification_status || 'NEEDS_VERIFICATION');
+                    }}
+                    className="px-3 py-2 rounded-lg border border-slate-200 bg-white"
+                  >
+                    <option value="">HR-only employee (no staff login)</option>
+                    {staffMembers.map((member) => (
+                      <option key={member.id} value={member.id}>
+                        {member.name} · {member.role}{overview?.employees.some((employee) => employee.staff_id === member.id) ? ' · Linked' : ' · Not linked'}
+                      </option>
+                    ))}
+                  </MazeSelect>
                   <input
                     required
                     placeholder="Employee Code (e.g. EMP-001)"

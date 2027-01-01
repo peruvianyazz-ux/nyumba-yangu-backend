@@ -11143,9 +11143,15 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           if (target && (id === staffActor.staffId || !canManageRole(staffActor.actorRole, target.role))) {
             return json({ error: 'You cannot remove yourself or someone at or above your own role.', code: 'ROLE_ABOVE_CLEARANCE' }, 403);
           }
-          await env.DB.prepare('DELETE FROM shop_staff WHERE id = ? AND shop_uid = ?')
-            .bind(id, user.uid)
-            .run();
+          // Keep the operational identity inactive so HR and payroll history remains linked.
+          await env.DB.batch!([
+            env.DB.prepare(
+              "UPDATE shop_staff SET active = 0, status = 'inactive', credentials_version = COALESCE(credentials_version, 1) + 1 WHERE id = ? AND shop_uid = ?"
+            ).bind(id, user.uid),
+            env.DB.prepare(
+              "UPDATE hr_employees SET status = 'SUSPENDED', updated_at = ? WHERE business_id = ? AND staff_id = ? AND status = 'ACTIVE'"
+            ).bind(stamp, user.uid, id),
+          ]);
           await env.DB.prepare(
             'UPDATE role_assignments SET active = 0, updated_at = ? WHERE business_id = ? AND (subject_uid = ? OR staff_id = ?)'
           )
@@ -11249,29 +11255,37 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             ? existingVersion + 1
             : existingVersion
           : Math.max(2, Math.floor(Date.now() / 1000));
-        await env.DB.prepare(
-          // An update, not a replace: a replace would wipe the company ID, password and lockout columns.
+        // Provision one deterministic ERP employee identity for each operational staff identity.
+        const identityHash = await sha256Hex(user.uid + ':' + id);
+        const employeeId = 'emp_staff_' + identityHash.slice(0, 24);
+        const employeeCode = 'EMP-' + identityHash.slice(0, 16).toUpperCase();
+        const employeeStatus = active ? 'ACTIVE' : 'SUSPENDED';
+        const staffWrite = env.DB.prepare(
           `INSERT INTO shop_staff (id, shop_uid, name, role, pin_salt, pin_hash, active, status, created, credentials_version, contract_end)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(id) DO UPDATE SET name = excluded.name, role = excluded.role, pin_salt = excluded.pin_salt,
              pin_hash = excluded.pin_hash, active = excluded.active, status = excluded.status,
              credentials_version = excluded.credentials_version, contract_end = excluded.contract_end
            WHERE shop_staff.shop_uid = excluded.shop_uid`
-        )
-          .bind(
-            id,
-            user.uid,
-            name,
-            role,
-            pinSalt,
-            pinHash,
-            active,
-            active ? 'active' : 'inactive',
-            existing?.created || stamp,
-            nextVersion,
-            contractEnd
-          )
-          .run();
+        ).bind(
+          id, user.uid, name, role, pinSalt, pinHash, active, active ? 'active' : 'inactive',
+          existing?.created || stamp, nextVersion, contractEnd
+        );
+        const hrWrite = env.DB.prepare(
+          `INSERT INTO hr_employees (
+             id, business_id, branch_id, staff_id, employee_code, full_name, department, job_title,
+             employment_type, payment_method, hire_date, status, verification_status, created_by,
+             created_at, updated_at
+           ) VALUES (?, ?, 'main', ?, ?, ?, 'Operations', ?, 'PERMANENT', 'MPESA', ?, ?, 'NEEDS_VERIFICATION', ?, ?, ?)
+           ON CONFLICT(business_id, staff_id) WHERE staff_id IS NOT NULL AND trim(staff_id) <> ''
+           DO UPDATE SET full_name = excluded.full_name, status = CASE WHEN hr_employees.status = 'TERMINATED' THEN 'TERMINATED' WHEN excluded.status = 'SUSPENDED' THEN 'SUSPENDED' ELSE hr_employees.status END, updated_at = excluded.updated_at`
+        ).bind(
+          employeeId, user.uid, id, employeeCode, name,
+          role.replace(/_/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase()),
+          stamp.slice(0, 10), employeeStatus, staffActor.staffId || user.uid, stamp, stamp
+        );
+        await env.DB.batch!([staffWrite, hrWrite]);
+
         if (active) {
           await env.DB.prepare(
             'UPDATE role_assignments SET role_id = ?, updated_at = ? WHERE business_id = ? AND (subject_uid = ? OR staff_id = ?)'

@@ -79,6 +79,40 @@ test('the server enforces clearance when saving staff and issuing sign-in detail
   const made = await post('st_owner', '/api/business/staff/save', { id: 'st_new', name: 'New', role: 'procurement' });
   assert.equal(made.status, 200, JSON.stringify(made.json));
   assert.equal((sqlite.prepare("SELECT role FROM shop_staff WHERE id = 'st_new'").get() as { role: string }).role, 'procurement');
+
+  // More → Staff provisions exactly one ERP employee and subsequent edits sync only shared fields.
+  const firstHr = sqlite.prepare(
+    "SELECT id, employee_code, full_name FROM hr_employees WHERE business_id = 'biz_r' AND staff_id = 'st_new'"
+  ).get() as { id: string; employee_code: string; full_name: string };
+  assert.ok(firstHr.id);
+  assert.match(firstHr.employee_code, /^EMP-[A-F0-9]{16}$/);
+  assert.equal(firstHr.full_name, 'New');
+  assert.equal(
+    (sqlite.prepare("SELECT COUNT(*) AS count FROM hr_employees WHERE business_id = 'biz_r' AND staff_id = 'st_new'").get() as { count: number }).count,
+    1
+  );
+  sqlite.prepare("UPDATE hr_employees SET department = 'Finance', job_title = 'Accountant', status = 'SUSPENDED' WHERE id = ?").run(firstHr.id);
+  const updatedStaff = await post('st_owner', '/api/business/staff/save', {
+    id: 'st_new', name: 'New Updated', role: 'procurement',
+  });
+  assert.equal(updatedStaff.status, 200, JSON.stringify(updatedStaff.json));
+  const syncedHr = sqlite.prepare('SELECT id, full_name, department, job_title, status FROM hr_employees WHERE id = ?')
+    .get(firstHr.id) as { id: string; full_name: string; department: string; job_title: string; status: string };
+  assert.equal(syncedHr.full_name, 'New Updated');
+  assert.equal(syncedHr.department, 'Finance');
+  assert.equal(syncedHr.job_title, 'Accountant');
+  assert.equal(syncedHr.status, 'SUSPENDED', 'Staff edits must not override an HR suspension.');
+
+  // Deactivating staff suspends, but does not delete, the linked HR identity.
+  const deactivated = await post('st_owner', '/api/business/staff/save', {
+    id: 'st_new', name: 'New Updated', role: 'procurement', active: false,
+  });
+  assert.equal(deactivated.status, 200, JSON.stringify(deactivated.json));
+  assert.equal(
+    (sqlite.prepare('SELECT status FROM hr_employees WHERE id = ?').get(firstHr.id) as { status: string }).status,
+    'SUSPENDED'
+  );
+  assert.equal((sqlite.prepare("SELECT COUNT(*) AS count FROM hr_employees WHERE id = ?").get(firstHr.id) as { count: number }).count, 1);
   assert.equal((await post('st_owner', '/api/business/staff/save', { name: 'X', role: 'wizard' })).status, 400);
 
   // HR manages people below the owner only.
