@@ -276,7 +276,6 @@ export const PosReceiptModal: React.FC<{
     queuedOffline: receipt.etims?.queued_offline,
   });
   const isFiscalized = complianceBadge.isCompliantTaxInvoice;
-  const isProvisionalOffline = complianceBadge.isProvisionalOffline;
   const canFiscalize =
     Boolean(onFiscalize) &&
     Boolean(receipt.receiptId) &&
@@ -376,23 +375,14 @@ export const PosReceiptModal: React.FC<{
       ...receipt.lines.map((l) => {
         const q = isCreditNote ? -Math.abs(l.qty) : l.qty;
         const tot = isCreditNote ? -Math.abs(l.lineTotal) : l.lineTotal;
-        return `${l.name}${l.taxTyCd ? ` [${l.taxTyCd}]` : ''} x${formatQty(q)} ${l.unit} @ ${formatMoney(Math.abs(l.unitPrice))} = ${formatMoney(tot)}`;
+        return `${l.name} x${formatQty(q)} ${l.unit} @ ${formatMoney(Math.abs(l.unitPrice))} = ${formatMoney(tot)}`;
       }),
       '--------------------------------',
-      ...bandSummary.map(
-        (b) => `Tax [${b.band}] ${b.label}: Base ${formatMoney(b.base)} | VAT ${formatMoney(b.tax)}`
-      ),
-      ...(totalTax !== 0
-        ? [
-            `Taxable Amt: ${formatMoney(totalTaxable)}`,
-            `VAT / Tax:   ${formatMoney(totalTax)}`,
-          ]
-        : []),
       `${isCreditNote ? 'TOTAL REFUND' : 'TOTAL'}: ${formatMoney(signedGrandTotal)}`,
       ...(showLoyaltySummary
         ? [`Loyalty points earned: +${Math.max(0, Number(receipt.loyaltyPointsEarned || 0))}`, `New points balance: ${Math.max(0, Number(receipt.loyaltyPointsBalance || 0))}`]
         : []),
-      `${isCreditNote ? 'Refund Method' : 'Tender'}: ${paymentMeta.label} (${paymentMeta.kraLabel})${
+      `${isCreditNote ? 'Refund Method' : 'Tender'}: ${paymentMeta.label}${
         receipt.paymentProvider ? ` · ${receipt.paymentProvider}` : ''
       }${receipt.paymentReference ? ` · Ref: ${receipt.paymentReference}` : ''}`,
       ...splitBreakdownLines.map((s) => `  - ${s.label}: ${formatMoney(s.amount)}`),
@@ -440,7 +430,7 @@ export const PosReceiptModal: React.FC<{
           ? `<div style="text-align:center;border:1.5px solid #0f172a;padding:4px;margin-bottom:6px;font-weight:800;letter-spacing:0.06em">CREDIT NOTE</div>
              <div style="font-size:10px;border-bottom:1px dashed #334155;padding-bottom:5px;margin-bottom:5px">
                <div><strong>CN No:</strong> ${escapeReceiptHtml(receipt.receiptNo)}</div>
-               <div><strong>Original CU Inv No:</strong> ${escapeReceiptHtml(resolvedOrigCuInv || '—')}</div>
+               <div><strong>Return reference:</strong> ${escapeReceiptHtml(receipt.receiptNo)}</div>
                ${resolvedRefundReason ? `<div><strong>Refund Reason:</strong> ${escapeReceiptHtml(resolvedRefundReason.label)}</div>` : ''}
                <div>Date: ${escapeReceiptHtml(kraTimestamp.dateLabel)} ${escapeReceiptHtml(kraTimestamp.timeLabel)}</div>
                <div>Cashier: ${escapeReceiptHtml(receipt.cashierName)}</div>
@@ -459,7 +449,7 @@ export const PosReceiptModal: React.FC<{
             const signedQty = isCreditNote ? -Math.abs(l.qty) : l.qty;
             const signedTotal = isCreditNote ? -Math.abs(l.lineTotal) : l.lineTotal;
             return `<div style="margin-bottom:4px">
-              <div style="font-weight:700">${escapeReceiptHtml(l.name)}${l.taxTyCd ? ` [${escapeReceiptHtml(l.taxTyCd)}]` : ''}</div>
+              <div style="font-weight:700">${escapeReceiptHtml(l.name)}</div>
               <div style="display:flex;justify-content:space-between">
                 <span>${escapeReceiptHtml(formatQty(signedQty))} ${escapeReceiptHtml(l.unit)} x ${escapeReceiptHtml(formatMoney(Math.abs(l.unitPrice)))}</span>
                 <strong>${escapeReceiptHtml(formatMoney(signedTotal))}</strong>
@@ -469,26 +459,12 @@ export const PosReceiptModal: React.FC<{
           .join('')}
       </div>
       <div style="border-bottom:1px dashed #334155;padding-bottom:6px;margin-bottom:6px">
-        ${bandSummary
-          .map(
-            (b) => `<div style="display:flex;justify-content:space-between;font-size:9px">
-              <span>Band [${escapeReceiptHtml(b.band)}] ${escapeReceiptHtml(b.label)}</span>
-              <span>${escapeReceiptHtml(formatMoney(b.base))} / VAT ${escapeReceiptHtml(formatMoney(b.tax))}</span>
-            </div>`
-          )
-          .join('')}
-        ${
-          totalTax !== 0
-            ? `<div style="display:flex;justify-content:space-between;margin-top:2px"><span>Taxable (Ex-VAT)</span><span>${escapeReceiptHtml(formatMoney(totalTaxable))}</span></div>
-               <div style="display:flex;justify-content:space-between"><span>Output VAT</span><span>${escapeReceiptHtml(formatMoney(totalTax))}</span></div>`
-            : ''
-        }
         <div style="display:flex;justify-content:space-between;font-size:${thermalWidth === 58 ? '12px' : '13px'};font-weight:800;margin-top:3px">
           <span>${isCreditNote ? 'TOTAL REFUND' : 'TOTAL'}</span>
           <span>${escapeReceiptHtml(formatMoney(signedGrandTotal))}</span>
         </div>
         ${showLoyaltySummary ? `<div style="display:flex;justify-content:space-between;margin-top:4px"><span>Points earned</span><strong>+${Math.max(0, Number(receipt.loyaltyPointsEarned || 0))}</strong></div><div style="display:flex;justify-content:space-between"><span>New points balance</span><strong>${Math.max(0, Number(receipt.loyaltyPointsBalance || 0))}</strong></div>` : ''}
-        <div style="display:flex;justify-content:space-between;margin-top:3px"><span>${isCreditNote ? 'Refund Tender' : 'Tender'}</span><strong>${escapeReceiptHtml(paymentMeta.label)} (${escapeReceiptHtml(paymentMeta.kraCode)})</strong></div>
+        <div style="display:flex;justify-content:space-between;margin-top:3px"><span>${isCreditNote ? 'Refund Tender' : 'Tender'}</span><strong>${escapeReceiptHtml(paymentMeta.label)}</strong></div>
         ${receipt.paymentProvider ? `<div style="display:flex;justify-content:space-between"><span>Channel</span><span>${escapeReceiptHtml(receipt.paymentProvider)}</span></div>` : ''}
         ${receipt.paymentReference ? `<div style="display:flex;justify-content:space-between"><span>Ref / Auth</span><strong>${escapeReceiptHtml(receipt.paymentReference)}</strong></div>` : ''}
         ${receipt.settlementStatus === 'pending_clearance' ? `<div style="display:flex;justify-content:space-between;font-weight:700"><span>Settlement</span><span>PENDING CLEARANCE</span></div>` : receipt.settlementStatus === 'verified' ? `<div style="display:flex;justify-content:space-between"><span>Settlement</span><span>VERIFIED RECEIVED</span></div>` : ''}
@@ -503,7 +479,7 @@ export const PosReceiptModal: React.FC<{
       ${
         isFiscalized && receipt.etims
           ? `<div style="border-bottom:1px dashed #334155;padding-bottom:6px;margin-bottom:6px;font-size:9px">
-              <div style="font-weight:800;text-align:center;margin-bottom:2px">KRA SCU INFORMATION</div>
+              <div style="font-weight:800;text-align:center;margin-bottom:2px">FISCAL RECEIPT DETAILS</div>
               <div style="display:flex;justify-content:space-between"><span>Date: ${escapeReceiptHtml(kraTimestamp.dateLabel)}</span><span>Time: ${escapeReceiptHtml(kraTimestamp.timeLabel)}</span></div>
               <div>SCU ID: <strong>${escapeReceiptHtml(receipt.etims.sdc_id || '—')}</strong></div>
               <div>CU Invoice No: <strong>${escapeReceiptHtml(receipt.etims.cu_invc_no || '—')}</strong></div>
@@ -565,9 +541,7 @@ export const PosReceiptModal: React.FC<{
             {isCreditNote && (
               <div className="rounded-lg bg-amber-50 border border-amber-300 px-3 py-2 text-[11px] text-amber-950 space-y-0.5 text-center">
                 <p className="font-extrabold tracking-wide">RETURN / REFUND</p>
-                <p className="text-[10px]">
-                  Original receipt: <strong>{receipt.receiptNo}</strong>
-                </p>
+                <p className="text-[10px]">Your return has been recorded.</p>
                 {resolvedRefundReason && (
                   <p className="text-[10px]">
                     Reason: <strong>{resolvedRefundReason.label}</strong>
@@ -626,11 +600,6 @@ export const PosReceiptModal: React.FC<{
                       <div className="min-w-0">
                         <p className="font-semibold text-slate-900 truncate">
                           {line.name}{' '}
-                          {line.taxTyCd && (
-                            <span className="text-[10px] font-bold text-slate-500">
-                              [{line.taxTyCd}]
-                            </span>
-                          )}
                         </p>
                         <p className="text-[11px] text-slate-500">
                           {formatQty(signedQty)} {line.unit} × {formatMoney(Math.abs(line.unitPrice))}
@@ -646,28 +615,6 @@ export const PosReceiptModal: React.FC<{
             </div>
 
             <div className="border-t border-dashed border-slate-300 pt-2.5 space-y-1">
-              {bandSummary.map((b) => (
-                <div key={b.band} className="flex justify-between text-[10px] text-slate-500">
-                  <span>
-                    Tax Band [{b.band}] ({b.label})
-                  </span>
-                  <span className="tabular-nums">
-                    {formatMoney(b.base)} · VAT {formatMoney(b.tax)}
-                  </span>
-                </div>
-              ))}
-              {(totalTax !== 0 || receipt.lines.some((l) => l.taxTyCd === 'B' || l.taxTyCd === 'E')) && (
-                <>
-                  <div className="flex justify-between text-[11px] text-slate-600 pt-0.5">
-                    <span>Taxable Base (Ex-VAT)</span>
-                    <span className="tabular-nums">{formatMoney(totalTaxable)}</span>
-                  </div>
-                  <div className="flex justify-between text-[11px] text-slate-600">
-                    <span>Output VAT / Tax</span>
-                    <span className="tabular-nums">{formatMoney(totalTax)}</span>
-                  </div>
-                </>
-              )}
               <div className="flex justify-between text-sm font-bold text-slate-900 pt-0.5">
                 <span>{isCreditNote ? 'TOTAL REFUND' : 'TOTAL'}</span>
                 <span className="tabular-nums">{formatMoney(signedGrandTotal)}</span>
@@ -736,7 +683,7 @@ export const PosReceiptModal: React.FC<{
               )}
             </div>
 
-            {(isFiscalized || hasEtimsActive || receipt.paymentQrPayload) && (
+            {(isFiscalized || receipt.paymentQrPayload) && (
               <div className="border-t border-dashed border-slate-300 pt-2.5 space-y-2">
                 {isFiscalized && receipt.etims ? (
                   <div className="space-y-0.5 text-[10px] text-slate-700">
