@@ -195,7 +195,7 @@ export async function loadWarehouseProducts(
   db: Env['DB'],
   businessId: string,
   ids?: string[]
-): Promise<{ products: WarehouseProduct[]; mainStock: Map<string, number> | null }> {
+): Promise<{ products: WarehouseProduct[]; mainStock: Map<string, number> | null; rowStore: boolean }> {
   const only = ids ? JSON.stringify(ids) : null;
   const row = await readRow(db, businessId);
   if (!row || row.state_mode === 'tables') {
@@ -207,7 +207,7 @@ export async function loadWarehouseProducts(
       )
       .bind(businessId, ...(only ? [only] : []), PRODUCT_LIST_LIMIT)
       .all<WarehouseProduct>();
-    return { products: res.results || [], mainStock: null };
+    return { products: res.results || [], mainStock: null, rowStore: false };
   }
   const doc = decode(row.payload);
   let found: ProductDoc[];
@@ -246,5 +246,6 @@ export async function loadWarehouseProducts(
       reorder_level: Number(sku.reorder_level || 0),
     })),
     mainStock: new Map(found.map((sku) => [sku.id, Number(sku.units_remaining || 0)])),
+    rowStore: Boolean(doc.rows_store),
   };
 }

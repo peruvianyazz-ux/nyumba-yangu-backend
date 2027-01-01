@@ -57,6 +57,7 @@ import { appendAuditEventD1 } from '../governance/enforce.ts';
 import { canManageRole } from '../../../src/shared/orgRbac/assignableRoles.ts';
 import type { WorkerModule } from '../registry.ts';
 import { applyStocktakeToBlob, loadBlobSkus, loadWarehouseProducts, type BlobSku } from './blobStock.ts';
+import { isMainStockConflict, mainStockConflict, prepareMainStockMove, type MainStockMove } from './mainStock.ts';
 import { enqueueAnalyticsAggregateJob } from '../analytics/aggregateJob.ts';
 import { loadSkuValuationStates } from '../_shared/skuValuationBatch.ts';
 import { buildReservedQtyIncrementStatements } from '../_shared/operationsCommon.ts';
@@ -280,6 +281,74 @@ async function loadWarehouseSkuStates(
       { state: value.state, prevLayers: value.prevLayers },
     ])
   );
+}
+
+const isMainLocation = (branchId: string, warehouseId: string) => branchId === 'main' && warehouseId === 'default';
+
+/**
+ * Makes the main-location level row match the product before a hold or a move, so the reservation
+ * triggers and the valuation see the real figure.
+ */
+function seedMainLevel(db: Env['DB'], businessId: string, skuId: string, qty: number, nowIso: string): D1Statement {
+  return db
+    .prepare(
+      `INSERT INTO vendor_stock_levels (business_id, sku_id, branch_id, warehouse_id, qty, initial_qty, updated_at)
+       VALUES (?, ?, 'main', 'default', ?, ?, ?)
+       ON CONFLICT(business_id, sku_id, branch_id, warehouse_id) DO UPDATE SET
+         qty = excluded.qty, updated_at = excluded.updated_at, deleted_at = NULL`
+    )
+    .bind(businessId, skuId, qty, qty, nowIso);
+}
+
+/** Valuation states for a move, whichever store holds the products. */
+async function loadMoveStates(
+  db: Env['DB'],
+  opts: { businessId: string; branchId: string; warehouseId: string; skuIds: string[]; asOfDate: string }
+): Promise<{ states: Map<string, LoadedWarehouseValuation>; fromProducts: boolean }> {
+  const catalogue = await loadWarehouseProducts(db, opts.businessId, opts.skuIds);
+  // Only the row store can change product stock inside a move's batch.
+  if (!catalogue.rowStore) return { states: await loadWarehouseSkuStates(db, opts), fromProducts: false };
+  const loaded = await loadSkuValuationStates(db, {
+    ...opts,
+    categoryOverrides: new Map(catalogue.products.map((p) => [p.id, p.category])),
+  });
+  const products = new Map(catalogue.products.map((p) => [p.id, p]));
+  const main = isMainLocation(opts.branchId, opts.warehouseId);
+  const states = new Map<string, LoadedWarehouseValuation>();
+  for (const [skuId, value] of loaded) {
+    const product = products.get(skuId);
+    if (!product) continue;
+    if (!main) {
+      states.set(skuId, { state: value.state, prevLayers: value.prevLayers });
+      continue;
+    }
+    const qty = catalogue.mainStock!.get(skuId) || 0;
+    const cost = product.cost_price_minor;
+    states.set(skuId, {
+      state: {
+        ...value.state,
+        layers: [],
+        next_seq: 1,
+        qty_on_hand: qty,
+        avg_unit_cost_minor: cost,
+        total_value_minor: Math.round(qty * cost),
+      },
+      prevLayers: [],
+    });
+  }
+  return { states, fromProducts: main };
+}
+
+/** Commits a move. When it changes product stock, everything goes in one transaction. */
+async function runMove(db: Env['DB'], statements: D1Statement[], mainMove: MainStockMove | null): Promise<void> {
+  if (!mainMove || mainMove.statements.length === 0) return runBatches(db, statements);
+  try {
+    await db.batch!([...mainMove.statements, ...statements]);
+  } catch (err) {
+    if (isMainStockConflict(err)) throw mainStockConflict();
+    throw err;
+  }
+  await mainMove.after();
 }
 
 /** Valuation for a document-stored business: the stock it was counted against, at the cost then. */
@@ -1129,8 +1198,11 @@ export const warehouseModule: WorkerModule = {
           .bind(businessId, skuId, branchId, warehouseId)
           .first<{ qty: number; reserved_qty: number }>();
 
+        const holding = await loadWarehouseProducts(env.DB, businessId, [skuId]);
+        const mainQty =
+          holding.rowStore && isMainLocation(branchId, warehouseId) ? holding.mainStock!.get(skuId) : undefined;
         const validation = validateNewReservation({
-          on_hand_qty: Number(stockRow?.qty || 0),
+          on_hand_qty: Number(mainQty ?? stockRow?.qty ?? 0),
           already_reserved_qty: Number(stockRow?.reserved_qty || 0),
           requested_qty: Number(body.qty || 0),
         });
@@ -1161,6 +1233,7 @@ export const warehouseModule: WorkerModule = {
         };
 
         const stmts: D1Statement[] = [
+          ...(mainQty === undefined ? [] : [seedMainLevel(env.DB, businessId, skuId, mainQty, nowIso)]),
           env.DB.prepare(
             `INSERT INTO stock_reservations (
               id, business_id, branch_id, warehouse_id, sku_id, reference_type, reference_id,
@@ -1311,9 +1384,8 @@ export const warehouseModule: WorkerModule = {
         const autoReserve = body.reserve_stock !== false;
 
         const lineSkuIds = rawLines.map((item) => cleanText((item as Record<string, unknown>).sku_id, 64) || '');
-        const skuMap = new Map(
-          (await loadWarehouseProducts(env.DB, businessId, lineSkuIds)).products.map((s) => [s.id, s])
-        );
+        const catalogue = await loadWarehouseProducts(env.DB, businessId, lineSkuIds);
+        const skuMap = new Map(catalogue.products.map((s) => [s.id, s]));
 
         const stockRes = await env.DB.prepare(
           `SELECT sku_id, qty, COALESCE(reserved_qty, 0) AS reserved_qty
@@ -1324,6 +1396,12 @@ export const warehouseModule: WorkerModule = {
           .bind(businessId, fromBranchId, fromWarehouseId)
           .all<{ sku_id: string; qty: number; reserved_qty: number }>();
         const srcStockMap = new Map((stockRes.results || []).map((s) => [s.sku_id, s]));
+        const fromMain = catalogue.rowStore && isMainLocation(fromBranchId, fromWarehouseId);
+        if (fromMain) {
+          for (const [skuId, qty] of catalogue.mainStock!) {
+            srcStockMap.set(skuId, { sku_id: skuId, qty, reserved_qty: Number(srcStockMap.get(skuId)?.reserved_qty || 0) });
+          }
+        }
 
         const lines: StockTransferLineRecord[] = [];
         const stmts: D1Statement[] = [];
@@ -1519,6 +1597,13 @@ export const warehouseModule: WorkerModule = {
           })
         );
         if (reservationStmts.length > 0) {
+          if (fromMain) {
+            reservationStmts.unshift(
+              ...[...reservedQtyBySku.keys()].map((skuId) =>
+                seedMainLevel(env.DB, businessId, skuId, catalogue.mainStock!.get(skuId) || 0, nowIso)
+              )
+            );
+          }
           stmts.splice(1, 0, ...reservationStmts);
         }
 
@@ -1576,17 +1661,18 @@ export const warehouseModule: WorkerModule = {
         const dispatchDate = cleanText(body.dispatch_date, 10) || nowIso.slice(0, 10);
         const lines = linesRes.results || [];
 
-        const loadedStates = await Promise.all(
-          lines.map((ln) =>
-            loadWarehouseSkuState(env.DB, {
-              businessId,
-              branchId: order.from_branch_id,
-              warehouseId: order.from_warehouse_id,
-              skuId: ln.sku_id,
-              asOfDate: dispatchDate,
-            })
-          )
-        );
+        const source = await loadMoveStates(env.DB, {
+          businessId,
+          branchId: order.from_branch_id,
+          warehouseId: order.from_warehouse_id,
+          skuIds: lines.map((ln) => ln.sku_id),
+          asOfDate: dispatchDate,
+        });
+        const loadedStates = lines.map((ln) => {
+          const loaded = source.states.get(ln.sku_id);
+          if (!loaded) throw new GuardError(404, 'SKU_NOT_FOUND', 'SKU was not found in this business.');
+          return loaded;
+        });
 
         const plan = buildTransferDispatchPlan({
           transfer: order,
@@ -1737,7 +1823,15 @@ export const warehouseModule: WorkerModule = {
           )
         );
 
-        await runBatches(env.DB, stmts);
+        const mainMove = source.fromProducts
+          ? await prepareMainStockMove(
+              env.DB,
+              businessId,
+              plan.line_results.map((lr) => ({ sku_id: lr.sku_id, qty_delta: -lr.qty_dispatched })),
+              nowIso
+            )
+          : null;
+        await runMove(env.DB, stmts, mainMove);
         await appendAuditEventD1(env.DB, {
           businessId,
           branchId: order.from_branch_id,
@@ -1828,13 +1922,14 @@ export const warehouseModule: WorkerModule = {
             qty_short: Number(raw.qty_short ?? 0),
           };
         });
-        const loadedBySku = await loadWarehouseSkuStates(env.DB, {
+        const destination = await loadMoveStates(env.DB, {
           businessId,
           branchId: order.to_branch_id,
           warehouseId: order.to_warehouse_id,
           skuIds: resolvedReceiveItems.map((item) => item.line.sku_id),
           asOfDate: receiveDate,
         });
+        const loadedBySku = destination.states;
         for (const item of resolvedReceiveItems) {
           const loaded = loadedBySku.get(item.line.sku_id);
           if (!loaded) {
@@ -2000,7 +2095,15 @@ export const warehouseModule: WorkerModule = {
           )
         );
 
-        await runBatches(env.DB, stmts);
+        const mainMove = destination.fromProducts
+          ? await prepareMainStockMove(
+              env.DB,
+              businessId,
+              plan.line_updates.map((lu) => ({ sku_id: lu.sku_id, qty_delta: lu.qty_received_delta })),
+              nowIso
+            )
+          : null;
+        await runMove(env.DB, stmts, mainMove);
         await appendAuditEventD1(env.DB, {
           businessId,
           branchId: order.to_branch_id,
