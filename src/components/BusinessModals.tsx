@@ -1416,7 +1416,7 @@ export const StaffManagerModal: React.FC<{
                         {isPausedByDowngrade
                           ? 'Paused by downgrade (auto-restores on renewal)'
                           : m.active
-                          ? 'Password sign-in enabled'
+                          ? 'Active employee'
                           : 'Inactive'}{' '}
                         · Added {new Date(m.created).toLocaleDateString()}
                         {m.contract_end ? ` · Contract ${contractEnded(m.contract_end) ? 'ended' : 'ends'} ${m.contract_end}` : ''}
