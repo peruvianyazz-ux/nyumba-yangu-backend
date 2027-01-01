@@ -93,7 +93,11 @@ test('till approval: off until turned on, then needs a supervisor once, per term
   for (const [id, role] of [['stf_sup', 'supervisor'], ['stf_cash_1', 'cashier']]) seedStaff(sqlite, 'biz_a', id, role);
   const person = async (staffId: string) => {
     const made = await call(env, 'POST', '/api/business/staff/credentials', 'tok_a_owner', { staff_id: staffId });
-    const creds = { company_id: String(made.json.company_id), password: String(made.json.password) };
+    const creds = { company_id: String(made.json.company_id), password: 'Faith2027Pass' };
+    const completed = await call(env, 'POST', '/api/business/staff/complete-setup', 'tok_a_owner', {
+      company_id: creds.company_id, setup_code: String(made.json.setup_code), password: creds.password,
+    });
+    assert.equal(completed.status, 200, JSON.stringify(completed.json));
     const res = await call(env, 'POST', '/api/business/staff/company-login', 'tok_a_owner', creds);
     return { ...creds, token: String(res.json.staff_token) };
   };

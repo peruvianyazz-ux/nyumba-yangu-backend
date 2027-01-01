@@ -99,6 +99,10 @@ export const RoleSignInPanel: React.FC<RoleSignInPanelProps> = ({ uid, token, on
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [setupMode, setSetupMode] = useState(false);
+  const [setupCode, setSetupCode] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -130,15 +134,97 @@ export const RoleSignInPanel: React.FC<RoleSignInPanelProps> = ({ uid, token, on
     }
   };
 
+  const handleCompleteSetup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    if (newPassword.length < 12 || newPassword.length > 128 || /\s/.test(newPassword) ||
+        !/[A-Za-z]/.test(newPassword) || !/[0-9]/.test(newPassword) ||
+        (companyId.replace(/[^A-Z0-9]/gi, '').length > 0 &&
+          newPassword.toUpperCase().replace(/[^A-Z0-9]/g, '').includes(companyId.replace(/[^A-Z0-9]/gi, '').toUpperCase()))) {
+      setError('Use 12–128 characters with at least one letter and one number. Do not include your Company ID or spaces.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setError('The passwords do not match.');
+      return;
+    }
+    if (!companyId || !setupCode.trim()) {
+      setError('Enter your Company ID and one-time setup code.');
+      return;
+    }
+    setBusy(true);
+    try {
+      await api.completeStaffCredentialSetup(token, {
+        company_id: companyId,
+        setup_code: setupCode.trim(),
+        password: newPassword,
+      });
+      const res = await api.companyLogin(token, { company_id: companyId, password: newPassword });
+      setStaffToken(uid, res.staff_token, res.role);
+      storeCounterLock(uid, res.staff, res.role);
+      setSetupCode('');
+      setNewPassword('');
+      setConfirmPassword('');
+      onSignedIn({
+        staffId: res.staff?.id ?? '',
+        name: res.staff?.name ?? '',
+        role: res.role,
+        roles: res.roles || [],
+        unlockedOwner: res.unlocked_owner,
+      });
+    } catch (err) {
+      const status = err instanceof ApiHttpError ? err.status : 0;
+      setError(err instanceof Error ? err.message : status === 0 ? t('signin.error.other') : 'Password setup failed. Check your details and try again.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
-    <RoleSignInForm
-      busy={busy}
-      error={error}
-      companyId={companyId}
-      password={password}
-      onCompanyIdChange={setCompanyId}
-      onPasswordChange={setPassword}
-      onSubmit={handleSubmit}
-    />
+    <div className="space-y-3">
+      {!setupMode ? (
+        <>
+          <RoleSignInForm
+            busy={busy}
+            error={error}
+            companyId={companyId}
+            password={password}
+            onCompanyIdChange={setCompanyId}
+            onPasswordChange={setPassword}
+            onSubmit={handleSubmit}
+          />
+          <button type="button" onClick={() => { setError(''); setSetupMode(true); }} className="w-full min-h-[40px] text-sm underline">
+            First time here? Set up your password
+          </button>
+        </>
+      ) : (
+        <form onSubmit={handleCompleteSetup} className="space-y-3" autoComplete="off">
+          <h2 className="text-lg font-semibold text-[var(--maze-text)]">Set up your staff password</h2>
+          <p className="text-sm text-[var(--maze-text-muted)]">Use the Company ID and one-time code provided by your business administrator. Choose a password you can remember.</p>
+          <label className="block text-sm">
+            <span className="block mb-1 font-medium">Company ID</span>
+            <input value={companyId} maxLength={7} placeholder="XXX-XXX" autoCapitalize="characters" onChange={(e) => setCompanyId(formatCompanyIdInput(e.target.value))} className="w-full min-h-[44px] rounded-[12px] border border-[var(--maze-border)] bg-[var(--maze-surface)] px-3 tracking-[0.2em]" />
+          </label>
+          <label className="block text-sm">
+            <span className="block mb-1 font-medium">One-time setup code</span>
+            <input value={setupCode} onChange={(e) => setSetupCode(e.target.value)} autoComplete="off" spellCheck={false} className="w-full min-h-[44px] rounded-[12px] border border-[var(--maze-border)] bg-[var(--maze-surface)] px-3 font-mono tracking-wider" />
+          </label>
+          <label className="block text-sm">
+            <span className="block mb-1 font-medium">Choose password</span>
+            <PasswordInput value={newPassword} onChange={(e) => setNewPassword(e.target.value)} autoComplete="new-password" className="w-full min-h-[44px] rounded-[12px] border border-[var(--maze-border)] bg-[var(--maze-surface)] px-3" />
+          </label>
+          <label className="block text-sm">
+            <span className="block mb-1 font-medium">Confirm password</span>
+            <PasswordInput value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} autoComplete="new-password" className="w-full min-h-[44px] rounded-[12px] border border-[var(--maze-border)] bg-[var(--maze-surface)] px-3" />
+          </label>
+          <p className="text-xs text-[var(--maze-text-muted)]">At least 12 characters, with both letters and numbers. Punctuation is allowed. Your administrator cannot see this password.</p>
+          {error && <p role="alert" className="text-sm text-[var(--maze-danger)]">{error}</p>}
+          <button type="submit" disabled={busy} className="w-full min-h-[44px] rounded-full bg-[var(--maze-accent)] text-[var(--maze-accent-ink,#fff)] font-semibold disabled:opacity-60">
+            {busy ? 'Setting up…' : 'Set password and sign in'}
+          </button>
+          <button type="button" onClick={() => { setSetupMode(false); setError(''); }} className="w-full min-h-[40px] text-sm underline">Back to sign in</button>
+        </form>
+      )}
+    </div>
   );
 };

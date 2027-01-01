@@ -72,5 +72,5 @@ Both require `staff.manage`. Editable fields: `slug`, `headline` (max 80), `tagl
 - Device sign-in: `POST /api/sign-in` with `dashboard_only: true` creates a sign-in-only session (`signin_only: true`). The business login screen offers this as "Staff sign-in on this device".
 - Staff sign-in: `POST /api/business/staff/company-login` with `{ company_id, password }` (signin-only session allowed). Returns `staff_token`, `role`, `roles`, `staff`. Errors: 401 generic (wrong ID or password), 423 paused, 429 cooldown, 403 contract ended. The session becomes full on success.
 - Counter lock: cashier, accountant and auditor are restored to their counter view from `sessionStorage` (this tab only).
-- IT administrator issues the company ID and password: `POST /api/business/staff/credentials` with `{ staff_id }` (shown once). Button: Shop Staff, Issue company ID.
+- IT administrator issues a Company ID and a one-time setup code (valid for 24 hours): `POST /api/business/staff/credentials` with `{ staff_id }`. The employee enters both on the sign-in screen and chooses their own password; the administrator never receives or sees that password.
 - PINs are no longer used for staff sign-in. The verify-pin route stays until the till test (O-4) passes.

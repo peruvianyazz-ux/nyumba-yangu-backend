@@ -1280,7 +1280,7 @@ export const StaffManagerModal: React.FC<{
     contract_end?: string | null;
   }) => Promise<void>;
   onLockToCashier: (member: VendorStaffMember) => void;
-  onIssueCredentials?: (member: VendorStaffMember) => Promise<{ company_id: string; password: string }>;
+  onIssueCredentials?: (member: VendorStaffMember) => Promise<{ company_id: string; setup_code: string; expires_at: string }>;
   /** Role of the person using the screen; limits which roles they can give. The server enforces it. */
   actorRole?: string;
 }> = ({
@@ -1291,8 +1291,8 @@ export const StaffManagerModal: React.FC<{
   const [contractEnd, setContractEnd] = useState('');
   const [error, setError] = useState('');
   const [quotaError, setQuotaError] = useState(false);
-  // Company sign-in credentials are shown once, then cleared from the screen.
-  const [issued, setIssued] = useState<{ name: string; company_id: string; password: string } | null>(null);
+  // The one-time staff setup code is shown once, then cleared from the screen.
+  const [issued, setIssued] = useState<{ name: string; company_id: string; setup_code: string; expires_at: string } | null>(null);
   const [issueError, setIssueError] = useState('');
   const [issuingId, setIssuingId] = useState('');
 
@@ -1307,7 +1307,7 @@ export const StaffManagerModal: React.FC<{
     setIssuingId(member.id);
     try {
       const res = await onIssueCredentials(member);
-      setIssued({ name: member.name, company_id: res.company_id, password: res.password });
+      setIssued({ name: member.name, company_id: res.company_id, setup_code: res.setup_code, expires_at: res.expires_at });
     } catch (err) {
       setIssued(null);
       setIssueError(err instanceof Error ? err.message : 'Could not issue a company ID');
@@ -1369,10 +1369,10 @@ export const StaffManagerModal: React.FC<{
                 ID: <span data-testid="issued-company-id">{issued.company_id}</span>
               </p>
               <p className="text-sm font-mono text-slate-900">
-                Password: <span data-testid="issued-password">{issued.password}</span>
+                One-time setup code: <span data-testid="issued-setup-code">{issued.setup_code}</span>
               </p>
               <p className="text-xs text-slate-600">
-                Shown once. Give both to {issued.name} now. Issuing a new ID later replaces this one.
+                Expires {new Date(issued.expires_at).toLocaleString()}. Give this code to {issued.name}; they use it with their Company ID to choose their own password. You will never see their password.
               </p>
               <button
                 type="button"
@@ -1451,12 +1451,12 @@ export const StaffManagerModal: React.FC<{
             </h4>
             {staff.some((m) => m.status === 'paused_by_downgrade') && (
               <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-950">
-                Extra cashiers or managers paused after plan expiry retain their 4-digit PINs and sales history, and are automatically restored when your subscription is renewed.
+                Extra cashiers or managers paused after plan expiry retain their employee records and sales history, and are automatically restored when your subscription is renewed.
               </div>
             )}
             {staff.length === 0 ? (
               <p className="text-xs text-slate-500 rounded-xl border border-dashed border-slate-300 p-4 text-center">
-                No cashiers added yet. Add a 4-digit PIN below to lock counter devices to Cashier Mode.
+                No staff added yet. Add employees here, then issue a one-time password setup code.
               </p>
             ) : (
               <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl">
@@ -1485,7 +1485,7 @@ export const StaffManagerModal: React.FC<{
                         {isPausedByDowngrade
                           ? 'Paused by downgrade (auto-restores on renewal)'
                           : m.active
-                          ? 'Active PIN enabled'
+                          ? 'Active employee'
                           : 'Inactive'}{' '}
                         · Added {new Date(m.created).toLocaleDateString()}
                         {m.contract_end ? ` · Contract ${contractEnded(m.contract_end) ? 'ended' : 'ends'} ${m.contract_end}` : ''}
