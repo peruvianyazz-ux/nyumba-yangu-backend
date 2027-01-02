@@ -390,7 +390,16 @@ interface R2BucketLike {
   delete(key: string): Promise<void>;
 }
 
+export interface WorkersAiBinding {
+  run(
+    model: string,
+    input: { multipart: { body: ReadableStream<Uint8Array>; contentType: string } }
+  ): Promise<{ image?: string }>;
+}
+
 export interface Env {
+  /** Cloudflare Workers AI binding used for explicitly requested product photography. */
+  AI?: WorkersAiBinding;
   ENVIRONMENT?: string;
   NODE_ENV?: string;
   ALLOWED_ORIGINS?: string;

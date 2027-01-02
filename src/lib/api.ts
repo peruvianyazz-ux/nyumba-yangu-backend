@@ -567,6 +567,17 @@ export function clearCatalogCache(): void {
 export const api = {
   ping: () => requestJson<{ ok: boolean }>('GET', '/api/ping'),
 
+  generateProductImage: (
+    token: string | null,
+    payload: { product: string; category?: string }
+  ) =>
+    requestJson<{ image_base64: string; mime_type: string; model: string }>(
+      'POST',
+      '/api/v2/business/product-images/generate',
+      payload,
+      token
+    ),
+
   // Pass the active session explicitly after company sign-in. A stale stored bearer token
   // takes precedence over the cookie and can otherwise restore a different session.
   restoreSession: (token?: string | null) => requestJson<SessionInfo>('GET', '/api/session', undefined, token),

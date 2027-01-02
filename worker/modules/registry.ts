@@ -31,6 +31,7 @@ import { etimsComplianceModule } from './etims/routes.ts';
 import { fixedAssetsModule } from './fixedAssets/routes.ts';
 import { governanceModule } from './governance/routes.ts';
 import { healthModule } from './health.ts';
+import { productImagesModule } from './productImages/routes.ts';
 import { inventoryValuationModule } from './inventory/routes.ts';
 import { jobsModule } from './jobs/routes.ts';
 import { migrationBackfillModule } from './migration/backfill.ts';
@@ -293,6 +294,7 @@ export function getModuleRouter(env: Env): ModuleRouter {
 }
 
 registerModule(healthModule);
+registerModule(productImagesModule);
 registerModule(taxonomyModule);
 registerModule(migrationBackfillModule);
 registerModule(businessSyncModule);
