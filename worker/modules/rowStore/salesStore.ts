@@ -54,11 +54,27 @@ interface ProductRow {
   doc: string;
 }
 
+const SALE_INDEXES: Record<string, string> = {
+  sale_uuid: 'idx_biz_sales_uuid',
+  receipt_id: 'idx_biz_sales_receipt',
+  payment_ref: 'idx_biz_sales_payment',
+  c2b_ref: 'idx_biz_sales_c2b',
+  credit_of: 'idx_biz_sales_credit_of',
+  shift_id: 'idx_biz_sales_shift',
+  repaid_on: 'idx_biz_sales_repaid',
+};
+
 export async function readSaleContext(db: Db, businessId: string, lookup: SaleLookup): Promise<SaleContext> {
   const list = (values: string[] | undefined) => JSON.stringify([...new Set(values || [])]);
   // One branch per thing asked for, so each uses its own index and absent ones read nothing.
-  const branches: Array<{ where: string; args: string[] }> = [];
-  const by = (where: string, ...args: string[]) => branches.push({ where, args: [businessId, ...args] });
+  // The index is named because, left to itself, SQLite walks the primary key instead of these partial
+  // indexes whenever it also needs doc, which reads every sale the business has ever made.
+  const branches: Array<{ from: string; where: string; args: string[] }> = [];
+  const by = (where: string, ...args: string[]) => {
+    const column = where.slice(0, where.indexOf(' '));
+    const index = SALE_INDEXES[column];
+    branches.push({ from: index ? `biz_sales INDEXED BY ${index}` : 'biz_sales', where, args: [businessId, ...args] });
+  };
   if (lookup.saleUuid) by('sale_uuid = ?', lookup.saleUuid);
   if (lookup.receiptId) by('receipt_id = ?', lookup.receiptId);
   for (const ref of [...new Set(lookup.paymentRefs || [])].slice(0, 4)) {
@@ -85,7 +101,7 @@ export async function readSaleContext(db: Db, businessId: string, lookup: SaleLo
   if (lookup.shiftId) by('shift_id = ?', lookup.shiftId);
   if (lookup.repaidSince) by('repaid_on >= ?', lookup.repaidSince);
 
-  const saleSql = branches.map((branch) => `SELECT id, doc FROM biz_sales WHERE business_id = ? AND ${branch.where}`).join(' UNION ');
+  const saleSql = branches.map((branch) => `SELECT id, doc FROM ${branch.from} WHERE business_id = ? AND ${branch.where}`).join(' UNION ');
   const saleArgs = branches.flatMap((branch) => branch.args);
   const fromSales = Boolean(lookup.productsOfSales) && branches.length > 0;
   const statements = [];

@@ -2501,6 +2501,9 @@ async function syncTouchedVendorListingsEdge(
   }
   const stmts: D1PreparedStatement[] = [];
   const ftsDeleteListingIds: string[] = [];
+  // SQLite rewrites every index on a column named in SET, even when the value is unchanged, and price is
+  // in several. It is therefore set separately, once per save, only where it differs.
+  const priceChecks: Array<[string, number]> = [];
   for (const skuId of touchedIds) {
     const sku = skuById.get(skuId);
     const listingId = `${user.uid}:${skuId}`;
@@ -2588,12 +2591,11 @@ async function syncTouchedVendorListingsEdge(
       stmts.push(
         db
           .prepare(
-            'UPDATE vendor_listings SET units_remaining = ?, initial_stock = ?, price = ?, promo_price = ?, promo_label = ?, promo_discount_pct = ?, promo_ends_at = ?, has_safety_buffer = ?, updated = ? WHERE vendor_uid = ? AND id = ?'
+            'UPDATE vendor_listings SET units_remaining = ?, initial_stock = ?, promo_price = ?, promo_label = ?, promo_discount_pct = ?, promo_ends_at = ?, has_safety_buffer = ?, updated = ? WHERE vendor_uid = ? AND id = ?'
           )
           .bind(
             publicUnits,
             sku.initial_stock ?? publicUnits,
-            sku.sell_price,
             promoPriceVal,
             promoLabelVal,
             promoPctVal,
@@ -2604,7 +2606,19 @@ async function syncTouchedVendorListingsEdge(
             listingId
           )
       );
+      priceChecks.push([listingId, sku.sell_price]);
     }
+  }
+  if (priceChecks.length > 0) {
+    stmts.push(
+      db
+        .prepare(
+          `UPDATE vendor_listings SET price = json_extract(j.value, '$[1]') FROM json_each(?) AS j
+           WHERE vendor_listings.id = json_extract(j.value, '$[0]') AND +vendor_listings.vendor_uid = ?
+             AND vendor_listings.price IS NOT json_extract(j.value, '$[1]')`
+        )
+        .bind(JSON.stringify(priceChecks), user.uid)
+    );
   }
   if (stmts.length === 0) return 0;
   const CHUNK_SIZE = 50;
@@ -2629,6 +2643,9 @@ async function syncTouchedVendorListingsEdge(
 const FTS_INSERT_SQL =
   'INSERT OR REPLACE INTO vendor_listings_fts (rowid, listing_id, product, brand, category, specs, shop_name, county, town) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)';
 const SEARCH_MATCH_CAP = 2000;
+/** Wholesale sellers. Must stay word for word the WHERE of idx_vendor_listings_b2b_price. */
+const B2B_LISTING_SQL =
+  "(LOWER(COALESCE(business_type, '')) LIKE '%wholesal%' OR LOWER(COALESCE(business_type, '')) LIKE '%distributor%' OR COALESCE(verified_b2b_supplier, 0) = 1)";
 const SEARCHED_COLUMNS = ['product', 'brand', 'category', 'specs', 'shop_name', 'county', 'town'];
 const FTS_KEYED_FLAG = 'migration:listings_fts_keyed_rowid_v1';
 const keyedFtsDbs = new WeakSet<D1Database>();
@@ -3080,6 +3097,8 @@ async function runExtendedTablesBootstrapLocalTest(db: D1Database): Promise<void
     'CREATE INDEX IF NOT EXISTS idx_market_prices_date ON market_prices (date DESC)',
     'CREATE INDEX IF NOT EXISTS idx_encrypted_files_user ON encrypted_files (user_id, created_at DESC)',
     'CREATE INDEX IF NOT EXISTS idx_vendor_listings_canonical_price ON vendor_listings (canonical_key, price ASC)',
+    'CREATE INDEX IF NOT EXISTS idx_vendor_listings_town_filter ON vendor_listings (LOWER(town), price ASC)',
+    `CREATE INDEX IF NOT EXISTS idx_vendor_listings_b2b_price ON vendor_listings (price ASC) WHERE ${B2B_LISTING_SQL}`,
     'CREATE INDEX IF NOT EXISTS idx_vendor_listings_category_price ON vendor_listings (LOWER(category), price ASC)',
     'CREATE INDEX IF NOT EXISTS idx_vendor_listings_county_price ON vendor_listings (LOWER(county), price ASC)',
     'CREATE INDEX IF NOT EXISTS idx_vendor_listings_county_category_price ON vendor_listings (LOWER(county), LOWER(category), price ASC)',
@@ -6630,24 +6649,24 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           );
         }
 
+        // A canonical key, a town or wholesale-only is narrower than county or category: "+" keeps SQLite
+        // off their indexes so it uses the narrower one.
+        const narrower = Boolean(canonicalKey || town || b2bOnly);
         const whereParts: string[] = [];
         const binds: unknown[] = [];
         if (b2bOnly) {
-          whereParts.push(
-            "(LOWER(COALESCE(business_type, '')) LIKE '%wholesal%' OR LOWER(COALESCE(business_type, '')) LIKE '%distributor%' OR COALESCE(verified_b2b_supplier, 0) = 1)"
-          );
+          whereParts.push(B2B_LISTING_SQL);
         }
         if (canonicalKey) {
           whereParts.push('canonical_key = ?');
           binds.push(canonicalKey);
         }
         if (category) {
-          // With a canonical key, "+" keeps SQLite on that far narrower index.
-          whereParts.push(canonicalKey ? 'LOWER(+category) = LOWER(?)' : 'LOWER(category) = LOWER(?)');
+          whereParts.push(narrower ? 'LOWER(+category) = LOWER(?)' : 'LOWER(category) = LOWER(?)');
           binds.push(category);
         }
         if (county) {
-          whereParts.push(canonicalKey ? 'LOWER(+county) = LOWER(?)' : 'LOWER(county) = LOWER(?)');
+          whereParts.push(narrower ? 'LOWER(+county) = LOWER(?)' : 'LOWER(county) = LOWER(?)');
           binds.push(county);
         }
         if (town) {
@@ -6706,20 +6725,18 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               ftsBinds.push(ftsTokens);
             }
             if (b2bOnly) {
-              ftsWhere.push(
-                "(LOWER(COALESCE(business_type, '')) LIKE '%wholesal%' OR LOWER(COALESCE(business_type, '')) LIKE '%distributor%' OR COALESCE(verified_b2b_supplier, 0) = 1)"
-              );
+              ftsWhere.push(B2B_LISTING_SQL);
             }
             if (canonicalKey) {
               ftsWhere.push('canonical_key = ?');
               ftsBinds.push(canonicalKey);
             }
             if (category) {
-              ftsWhere.push(common && !canonicalKey ? 'LOWER(category) = LOWER(?)' : 'LOWER(+category) = LOWER(?)');
+              ftsWhere.push(common && !narrower ? 'LOWER(category) = LOWER(?)' : 'LOWER(+category) = LOWER(?)');
               ftsBinds.push(category);
             }
             if (county) {
-              ftsWhere.push(common && !canonicalKey ? 'LOWER(county) = LOWER(?)' : 'LOWER(+county) = LOWER(?)');
+              ftsWhere.push(common && !narrower ? 'LOWER(county) = LOWER(?)' : 'LOWER(+county) = LOWER(?)');
               ftsBinds.push(county);
             }
             if (town) {
