@@ -885,7 +885,7 @@ export const EventsSection: React.FC<EventsSectionProps> = ({
               onClick={(e) => e.stopPropagation()}
             >
               <div className="relative p-5 text-white shrink-0 overflow-hidden border-b border-white/25">
-                <div aria-hidden="true" className="absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,rgba(76,112,150,0.35),transparent_58%),linear-gradient(135deg,#18232f,#111820_55%,#202a35)] backdrop-blur-xl" />
+                <div aria-hidden="true" className="absolute inset-0 bg-[#18232f] backdrop-blur-xl" />
                 <div className="relative z-10">
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex flex-wrap items-center gap-1.5">
