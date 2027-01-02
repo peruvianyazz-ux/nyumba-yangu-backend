@@ -23,7 +23,8 @@ import type {
   StatutoryReturnExport,
   StatutoryReturnType,
 } from '../../shared/payroll/engine.ts';
-import type { VendorStaffMember } from '../../shared/types.ts';
+import type { VendorStaffMember, VendorStaffRole } from '../../shared/types.ts';
+import { ASSIGNABLE_ROLES } from '../../shared/orgRbac/assignableRoles.ts';
 
 interface PayrollHrConsoleProps {
   sessionToken: string;
@@ -72,6 +73,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [staffMembers, setStaffMembers] = useState<VendorStaffMember[]>([]);
+  const [provisionRoles, setProvisionRoles] = useState<Record<string, string>>({});
 
   // Employee form
   const [empId, setEmpId] = useState('');
@@ -232,7 +234,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
         if (active) setStaffMembers(res.staff || []);
       })
       .catch(() => {
-        // Payroll remains usable for HR-only employee records if the operational
+        // Payroll remains usable for employee records without staff accounts if the operational
         // staff directory is unavailable to the current session.
       });
     return () => {
@@ -629,6 +631,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                   <th className="py-2 text-left">Statutory IDs</th>
                   <th className="py-2 text-right">Basic + Allowances</th>
                   <th className="py-2 text-left pl-4">Status</th>
+                  <th className="py-2 text-left pl-4">Staff access</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -672,15 +675,65 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                               : 'bg-amber-50 text-amber-800'
                           }`}
                         >
-                          {emp.verification_status}
+                          {emp.verification_status === 'VERIFIED' ? 'Verified' : 'Verification required'}
                         </span>
+                      </td>
+                      <td className="py-2.5 pl-4 min-w-56">
+                        {emp.staff_id ? (
+                          <span className="text-xs font-medium text-emerald-700">Staff account linked</span>
+                        ) : (
+                          <div className="space-y-1.5">
+                            <MazeSelect
+                              value={provisionRoles[emp.id] || ''}
+                              onChange={(event) => setProvisionRoles((current) => ({ ...current, [emp.id]: event.target.value }))}
+                              className="w-full px-2 py-1.5 rounded-lg border border-slate-200 bg-white text-xs"
+                            >
+                              <option value="">Choose staff role…</option>
+                              {ASSIGNABLE_ROLES.filter((role) => !['owner', 'admin', 'it_admin'].includes(role.id)).map((role) => (
+                                <option key={role.id} value={role.id}>{role.title}</option>
+                              ))}
+                            </MazeSelect>
+                            <button
+                              type="button"
+                              disabled={busy || !provisionRoles[emp.id] || emp.status === 'TERMINATED'}
+                              onClick={() => {
+                                const selectedRole = provisionRoles[emp.id];
+                                if (!selectedRole) {
+                                  onNotify('Choose a staff role first.', 'err');
+                                  return;
+                                }
+                                void runAction(async () => {
+                                  await api.saveStaffMember(sessionToken, {
+                                    action: 'save',
+                                    name: emp.full_name,
+                                    role: selectedRole as VendorStaffRole,
+                                    active: true,
+                                    hr_employee_id: emp.id,
+                                  });
+                                  const refreshed = await api.listStaff(sessionToken);
+                                  setStaffMembers(refreshed.staff || []);
+                                  setProvisionRoles((current) => {
+                                    const next = { ...current };
+                                    delete next[emp.id];
+                                    return next;
+                                  });
+                                  onNotify('Staff account created. Sign-in details have not been issued.', 'ok');
+                                });
+                              }}
+                              className="px-2.5 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold disabled:opacity-50"
+                            >
+                              Create staff account
+                            </button>
+                            <p className="text-[10px] text-slate-500">Sign-in details are issued separately.</p>
+                          </div>
+                        )}
                       </td>
                     </tr>
                   );
                 })}
                 {(overview?.employees || []).length === 0 && (
                   <tr>
-                    <td colSpan={5} className="py-6 text-center text-slate-500">
+                    <td colSpan={6} className="py-6 text-center text-slate-500">
                       No employees added yet.
                     </td>
                   </tr>
