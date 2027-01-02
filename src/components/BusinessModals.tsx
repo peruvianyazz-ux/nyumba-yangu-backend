@@ -1,4 +1,5 @@
 import { MazeSelect } from './MazeSelect.tsx';
+import { COMPANY_ID_PATTERN } from './business/roleSignInModel.ts';
 import { ApprovalSettings } from './business/ApprovalSettings.tsx';
 import { contractEnded } from '../shared/staffContract.ts';
 import { SearchableSelect } from './SearchableSelect.tsx';
@@ -33,7 +34,6 @@ import {
   buildCategoryTaxTemplateForVertical,
   ETIMS_PAYMENT_LABELS,
   ETIMS_TAX_TYPE_LABELS,
-  formatKraDateAndTime,
   formatKraHyphenatedCode,
   getKraRefundReasonSpec,
   isValidKraPin,
@@ -129,10 +129,34 @@ export const QrSvgGraphic: React.FC<{
   );
 };
 
+function formatKenyanReceiptTimestamp(dateValue: string, createdAt?: string, fiscalizedAt?: string): { dateLabel: string; timeLabel: string } {
+  const source = fiscalizedAt || createdAt || (dateValue.includes('T') ? dateValue : '');
+  const formatter = (value: Date) => ({
+    dateLabel: new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Africa/Nairobi', day: '2-digit', month: '2-digit', year: 'numeric',
+    }).format(value),
+    timeLabel: new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Africa/Nairobi', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+    }).format(value),
+  });
+  if (source) {
+    const parsed = new Date(source);
+    if (Number.isFinite(parsed.getTime())) return formatter(parsed);
+  }
+  const dateOnly = String(dateValue || '').slice(0, 10);
+  const [year, month, day] = dateOnly.split('-');
+  const today = formatter(new Date()).dateLabel;
+  const dateLabel = year && month && day ? `${day}/${month}/${year}` : today;
+  // Legacy date-only records have no trustworthy transaction time. Never
+  // substitute the current clock; show the time as unavailable instead.
+  return { dateLabel, timeLabel: '—' };
+}
+
 export interface PosReceiptData {
   receiptId?: string;
   receiptNo: string;
   date: string;
+  createdAt?: string;
   shopName: string;
   shopPhone?: string;
   kraPin?: string;
@@ -251,8 +275,6 @@ export const PosReceiptModal: React.FC<{
     queuedOffline: receipt.etims?.queued_offline,
   });
   const isFiscalized = complianceBadge.isCompliantTaxInvoice;
-  const hasEtimsActive = Boolean(receipt.etims && receipt.etims.mode !== 'disabled');
-  const isProvisionalOffline = complianceBadge.isProvisionalOffline;
   const canFiscalize =
     Boolean(onFiscalize) &&
     Boolean(receipt.receiptId) &&
@@ -276,69 +298,74 @@ export const PosReceiptModal: React.FC<{
     ETIMS_PAYMENT_LABELS[receipt.paymentMethod] || ETIMS_PAYMENT_LABELS.cash;
 
   const signFactor = isCreditNote ? -1 : 1;
-  const totalTaxable =
-    typeof receipt.taxableAmount === 'number'
-      ? Math.abs(receipt.taxableAmount) * signFactor
-      : receipt.lines.reduce((acc, l) => acc + Math.abs(l.taxableAmount ?? l.lineTotal), 0) * signFactor;
-  const totalTax =
-    typeof receipt.taxAmount === 'number'
-      ? Math.abs(receipt.taxAmount) * signFactor
-      : receipt.lines.reduce((acc, l) => acc + Math.abs(l.taxAmount ?? 0), 0) * signFactor;
-  const signedGrandTotal = Math.abs(receipt.total) * signFactor;
-
-  const bandSummary = (['B', 'E', 'A', 'C', 'D'] as KraTaxTypeCode[])
+  const lineTaxParts = receipt.lines.map((line) => {
+    const band = line.taxTyCd || 'B';
+    const ratePct = ETIMS_TAX_TYPE_LABELS[band].ratePct;
+    const gross = Math.abs(Number(line.lineTotal || 0));
+    const base = Math.abs(Number(
+      line.taxableAmount ?? (typeof line.taxAmount === 'number'
+        ? gross - Math.abs(line.taxAmount)
+        : gross / (1 + ratePct / 100))
+    ));
+    const tax = Math.abs(Number(
+      line.taxAmount ?? (typeof line.taxableAmount === 'number'
+        ? gross - base
+        : gross - base)
+    ));
+    return { band, base, tax };
+  });
+  const totalTaxable = Math.round(
+    Math.abs(typeof receipt.taxableAmount === 'number'
+      ? receipt.taxableAmount
+      : lineTaxParts.reduce((sum, line) => sum + line.base, 0)) * 100
+  ) / 100 * signFactor;
+  const totalTax = Math.round(
+    Math.abs(typeof receipt.taxAmount === 'number'
+      ? receipt.taxAmount
+      : lineTaxParts.reduce((sum, line) => sum + line.tax, 0)) * 100
+  ) / 100 * signFactor;
+  const bandSummary = (['A', 'B', 'C', 'D', 'E'] as KraTaxTypeCode[])
     .map((band) => {
-      const matching = receipt.lines.filter((l) => (l.taxTyCd || 'B') === band);
-      const base =
-        matching.reduce((acc, l) => acc + Math.abs(Number(l.taxableAmount ?? l.lineTotal ?? 0)), 0) *
-        signFactor;
-      const tax =
-        matching.reduce((acc, l) => acc + Math.abs(Number(l.taxAmount ?? 0)), 0) * signFactor;
-      return {
-        band,
-        label: ETIMS_TAX_TYPE_LABELS[band]?.shortLabel || band,
-        base: Math.round(base * 100) / 100,
-        tax: Math.round(tax * 100) / 100,
-        count: matching.length,
-      };
+      const matching = lineTaxParts.filter((line) => line.band === band);
+      const base = Math.round(matching.reduce((sum, line) => sum + line.base, 0) * 100) / 100 * signFactor;
+      const tax = Math.round(matching.reduce((sum, line) => sum + line.tax, 0) * 100) / 100 * signFactor;
+      return { band, ratePct: ETIMS_TAX_TYPE_LABELS[band].ratePct, base, tax, total: Math.round((base + tax) * 100) / 100, count: matching.length };
     })
-    .filter((b) => b.count > 0 && (b.base !== 0 || b.tax !== 0));
+    .filter((band) => band.count > 0);
+  const hasTaxBreakdown = bandSummary.length > 0 || typeof receipt.taxableAmount === 'number' || typeof receipt.taxAmount === 'number';
+  const totalQuantity = receipt.lines.reduce((sum, line) => sum + Math.abs(Number(line.qty || 0)), 0);
+  const signedGrandTotal = Math.abs(receipt.total) * signFactor;
 
   const splitBreakdownLines =
     receipt.paymentMethod === 'split'
       ? [
-          ...(receipt.cashAmount ? [{ label: 'Cash (01)', amount: receipt.cashAmount }] : []),
-          ...(receipt.mpesaAmount ? [{ label: 'M-Pesa (05)', amount: receipt.mpesaAmount }] : []),
-          ...(receipt.cardAmount ? [{ label: 'Bank Card (04)', amount: receipt.cardAmount }] : []),
-          ...(receipt.walletAmount ? [{ label: 'Wallet/QR (05)', amount: receipt.walletAmount }] : []),
-          ...(receipt.bankAmount ? [{ label: 'Bank Transfer (06)', amount: receipt.bankAmount }] : []),
+          ...(receipt.cashAmount ? [{ label: 'Cash', amount: receipt.cashAmount }] : []),
+          ...(receipt.mpesaAmount ? [{ label: 'M-Pesa', amount: receipt.mpesaAmount }] : []),
+          ...(receipt.cardAmount ? [{ label: 'Bank card', amount: receipt.cardAmount }] : []),
+          ...(receipt.walletAmount ? [{ label: 'Wallet / QR', amount: receipt.walletAmount }] : []),
+          ...(receipt.bankAmount ? [{ label: 'Bank transfer', amount: receipt.bankAmount }] : []),
         ]
       : [];
 
-  const kraTimestamp = formatKraDateAndTime(
-    receipt.etims?.fiscalized_at,
-    `${receipt.date || new Date().toISOString().slice(0, 10)}T12:00:00`
+  const kraTimestamp = formatKenyanReceiptTimestamp(
+    receipt.date,
+    receipt.createdAt,
+    receipt.etims?.fiscalized_at
   );
   const resolvedRefundReason = isCreditNote
     ? getKraRefundReasonSpec(receipt.rfdRsnCd || receipt.etims?.rfd_rsn_cd)
     : null;
-  const resolvedOrigCuInv =
-    receipt.orgInvcNo ?? receipt.etims?.org_invc_no ?? null;
-
   const buildPlainText = () => {
     const lines = [
       receipt.shopName,
       ...(receipt.location ? [receipt.location] : []),
       ...(receipt.shopPhone ? [`TEL: ${receipt.shopPhone}`] : []),
-      ...(receipt.kraPin ? [`PIN: ${receipt.kraPin}`] : []),
+      ...(isFiscalized && receipt.kraPin ? [`PIN: ${receipt.kraPin}`] : []),
       '--------------------------------',
-      `*** ${complianceBadge.documentTitle} ***`,
-      ...(!isFiscalized ? [complianceBadge.bannerText] : []),
       ...(isCreditNote
         ? [
             '*** CREDIT NOTE ***',
             `CN No: ${receipt.receiptNo}`,
-            `Original CU Inv No: ${resolvedOrigCuInv || '—'}`,
             ...(resolvedRefundReason ? [`Refund Reason: ${resolvedRefundReason.label}`] : []),
           ]
         : [`RECEIPT NO: ${receipt.receiptNo}`]),
@@ -347,29 +374,28 @@ export const PosReceiptModal: React.FC<{
       ...(receiptCustomerFirstName
         ? [`Customer: ${receiptCustomerFirstName}${receipt.customerPhone ? ` (${receipt.customerPhone})` : ''}`]
         : []),
-      ...(receipt.customerKraPin ? [`Customer PIN: ${receipt.customerKraPin}`] : []),
+      
       ...(receipt.creditDueDate ? [`Credit Due Date: ${receipt.creditDueDate}`] : []),
       '--------------------------------',
       ...receipt.lines.map((l) => {
         const q = isCreditNote ? -Math.abs(l.qty) : l.qty;
         const tot = isCreditNote ? -Math.abs(l.lineTotal) : l.lineTotal;
-        return `${l.name}${l.taxTyCd ? ` [${l.taxTyCd}]` : ''} x${formatQty(q)} ${l.unit} @ ${formatMoney(Math.abs(l.unitPrice))} = ${formatMoney(tot)}`;
+        return `${l.name} x${formatQty(q)} ${l.unit} @ ${formatMoney(Math.abs(l.unitPrice))} = ${formatMoney(tot)}`;
       }),
       '--------------------------------',
-      ...bandSummary.map(
-        (b) => `Tax [${b.band}] ${b.label}: Base ${formatMoney(b.base)} | VAT ${formatMoney(b.tax)}`
-      ),
-      ...(totalTax !== 0
-        ? [
-            `Taxable Amt: ${formatMoney(totalTaxable)}`,
-            `VAT / Tax:   ${formatMoney(totalTax)}`,
-          ]
-        : []),
+      ...(hasTaxBreakdown ? [
+        'VAT BREAKDOWN (prices inclusive of VAT)',
+        'CODE  RATE   PRE-VAT    VAT      TOTAL',
+        ...bandSummary.map((band) => `${band.band.padEnd(4)} ${String(band.ratePct).padStart(3)}%  ${formatMoney(band.base).padStart(8)}  ${formatMoney(band.tax).padStart(7)}  ${formatMoney(band.total).padStart(8)}`),
+        `TOTAL PRE-VAT: ${formatMoney(totalTaxable)}`,
+        `TOTAL VAT:     ${formatMoney(totalTax)}`,
+      ] : []),
+      `TOTAL QTY: ${formatQty(totalQuantity)}`,
       `${isCreditNote ? 'TOTAL REFUND' : 'TOTAL'}: ${formatMoney(signedGrandTotal)}`,
       ...(showLoyaltySummary
         ? [`Loyalty points earned: +${Math.max(0, Number(receipt.loyaltyPointsEarned || 0))}`, `New points balance: ${Math.max(0, Number(receipt.loyaltyPointsBalance || 0))}`]
         : []),
-      `${isCreditNote ? 'Refund Method' : 'Tender'}: ${paymentMeta.label} (${paymentMeta.kraLabel})${
+      `${isCreditNote ? 'Refund method' : 'Paid by'}: ${paymentMeta.label}${
         receipt.paymentProvider ? ` · ${receipt.paymentProvider}` : ''
       }${receipt.paymentReference ? ` · Ref: ${receipt.paymentReference}` : ''}`,
       ...splitBreakdownLines.map((s) => `  - ${s.label}: ${formatMoney(s.amount)}`),
@@ -379,7 +405,7 @@ export const PosReceiptModal: React.FC<{
       '--------------------------------',
       ...(isFiscalized && receipt.etims
         ? [
-            'KRA SCU INFORMATION',
+            'FISCAL RECEIPT DETAILS',
             `Date: ${kraTimestamp.dateLabel}  Time: ${kraTimestamp.timeLabel}`,
             `SCU ID: ${receipt.etims.sdc_id || '—'}`,
             `CU Invoice No: ${receipt.etims.cu_invc_no || '—'}`,
@@ -392,8 +418,6 @@ export const PosReceiptModal: React.FC<{
             ...(receipt.etims.qr_url ? [`Verify: ${receipt.etims.qr_url}`] : []),
           ]
         : [
-            `eTIMS Status: ${complianceBadge.badgeText}`,
-            complianceBadge.bannerText,
           ]),
       'Thank you for shopping with us!',
     ];
@@ -405,22 +429,21 @@ export const PosReceiptModal: React.FC<{
     const qrTarget = receipt.etims?.qr_url || receipt.paymentQrPayload || '';
     const qrSvg = qrTarget ? buildQrSvgData(qrTarget) : null;
     const qrSizePx = thermalWidth === 58 ? 92 : 116;
-    const qrCaption = receipt.etims?.qr_url ? 'Scan to Verify KRA eTIMS' : 'Scan to Pay QR';
+    const qrCaption = receipt.etims?.qr_url ? 'Scan to verify receipt' : 'Scan to Pay QR';
 
     const html = `<div style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#0f172a;font-size:${fontSize};line-height:1.35">
       <div style="text-align:center;border-bottom:1px dashed #334155;padding-bottom:6px;margin-bottom:6px">
         <div style="font-size:${thermalWidth === 58 ? '12px' : '14px'};font-weight:800">${escapeReceiptHtml(receipt.shopName)}</div>
         ${receipt.location ? `<div style="font-size:9px;color:#334155">${escapeReceiptHtml(receipt.location)}</div>` : ''}
         ${receipt.shopPhone ? `<div>TEL: ${escapeReceiptHtml(receipt.shopPhone)}</div>` : ''}
-        ${receipt.kraPin ? `<div style="font-weight:700">PIN: ${escapeReceiptHtml(receipt.kraPin)}</div>` : ''}
+        ${isFiscalized && receipt.kraPin ? `<div style="font-weight:700">PIN: ${escapeReceiptHtml(receipt.kraPin)}</div>` : ''}
       </div>
       ${
         isCreditNote
           ? `<div style="text-align:center;border:1.5px solid #0f172a;padding:4px;margin-bottom:6px;font-weight:800;letter-spacing:0.06em">CREDIT NOTE</div>
              <div style="font-size:10px;border-bottom:1px dashed #334155;padding-bottom:5px;margin-bottom:5px">
                <div><strong>CN No:</strong> ${escapeReceiptHtml(receipt.receiptNo)}</div>
-               <div><strong>Original CU Inv No:</strong> ${escapeReceiptHtml(resolvedOrigCuInv || '—')}</div>
-               ${resolvedRefundReason ? `<div><strong>Refund Reason:</strong> ${escapeReceiptHtml(resolvedRefundReason.label)}</div>` : ''}
+                ${resolvedRefundReason ? `<div><strong>Refund Reason:</strong> ${escapeReceiptHtml(resolvedRefundReason.label)}</div>` : ''}
                <div>Date: ${escapeReceiptHtml(kraTimestamp.dateLabel)} ${escapeReceiptHtml(kraTimestamp.timeLabel)}</div>
                <div>Cashier: ${escapeReceiptHtml(receipt.cashierName)}</div>
              </div>`
@@ -429,7 +452,7 @@ export const PosReceiptModal: React.FC<{
                <div>Date: ${escapeReceiptHtml(kraTimestamp.dateLabel)} &nbsp; Time: ${escapeReceiptHtml(kraTimestamp.timeLabel)}</div>
                <div>Cashier: ${escapeReceiptHtml(receipt.cashierName)}</div>
                ${receiptCustomerFirstName ? `<div>Customer: ${escapeReceiptHtml(receiptCustomerFirstName)}${receipt.customerPhone ? ` (${escapeReceiptHtml(receipt.customerPhone)})` : ''}</div>` : ''}
-               ${receipt.customerKraPin ? `<div>Customer PIN: ${escapeReceiptHtml(receipt.customerKraPin)}</div>` : ''}
+               
              </div>`
       }
       <div style="border-bottom:1px dashed #334155;padding-bottom:6px;margin-bottom:6px">
@@ -438,7 +461,7 @@ export const PosReceiptModal: React.FC<{
             const signedQty = isCreditNote ? -Math.abs(l.qty) : l.qty;
             const signedTotal = isCreditNote ? -Math.abs(l.lineTotal) : l.lineTotal;
             return `<div style="margin-bottom:4px">
-              <div style="font-weight:700">${escapeReceiptHtml(l.name)}${l.taxTyCd ? ` [${escapeReceiptHtml(l.taxTyCd)}]` : ''}</div>
+              <div style="font-weight:700">${escapeReceiptHtml(l.name)}</div>
               <div style="display:flex;justify-content:space-between">
                 <span>${escapeReceiptHtml(formatQty(signedQty))} ${escapeReceiptHtml(l.unit)} x ${escapeReceiptHtml(formatMoney(Math.abs(l.unitPrice)))}</span>
                 <strong>${escapeReceiptHtml(formatMoney(signedTotal))}</strong>
@@ -447,27 +470,21 @@ export const PosReceiptModal: React.FC<{
           })
           .join('')}
       </div>
+      ${hasTaxBreakdown ? `<div style="border-bottom:1px dashed #334155;padding-bottom:5px;margin-bottom:5px;font-size:9px">
+        <div style="font-weight:800;text-align:center;margin-bottom:3px">VAT BREAKDOWN · PRICES INCLUSIVE OF VAT</div>
+        <div style="display:grid;grid-template-columns:24px 34px 1fr 1fr 1fr;gap:2px;font-weight:800"><span>CODE</span><span>RATE</span><span style="text-align:right">PRE-VAT</span><span style="text-align:right">VAT</span><span style="text-align:right">TOTAL</span></div>
+        ${bandSummary.map((band) => `<div style="display:grid;grid-template-columns:24px 34px 1fr 1fr 1fr;gap:2px"><span>${band.band}</span><span>${band.ratePct}%</span><span style="text-align:right">${escapeReceiptHtml(formatMoney(band.base))}</span><span style="text-align:right">${escapeReceiptHtml(formatMoney(band.tax))}</span><strong style="text-align:right">${escapeReceiptHtml(formatMoney(band.total))}</strong></div>`).join('')}
+        <div style="display:flex;justify-content:space-between"><strong>TOTAL PRE-VAT</strong><strong>${escapeReceiptHtml(formatMoney(totalTaxable))}</strong></div>
+        <div style="display:flex;justify-content:space-between"><strong>TOTAL VAT</strong><strong>${escapeReceiptHtml(formatMoney(totalTax))}</strong></div>
+      </div>` : ''}
       <div style="border-bottom:1px dashed #334155;padding-bottom:6px;margin-bottom:6px">
-        ${bandSummary
-          .map(
-            (b) => `<div style="display:flex;justify-content:space-between;font-size:9px">
-              <span>Band [${escapeReceiptHtml(b.band)}] ${escapeReceiptHtml(b.label)}</span>
-              <span>${escapeReceiptHtml(formatMoney(b.base))} / VAT ${escapeReceiptHtml(formatMoney(b.tax))}</span>
-            </div>`
-          )
-          .join('')}
-        ${
-          totalTax !== 0
-            ? `<div style="display:flex;justify-content:space-between;margin-top:2px"><span>Taxable (Ex-VAT)</span><span>${escapeReceiptHtml(formatMoney(totalTaxable))}</span></div>
-               <div style="display:flex;justify-content:space-between"><span>Output VAT</span><span>${escapeReceiptHtml(formatMoney(totalTax))}</span></div>`
-            : ''
-        }
+        <div style="display:flex;justify-content:space-between;font-size:9px"><span>Total Qty</span><strong>${escapeReceiptHtml(formatQty(totalQuantity))}</strong></div>
         <div style="display:flex;justify-content:space-between;font-size:${thermalWidth === 58 ? '12px' : '13px'};font-weight:800;margin-top:3px">
           <span>${isCreditNote ? 'TOTAL REFUND' : 'TOTAL'}</span>
           <span>${escapeReceiptHtml(formatMoney(signedGrandTotal))}</span>
         </div>
         ${showLoyaltySummary ? `<div style="display:flex;justify-content:space-between;margin-top:4px"><span>Points earned</span><strong>+${Math.max(0, Number(receipt.loyaltyPointsEarned || 0))}</strong></div><div style="display:flex;justify-content:space-between"><span>New points balance</span><strong>${Math.max(0, Number(receipt.loyaltyPointsBalance || 0))}</strong></div>` : ''}
-        <div style="display:flex;justify-content:space-between;margin-top:3px"><span>${isCreditNote ? 'Refund Tender' : 'Tender'}</span><strong>${escapeReceiptHtml(paymentMeta.label)} (${escapeReceiptHtml(paymentMeta.kraCode)})</strong></div>
+        <div style="display:flex;justify-content:space-between;margin-top:3px"><span>${isCreditNote ? 'Refund method' : 'Paid by'}</span><strong>${escapeReceiptHtml(paymentMeta.label)}</strong></div>
         ${receipt.paymentProvider ? `<div style="display:flex;justify-content:space-between"><span>Channel</span><span>${escapeReceiptHtml(receipt.paymentProvider)}</span></div>` : ''}
         ${receipt.paymentReference ? `<div style="display:flex;justify-content:space-between"><span>Ref / Auth</span><strong>${escapeReceiptHtml(receipt.paymentReference)}</strong></div>` : ''}
         ${receipt.settlementStatus === 'pending_clearance' ? `<div style="display:flex;justify-content:space-between;font-weight:700"><span>Settlement</span><span>PENDING CLEARANCE</span></div>` : receipt.settlementStatus === 'verified' ? `<div style="display:flex;justify-content:space-between"><span>Settlement</span><span>VERIFIED RECEIVED</span></div>` : ''}
@@ -482,14 +499,14 @@ export const PosReceiptModal: React.FC<{
       ${
         isFiscalized && receipt.etims
           ? `<div style="border-bottom:1px dashed #334155;padding-bottom:6px;margin-bottom:6px;font-size:9px">
-              <div style="font-weight:800;text-align:center;margin-bottom:2px">KRA SCU INFORMATION</div>
+              <div style="font-weight:800;text-align:center;margin-bottom:2px">FISCAL RECEIPT DETAILS</div>
               <div style="display:flex;justify-content:space-between"><span>Date: ${escapeReceiptHtml(kraTimestamp.dateLabel)}</span><span>Time: ${escapeReceiptHtml(kraTimestamp.timeLabel)}</span></div>
               <div>SCU ID: <strong>${escapeReceiptHtml(receipt.etims.sdc_id || '—')}</strong></div>
               <div>CU Invoice No: <strong>${escapeReceiptHtml(receipt.etims.cu_invc_no || '—')}</strong></div>
               ${receipt.etims.intrl_data ? `<div style="word-break:break-all">Internal Data: ${escapeReceiptHtml(formatKraHyphenatedCode(receipt.etims.intrl_data))}</div>` : ''}
               ${receipt.etims.rcpt_sign ? `<div style="word-break:break-all">Receipt Sign: ${escapeReceiptHtml(formatKraHyphenatedCode(receipt.etims.rcpt_sign))}</div>` : ''}
             </div>`
-          : `<div style="border-bottom:1px dashed #334155;padding-bottom:5px;margin-bottom:5px;text-align:center;font-size:9px;font-weight:700">${escapeReceiptHtml(complianceBadge.documentTitle)}<div style="font-weight:500">${escapeReceiptHtml(complianceBadge.bannerText)}</div></div>`
+          : ''
       }
       ${
         qrDataUrl
@@ -517,32 +534,15 @@ export const PosReceiptModal: React.FC<{
       className="fixed inset-0 z-50 w-full h-full bg-[#F8F8F8] dark:bg-black flex flex-col overflow-y-auto"
       role="dialog"
       aria-modal="true"
-      aria-label={isCreditNote ? 'KRA Credit Note' : 'POS Sale Receipt'}
+      aria-label={isCreditNote ? 'Return Receipt' : 'Sale Receipt'}
     >
       <div className="bg-white dark:bg-[#0A0A0A] border-x border-slate-200 dark:border-neutral-800 max-w-2xl mx-auto w-full flex-1 flex flex-col overflow-hidden">
         <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
           <div>
             <div className="flex items-center gap-2">
               <h3 className="text-base font-bold text-slate-900">
-                {isFiscalized
-                  ? isCreditNote
-                    ? 'KRA Credit Note'
-                    : 'Compliant KRA Tax Invoice'
-                  : isCreditNote
-                    ? 'Provisional Credit Receipt'
-                    : 'Provisional Receipt'}
+                {isCreditNote ? 'Return Receipt' : 'Sale Receipt'}
               </h3>
-              <span
-                className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase ${
-                  isFiscalized
-                    ? 'bg-[#ECF9F0] text-[#248F3B]'
-                    : complianceBadge.canonicalStatus === 'rejected'
-                      ? 'bg-red-50 text-[#D92B2B]'
-                      : 'bg-amber-50 text-[#D97706]'
-                }`}
-              >
-                {complianceBadge.badgeText}
-              </span>
             </div>
             <p className="text-xs text-slate-500 font-mono">{receipt.receiptNo}</p>
           </div>
@@ -560,10 +560,8 @@ export const PosReceiptModal: React.FC<{
           <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-2.5">
             {isCreditNote && (
               <div className="rounded-lg bg-amber-50 border border-amber-300 px-3 py-2 text-[11px] text-amber-950 space-y-0.5 text-center">
-                <p className="font-extrabold tracking-wide">CREDIT NOTE (rcptTyCd: R)</p>
-                <p className="text-[10px]">
-                  Original CU Inv No: <strong>{resolvedOrigCuInv || '—'}</strong>
-                </p>
+                <p className="font-extrabold tracking-wide">RETURN / REFUND</p>
+                <p className="text-[10px]">Your return has been recorded.</p>
                 {resolvedRefundReason && (
                   <p className="text-[10px]">
                     Reason: <strong>{resolvedRefundReason.label}</strong>
@@ -579,7 +577,7 @@ export const PosReceiptModal: React.FC<{
               {receipt.shopPhone && (
                 <p className="text-[11px] text-slate-700">TEL: {receipt.shopPhone}</p>
               )}
-              {receipt.kraPin && (
+              {isFiscalized && receipt.kraPin && (
                 <p className="text-[11px] font-semibold text-slate-800">PIN: {receipt.kraPin}</p>
               )}
               <p className="text-[11px] text-slate-500 mt-1">
@@ -587,7 +585,7 @@ export const PosReceiptModal: React.FC<{
               </p>
             </div>
 
-            {(receiptCustomerFirstName || receipt.customerKraPin) && (
+            {receiptCustomerFirstName && (
               <div className="border-b border-dashed border-slate-200 pb-2 text-[11px] text-slate-700 space-y-0.5">
                 {receiptCustomerFirstName && (
                   <div className="flex justify-between">
@@ -596,12 +594,6 @@ export const PosReceiptModal: React.FC<{
                       {receiptCustomerFirstName}
                       {receipt.customerPhone ? ` · ${receipt.customerPhone}` : ''}
                     </span>
-                  </div>
-                )}
-                {receipt.customerKraPin && (
-                  <div className="flex justify-between">
-                    <span>Customer PIN</span>
-                    <span className="font-semibold">{receipt.customerKraPin}</span>
                   </div>
                 )}
               </div>
@@ -622,11 +614,6 @@ export const PosReceiptModal: React.FC<{
                       <div className="min-w-0">
                         <p className="font-semibold text-slate-900 truncate">
                           {line.name}{' '}
-                          {line.taxTyCd && (
-                            <span className="text-[10px] font-bold text-slate-500">
-                              [{line.taxTyCd}]
-                            </span>
-                          )}
                         </p>
                         <p className="text-[11px] text-slate-500">
                           {formatQty(signedQty)} {line.unit} × {formatMoney(Math.abs(line.unitPrice))}
@@ -641,29 +628,23 @@ export const PosReceiptModal: React.FC<{
               })}
             </div>
 
-            <div className="border-t border-dashed border-slate-300 pt-2.5 space-y-1">
-              {bandSummary.map((b) => (
-                <div key={b.band} className="flex justify-between text-[10px] text-slate-500">
-                  <span>
-                    Tax Band [{b.band}] ({b.label})
-                  </span>
-                  <span className="tabular-nums">
-                    {formatMoney(b.base)} · VAT {formatMoney(b.tax)}
-                  </span>
+            {hasTaxBreakdown && (
+              <div className="border-t border-dashed border-slate-300 pt-2.5 space-y-1">
+                <p className="text-[10px] font-bold text-slate-600 text-center">VAT BREAKDOWN · PRICES INCLUSIVE OF VAT</p>
+                <div className="grid grid-cols-[28px_38px_1fr_1fr_1fr] gap-1 text-[9px] font-bold text-slate-500">
+                  <span>CODE</span><span>RATE</span><span className="text-right">PRE-VAT</span><span className="text-right">VAT</span><span className="text-right">TOTAL</span>
                 </div>
-              ))}
-              {(totalTax !== 0 || receipt.lines.some((l) => l.taxTyCd === 'B' || l.taxTyCd === 'E')) && (
-                <>
-                  <div className="flex justify-between text-[11px] text-slate-600 pt-0.5">
-                    <span>Taxable Base (Ex-VAT)</span>
-                    <span className="tabular-nums">{formatMoney(totalTaxable)}</span>
+                {bandSummary.map((band) => (
+                  <div key={band.band} className="grid grid-cols-[28px_38px_1fr_1fr_1fr] gap-1 text-[10px] text-slate-700 tabular-nums">
+                    <span>{band.band}</span><span>{band.ratePct}%</span><span className="text-right">{formatMoney(band.base)}</span><span className="text-right">{formatMoney(band.tax)}</span><strong className="text-right">{formatMoney(band.total)}</strong>
                   </div>
-                  <div className="flex justify-between text-[11px] text-slate-600">
-                    <span>Output VAT / Tax</span>
-                    <span className="tabular-nums">{formatMoney(totalTax)}</span>
-                  </div>
-                </>
-              )}
+                ))}
+                <div className="flex justify-between text-[10px] text-slate-600 pt-1"><span>TOTAL PRE-VAT</span><strong>{formatMoney(totalTaxable)}</strong></div>
+                <div className="flex justify-between text-[10px] text-slate-600"><span>TOTAL VAT</span><strong>{formatMoney(totalTax)}</strong></div>
+              </div>
+            )}
+            <div className="border-t border-dashed border-slate-300 pt-2.5 space-y-1">
+              <div className="flex justify-between text-[10px] text-slate-500"><span>Total Qty</span><strong>{formatQty(totalQuantity)}</strong></div>
               <div className="flex justify-between text-sm font-bold text-slate-900 pt-0.5">
                 <span>{isCreditNote ? 'TOTAL REFUND' : 'TOTAL'}</span>
                 <span className="tabular-nums">{formatMoney(signedGrandTotal)}</span>
@@ -677,7 +658,7 @@ export const PosReceiptModal: React.FC<{
               <div className="flex justify-between text-[11px] text-slate-600">
                 <span>{isCreditNote ? 'Refund Method' : 'Tender'}</span>
                 <span className="uppercase font-semibold">
-                  {paymentMeta.label} ({paymentMeta.kraCode})
+                  {paymentMeta.label}
                 </span>
               </div>
               {receipt.paymentProvider && (
@@ -732,7 +713,7 @@ export const PosReceiptModal: React.FC<{
               )}
             </div>
 
-            {(isFiscalized || hasEtimsActive || receipt.paymentQrPayload) && (
+            {(isFiscalized || receipt.paymentQrPayload) && (
               <div className="border-t border-dashed border-slate-300 pt-2.5 space-y-2">
                 {isFiscalized && receipt.etims ? (
                   <div className="space-y-0.5 text-[10px] text-slate-700">
@@ -771,7 +752,7 @@ export const PosReceiptModal: React.FC<{
                     {qrDataUrl ? (
                       <img
                         src={qrDataUrl}
-                        alt={receipt.etims?.qr_url ? 'KRA eTIMS Verification QR Code' : 'Payment QR Code'}
+                        alt={receipt.etims?.qr_url ? 'Receipt verification QR Code' : 'Payment QR Code'}
                         width={112}
                         height={112}
                         className="bg-white rounded-lg border border-slate-200 p-1"
@@ -799,7 +780,7 @@ export const PosReceiptModal: React.FC<{
           {!onOpenCreditNote && confirmCredit && canCreditNote && receipt.receiptId && onIssueCreditNote && (
             <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 space-y-2 font-sans">
               <p className="text-xs font-bold text-amber-950">
-                Issue KRA Credit Note (Returns Stock &amp; Reverses Output VAT)
+                Issue Return Receipt (Returns Stock &amp; Reverses Output VAT)
               </p>
               <input
                 type="text"
@@ -1299,7 +1280,7 @@ export const StaffManagerModal: React.FC<{
     contract_end?: string | null;
   }) => Promise<void>;
   onLockToCashier: (member: VendorStaffMember) => void;
-  onIssueCredentials?: (member: VendorStaffMember) => Promise<{ company_id: string; password: string }>;
+  onIssueCredentials?: (member: VendorStaffMember) => Promise<{ company_id: string; setup_code: string; expires_at: string }>;
   /** Role of the person using the screen; limits which roles they can give. The server enforces it. */
   actorRole?: string;
 }> = ({
@@ -1310,8 +1291,8 @@ export const StaffManagerModal: React.FC<{
   const [contractEnd, setContractEnd] = useState('');
   const [error, setError] = useState('');
   const [quotaError, setQuotaError] = useState(false);
-  // Company sign-in credentials are shown once, then cleared from the screen.
-  const [issued, setIssued] = useState<{ name: string; company_id: string; password: string } | null>(null);
+  // The one-time staff setup code is shown once, then cleared from the screen.
+  const [issued, setIssued] = useState<{ name: string; company_id: string; setup_code: string; expires_at: string } | null>(null);
   const [issueError, setIssueError] = useState('');
   const [issuingId, setIssuingId] = useState('');
 
@@ -1326,7 +1307,7 @@ export const StaffManagerModal: React.FC<{
     setIssuingId(member.id);
     try {
       const res = await onIssueCredentials(member);
-      setIssued({ name: member.name, company_id: res.company_id, password: res.password });
+      setIssued({ name: member.name, company_id: res.company_id, setup_code: res.setup_code, expires_at: res.expires_at });
     } catch (err) {
       setIssued(null);
       setIssueError(err instanceof Error ? err.message : 'Could not issue a company ID');
@@ -1388,10 +1369,10 @@ export const StaffManagerModal: React.FC<{
                 ID: <span data-testid="issued-company-id">{issued.company_id}</span>
               </p>
               <p className="text-sm font-mono text-slate-900">
-                Password: <span data-testid="issued-password">{issued.password}</span>
+                One-time setup code: <span data-testid="issued-setup-code">{issued.setup_code}</span>
               </p>
               <p className="text-xs text-slate-600">
-                Shown once. Give both to {issued.name} now. Issuing a new ID later replaces this one.
+                Expires {new Date(issued.expires_at).toLocaleString()}. Give this code to {issued.name}; they use it with their Company ID to choose their own password. You will never see their password.
               </p>
               <button
                 type="button"
@@ -1470,12 +1451,12 @@ export const StaffManagerModal: React.FC<{
             </h4>
             {staff.some((m) => m.status === 'paused_by_downgrade') && (
               <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-950">
-                Extra cashiers or managers paused after plan expiry retain their 4-digit PINs and sales history, and are automatically restored when your subscription is renewed.
+                Extra cashiers or managers paused after plan expiry retain their employee records and sales history, and are automatically restored when your subscription is renewed.
               </div>
             )}
             {staff.length === 0 ? (
               <p className="text-xs text-slate-500 rounded-xl border border-dashed border-slate-300 p-4 text-center">
-                No cashiers added yet. Add a 4-digit PIN below to lock counter devices to Cashier Mode.
+                No staff added yet. Add employees here, then issue a one-time password setup code.
               </p>
             ) : (
               <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl">
@@ -1504,7 +1485,7 @@ export const StaffManagerModal: React.FC<{
                         {isPausedByDowngrade
                           ? 'Paused by downgrade (auto-restores on renewal)'
                           : m.active
-                          ? 'Active PIN enabled'
+                          ? 'Active employee'
                           : 'Inactive'}{' '}
                         · Added {new Date(m.created).toLocaleDateString()}
                         {m.contract_end ? ` · Contract ${contractEnded(m.contract_end) ? 'ended' : 'ends'} ${m.contract_end}` : ''}
@@ -1673,7 +1654,7 @@ export const PinSwitchModal: React.FC<{
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
-    if (mode === 'staff' && !/^[A-Z]{3}-[A-Z2-9]{3}$/.test(companyId.trim().toUpperCase())) {
+    if (mode === 'staff' && !COMPANY_ID_PATTERN.test(companyId.trim().toUpperCase())) {
       setError('Enter the company ID (format XXX-XXX)');
       return;
     }

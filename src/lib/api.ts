@@ -2022,10 +2022,18 @@ export const api = {
     requestJson<{ ok: boolean; signed_out: boolean }>('POST', '/api/business/staff/checkout', {}, token),
 
   issueStaffCredentials: (token: string | null, staffId: string) =>
-    requestJson<{ ok: boolean; company_id: string; password: string; shown_once: boolean }>(
+    requestJson<{ ok: boolean; company_id: string; setup_code: string; expires_at: string; shown_once: boolean }>(
       'POST',
       '/api/business/staff/credentials',
       { staff_id: staffId },
+      token
+    ),
+
+  completeStaffCredentialSetup: (token: string | null, payload: { company_id: string; setup_code: string; password: string }) =>
+    requestJson<{ ok: boolean; company_id: string }>(
+      'POST',
+      '/api/business/staff/complete-setup',
+      payload,
       token
     ),
 

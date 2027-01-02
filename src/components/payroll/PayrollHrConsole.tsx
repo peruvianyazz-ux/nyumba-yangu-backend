@@ -1,4 +1,5 @@
 import { MazeSelect } from '../MazeSelect.tsx';
+import { api } from '../../lib/api.ts';
 import { Allow } from '../Allow.tsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -22,6 +23,7 @@ import type {
   StatutoryReturnExport,
   StatutoryReturnType,
 } from '../../shared/payroll/engine.ts';
+import type { VendorStaffMember } from '../../shared/types.ts';
 
 interface PayrollHrConsoleProps {
   sessionToken: string;
@@ -69,8 +71,11 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
   const [overview, setOverview] = useState<PayrollOverviewResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [staffMembers, setStaffMembers] = useState<VendorStaffMember[]>([]);
 
   // Employee form
+  const [empId, setEmpId] = useState('');
+  const [empStaffId, setEmpStaffId] = useState('');
   const [empCode, setEmpCode] = useState('');
   const [empName, setEmpName] = useState('');
   const [empDept, setEmpDept] = useState('Operations');
@@ -220,6 +225,21 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
     void loadOverview();
   }, [loadOverview, periodYm]);
 
+  useEffect(() => {
+    let active = true;
+    void api.listStaff(sessionToken)
+      .then((res) => {
+        if (active) setStaffMembers(res.staff || []);
+      })
+      .catch(() => {
+        // Payroll remains usable for HR-only employee records if the operational
+        // staff directory is unavailable to the current session.
+      });
+    return () => {
+      active = false;
+    };
+  }, [sessionToken]);
+
   const unverifiedStatutoryCount = useMemo(
     () =>
       (overview?.statutory_rules || []).filter((r) => r.verification_status === 'NEEDS_VERIFICATION')
@@ -261,7 +281,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
               {shopName} · Kenyan Payroll, Statutory &amp; HR Ledger ({periodYm})
             </p>
             <h3 className="text-lg font-bold text-slate-900">
-              Payroll, Leave, Attendance &amp; Statutory Returns
+              Payroll, Leave, Attendance &amp; Tax Records
             </h3>
           </div>
           <div className="flex items-center gap-2">
@@ -282,12 +302,11 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
             <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
             <div>
               <p className="font-semibold">
-                {unverifiedStatutoryCount} statutory rate / PAYE band table(s) are seeded as{' '}
-                <span className="font-mono">NEEDS_VERIFICATION</span> (0 bps / KES 0 placeholders).
+                {unverifiedStatutoryCount} statutory rate / PAYE band table(s) still need verification. Some are zero-value placeholders (0 bps / KES 0).
               </p>
               <p className="text-amber-800 mt-0.5">
                 Configure and verify effective-dated KRA PAYE bands, reliefs, NSSF, SHIF, Housing Levy,
-                and NITA rows in the Statutory &amp; Deductions tab before posting official payroll runs.
+                and NITA rows in the Tax &amp; Statutory Deductions tab before posting official payroll runs.
               </p>
             </div>
           </div>
@@ -333,6 +352,8 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                   e.preventDefault();
                   void runAction(async () => {
                     await payrollApi.upsertEmployee(sessionToken, {
+                      id: empId || undefined,
+                      staff_id: empStaffId || undefined,
                       employee_code: empCode,
                       full_name: empName,
                       department: empDept,
@@ -346,6 +367,8 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                       national_id: empNationalId || undefined,
                       verification_status: empVerifyStatus,
                     });
+                    setEmpId('');
+                    setEmpStaffId('');
                     setEmpCode('');
                     setEmpName('');
                     onNotify('Employee record saved', 'ok');
@@ -354,7 +377,38 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                 className="rounded-xl border border-slate-200 bg-white p-5 space-y-3"
               >
                 <h4 className="text-sm font-bold text-slate-900">Add / Update Employee</h4>
+                <p className="text-xs text-slate-500">Connect an existing staff account to this employee record. Each staff account can be linked to only one employee record.</p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                  <MazeSelect
+                    value={empStaffId}
+                    onChange={(e) => {
+                      const nextStaffId = e.target.value;
+                      const selected = staffMembers.find((member) => member.id === nextStaffId);
+                      const linked = overview?.employees.find((employee) => employee.staff_id === nextStaffId);
+                      setEmpStaffId(nextStaffId);
+                      setEmpId(linked?.id || '');
+                      setEmpCode(linked?.employee_code || '');
+                      setEmpName(selected?.name || linked?.full_name || '');
+                      setEmpDept(linked?.department || 'Operations');
+                      setEmpTitle(linked?.job_title || 'Staff');
+                      setEmpType(linked?.employment_type || 'PERMANENT');
+                      setEmpPayMethod(linked?.payment_method || 'MPESA');
+                      setEmpPhone(linked?.mpesa_phone || linked?.phone || '');
+                      setEmpKraPin(linked?.kra_pin || '');
+                      setEmpNssfNo(linked?.nssf_no || '');
+                      setEmpShifNo(linked?.shif_no || '');
+                      setEmpNationalId(linked?.national_id || '');
+                      setEmpVerifyStatus(linked?.verification_status || 'NEEDS_VERIFICATION');
+                    }}
+                    className="px-3 py-2 rounded-lg border border-slate-200 bg-white"
+                  >
+                    <option value="">Employee record only — no staff account</option>
+                    {staffMembers.map((member) => (
+                      <option key={member.id} value={member.id}>
+                        {member.name} · {member.role}{overview?.employees.some((employee) => employee.staff_id === member.id) ? ' · Linked' : ' · Not linked'}
+                      </option>
+                    ))}
+                  </MazeSelect>
                   <input
                     required
                     placeholder="Employee Code (e.g. EMP-001)"
@@ -435,7 +489,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                     onChange={(e) => setEmpVerifyStatus(e.target.value as PayrollVerificationStatus)}
                     className="px-3 py-2 rounded-lg border border-slate-200 bg-white"
                   >
-                    <option value="NEEDS_VERIFICATION">NEEDS_VERIFICATION</option>
+                    <option value="NEEDS_VERIFICATION">Verification required</option>
                     <option value="VERIFIED">VERIFIED</option>
                   </MazeSelect>
                 </div>

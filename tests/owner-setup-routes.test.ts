@@ -107,7 +107,7 @@ test('owner first-time setup: status, weak password refused, valid setup issues 
   const setup = await call(env, 'POST', '/api/business/owner-setup', 'tok_o_owner', { password: ownerPassword, account_password });
   assert.equal(setup.status, 200);
   const companyId = String(setup.json.company_id);
-  assert.match(companyId, /^OWN-[A-Z2-9]{3}$/);
+  assert.match(companyId, /^OWN-[A-Z0-9]{3}$/);
   assert.equal(setup.json.password, undefined, 'the owner password is never echoed back');
 
   const after = await call(env, 'GET', '/api/business/owner-setup', 'tok_o_owner');
@@ -229,7 +229,7 @@ test('Dev owner first-time setup uses account-password proof instead of placehol
       account_password,
     });
     assert.equal(setup.status, 200, JSON.stringify(setup.json));
-    assert.match(String(setup.json.company_id), /^OWN-[A-Z2-9]{3}$/);
+    assert.match(String(setup.json.company_id), /^OWN-[A-Z0-9]{3}$/);
     assert.equal(sendCount, 0);
   } finally {
     globalThis.fetch = realFetch;

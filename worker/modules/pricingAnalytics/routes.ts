@@ -1757,7 +1757,7 @@ export const pricingAnalyticsModule: WorkerModule = {
 
         // Keep consumer listing price synchronized when published (ignore if table absent in unit DB)
         await env.DB.prepare(
-          `UPDATE vendor_listings SET price = ?, updated_at = ? WHERE vendor_uid = ? AND id = ?`
+          `UPDATE vendor_listings SET price = ?, updated = ? WHERE vendor_uid = ? AND id = ?`
         )
           .bind(newPriceMinor / 100, nowIso, businessId, `${businessId}:${targetId}`)
           .run()

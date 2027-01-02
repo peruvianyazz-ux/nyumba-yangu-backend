@@ -2228,8 +2228,15 @@ async function loadCatalogue(db: D1Database, uid: string): Promise<VendorSku[]> 
   }));
 }
 
-/** The record with products and sales filled in, for reports. Reads every row of a row-store business. */
-async function loadVendorStateForReport(db: D1Database, uid: string): Promise<VendorStateDoc> {
+/**
+ * The record with products and sales filled in, for reports. Loading products reads every one a row-store
+ * business has, so a caller that only needs sales passes products: false.
+ */
+async function loadVendorStateForReport(
+  db: D1Database,
+  uid: string,
+  { products = true }: { products?: boolean } = {}
+): Promise<VendorStateDoc> {
   const state = await loadVendorState(db, uid);
   if (!state.rows_store) return state;
   const sales = await db
@@ -2239,7 +2246,7 @@ async function loadVendorStateForReport(db: D1Database, uid: string): Promise<Ve
   state.sales = (sales.results || [])
     .map((row) => JSON.parse(row.doc) as VendorSale)
     .sort((a, b) => (b.created_at || b.date || '').localeCompare(a.created_at || a.date || ''));
-  state.skus = await loadCatalogue(db, uid);
+  if (products) state.skus = await loadCatalogue(db, uid);
   return state;
 }
 
@@ -2433,6 +2440,45 @@ async function mutateVendorStateEdge<T>(
   throw new EdgeApiError(409, 'Store ledger is busy syncing another cashier. Please try again.');
 }
 
+/**
+ * With ROW_STORE_MOVES on, every business keeps products and sales in biz_*. One still on the single
+ * record is moved the next time its app loads. A failed move leaves the record as it was.
+ */
+async function adoptRowStore(
+  env: Env,
+  uid: string,
+  businessType: string | undefined,
+  loaded: { state: VendorStateDoc; version: string | null }
+): Promise<{ state: VendorStateDoc; version: string | null }> {
+  if (env.ROW_STORE_MOVES !== 'on' || !businessType || loaded.state.rows_store) return loaded;
+  try {
+    // A new business has no record yet; the move needs one to replace.
+    const current = loaded.version
+      ? loaded
+      : await mutateVendorStateEdge(env.DB, uid, () => ({ changed: true, result: undefined }), undefined, NO_ROWS);
+    const row = await env.DB
+      .prepare('SELECT state_mode FROM vendor_states WHERE uid = ?')
+      .bind(uid)
+      .first<{ state_mode: string | null }>();
+    if (!current.version || row?.state_mode === 'tables') return current;
+    await moveToRows(
+      {
+        db: env.DB,
+        businessId: uid,
+        state: current.state,
+        version: current.version,
+        nextVersion: nextVendorStateStamp(current.version),
+        encode: (next: VendorStateDoc) => encodeZ(next),
+      },
+      businessType
+    );
+    return await loadVendorStateWithVersion(env.DB, uid);
+  } catch (err) {
+    console.warn('Row store move failed', err);
+    return loaded;
+  }
+}
+
 async function syncTouchedVendorListingsEdge(
   db: D1Database,
   user: DbUserRow,
@@ -2459,6 +2505,9 @@ async function syncTouchedVendorListingsEdge(
   }
   const stmts: D1PreparedStatement[] = [];
   const ftsDeleteListingIds: string[] = [];
+  // SQLite rewrites every index on a column named in SET, even when the value is unchanged, and price is
+  // in several. It is therefore set separately, once per save, only where it differs.
+  const priceChecks: Array<[string, number]> = [];
   for (const skuId of touchedIds) {
     const sku = skuById.get(skuId);
     const listingId = `${user.uid}:${skuId}`;
@@ -2546,12 +2595,11 @@ async function syncTouchedVendorListingsEdge(
       stmts.push(
         db
           .prepare(
-            'UPDATE vendor_listings SET units_remaining = ?, initial_stock = ?, price = ?, promo_price = ?, promo_label = ?, promo_discount_pct = ?, promo_ends_at = ?, has_safety_buffer = ?, updated = ? WHERE vendor_uid = ? AND id = ?'
+            'UPDATE vendor_listings SET units_remaining = ?, initial_stock = ?, promo_price = ?, promo_label = ?, promo_discount_pct = ?, promo_ends_at = ?, has_safety_buffer = ?, updated = ? WHERE vendor_uid = ? AND id = ?'
           )
           .bind(
             publicUnits,
             sku.initial_stock ?? publicUnits,
-            sku.sell_price,
             promoPriceVal,
             promoLabelVal,
             promoPctVal,
@@ -2562,7 +2610,19 @@ async function syncTouchedVendorListingsEdge(
             listingId
           )
       );
+      priceChecks.push([listingId, sku.sell_price]);
     }
+  }
+  if (priceChecks.length > 0) {
+    stmts.push(
+      db
+        .prepare(
+          `UPDATE vendor_listings SET price = json_extract(j.value, '$[1]') FROM json_each(?) AS j
+           WHERE vendor_listings.id = json_extract(j.value, '$[0]') AND +vendor_listings.vendor_uid = ?
+             AND vendor_listings.price IS NOT json_extract(j.value, '$[1]')`
+        )
+        .bind(JSON.stringify(priceChecks), user.uid)
+    );
   }
   if (stmts.length === 0) return 0;
   const CHUNK_SIZE = 50;
@@ -2578,20 +2638,79 @@ async function syncTouchedVendorListingsEdge(
   if (includeText) {
     await syncVendorListingsFtsEdge(db, user, skus, touchedIds, skuById).catch(() => undefined);
   } else if (ftsDeleteListingIds.length > 0) {
-    const ftsDeleteStmts = ftsDeleteListingIds.map((listingId) =>
-      db.prepare('DELETE FROM vendor_listings_fts WHERE listing_id = ?').bind(listingId)
-    );
-    if (typeof db.batch === 'function') {
-      for (let i = 0; i < ftsDeleteStmts.length; i += 40) {
-        await db.batch(ftsDeleteStmts.slice(i, i + 40)).catch(() => undefined);
-      }
-    } else {
-      for (const st of ftsDeleteStmts) {
-        await st.run().catch(() => undefined);
-      }
-    }
+    // A sale never triggers the one-time rebuild: a leftover entry for a removed listing matches nothing.
+    await deleteListingsFtsEdge(db, ftsDeleteListingIds).run().catch(() => undefined);
   }
   return kvBump(db, 'vendor:rev');
+}
+
+const FTS_INSERT_SQL =
+  'INSERT OR REPLACE INTO vendor_listings_fts (rowid, listing_id, product, brand, category, specs, shop_name, county, town) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)';
+const SEARCH_MATCH_CAP = 2000;
+/** Wholesale sellers. Must stay word for word the WHERE of idx_vendor_listings_b2b_price. */
+const B2B_LISTING_SQL =
+  "(LOWER(COALESCE(business_type, '')) LIKE '%wholesal%' OR LOWER(COALESCE(business_type, '')) LIKE '%distributor%' OR COALESCE(verified_b2b_supplier, 0) = 1)";
+const SEARCHED_COLUMNS = ['product', 'brand', 'category', 'specs', 'shop_name', 'county', 'town'];
+const FTS_KEYED_FLAG = 'migration:listings_fts_keyed_rowid_v1';
+const keyedFtsDbs = new WeakSet<D1Database>();
+
+/**
+ * listing_id is UNINDEXED in the FTS table, so finding a row by it scans the whole index.
+ * Each row's rowid is therefore a hash of its listing_id (53 bits), which deletes can look up directly.
+ */
+function listingFtsRowid(listingId: string): number {
+  let high = 0x811c9dc5;
+  let low = 0x01000193;
+  for (let i = 0; i < listingId.length; i += 1) {
+    const code = listingId.charCodeAt(i);
+    high = Math.imul(high ^ code, 0x01000193);
+    low = Math.imul(low ^ code, 0x5bd1e995);
+  }
+  return (high & 0x1fffff) * 0x100000000 + (low >>> 0);
+}
+
+/** Rebuilds the search index once, because rows written before it was keyed cannot be found by rowid. */
+async function ensureKeyedListingsFts(db: D1Database, refillIfEmpty = false): Promise<void> {
+  if (!refillIfEmpty && keyedFtsDbs.has(db)) return;
+  if ((await kvGet(db, FTS_KEYED_FLAG)) === '1') {
+    const filled =
+      !refillIfEmpty || (await db.prepare('SELECT 1 AS n FROM vendor_listings_fts LIMIT 1').first());
+    if (filled) {
+      keyedFtsDbs.add(db);
+      return;
+    }
+  }
+  await db.prepare('DELETE FROM vendor_listings_fts').run();
+  let after = '';
+  for (;;) {
+    const page = await db
+      .prepare(
+        'SELECT id, product, brand, category, specs, shop_name, county, town FROM vendor_listings WHERE id > ? ORDER BY id LIMIT 500'
+      )
+      .bind(after)
+      .all<Record<'id' | 'product' | 'brand' | 'category' | 'specs' | 'shop_name' | 'county' | 'town', string | null>>();
+    const rows = page.results || [];
+    if (rows.length === 0) break;
+    const inserts = rows.map((r) =>
+      db
+        .prepare(FTS_INSERT_SQL)
+        .bind(listingFtsRowid(r.id as string), r.id, r.product, r.brand || '', r.category, r.specs || '', r.shop_name, r.county, r.town)
+    );
+    if (typeof db.batch === 'function') {
+      for (let i = 0; i < inserts.length; i += 40) await db.batch(inserts.slice(i, i + 40));
+    } else {
+      for (const stmt of inserts) await stmt.run();
+    }
+    after = rows[rows.length - 1].id as string;
+  }
+  await kvSet(db, FTS_KEYED_FLAG, '1', null);
+  keyedFtsDbs.add(db);
+}
+
+function deleteListingsFtsEdge(db: D1Database, listingIds: string[]): D1PreparedStatement {
+  return db
+    .prepare('DELETE FROM vendor_listings_fts WHERE rowid IN (SELECT value FROM json_each(?))')
+    .bind(JSON.stringify(listingIds.map(listingFtsRowid)));
 }
 
 async function syncVendorListingsFtsEdge(
@@ -2604,18 +2723,19 @@ async function syncVendorListingsFtsEdge(
   if (touchedIds.size === 0) return;
   const profile = parseVendorProfile(user.vendor_profile);
   const skuById = skuByIdArg ?? new Map<string, VendorSku>(skus.map((s) => [s.id, s]));
+  await ensureKeyedListingsFts(db);
+  // INSERT OR REPLACE overwrites a listing's entry by rowid, so only listings leaving the index need a delete.
   const stmts: D1PreparedStatement[] = [];
+  const goneIds: string[] = [];
   for (const skuId of touchedIds) {
     const listingId = `${user.uid}:${skuId}`;
     const sku = skuById.get(skuId);
-    stmts.push(db.prepare('DELETE FROM vendor_listings_fts WHERE listing_id = ?').bind(listingId));
     if (sku && sku.published !== false && profile?.county && profile?.town) {
       stmts.push(
         db
-          .prepare(
-            'INSERT INTO vendor_listings_fts (listing_id, product, brand, category, specs, shop_name, county, town) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-          )
+          .prepare(FTS_INSERT_SQL)
           .bind(
+            listingFtsRowid(listingId),
             listingId,
             sku.name,
             sku.brand || '',
@@ -2626,8 +2746,11 @@ async function syncVendorListingsFtsEdge(
             profile.town
           )
       );
+    } else {
+      goneIds.push(listingId);
     }
   }
+  if (goneIds.length > 0) stmts.unshift(deleteListingsFtsEdge(db, goneIds));
   if (stmts.length === 0) return;
   if (typeof db.batch === 'function') {
     for (let i = 0; i < stmts.length; i += 40) {
@@ -2976,11 +3099,13 @@ async function runExtendedTablesBootstrapLocalTest(db: D1Database): Promise<void
     'CREATE INDEX IF NOT EXISTS idx_chat_threads_kind_updated ON chat_threads (kind, updated DESC)',
     'CREATE INDEX IF NOT EXISTS idx_events_date_feat ON events (event_date, is_featured DESC)',
     'CREATE INDEX IF NOT EXISTS idx_market_prices_date ON market_prices (date DESC)',
-    'CREATE INDEX IF NOT EXISTS idx_vendor_listings_btype ON vendor_listings (business_type, price ASC)',
     'CREATE INDEX IF NOT EXISTS idx_encrypted_files_user ON encrypted_files (user_id, created_at DESC)',
     'CREATE INDEX IF NOT EXISTS idx_vendor_listings_canonical_price ON vendor_listings (canonical_key, price ASC)',
-    'CREATE INDEX IF NOT EXISTS idx_vendor_listings_cat_loc_price ON vendor_listings (category, county, town, price ASC)',
-    'CREATE INDEX IF NOT EXISTS idx_vendor_listings_vendor ON vendor_listings (vendor_uid)',
+    'CREATE INDEX IF NOT EXISTS idx_vendor_listings_town_filter ON vendor_listings (LOWER(town), price ASC)',
+    `CREATE INDEX IF NOT EXISTS idx_vendor_listings_b2b_price ON vendor_listings (price ASC) WHERE ${B2B_LISTING_SQL}`,
+    'CREATE INDEX IF NOT EXISTS idx_vendor_listings_category_price ON vendor_listings (LOWER(category), price ASC)',
+    'CREATE INDEX IF NOT EXISTS idx_vendor_listings_county_price ON vendor_listings (LOWER(county), price ASC)',
+    'CREATE INDEX IF NOT EXISTS idx_vendor_listings_county_category_price ON vendor_listings (LOWER(county), LOWER(category), price ASC)',
     'CREATE INDEX IF NOT EXISTS idx_canonical_catalog_key ON canonical_catalog (canonical_key)',
     'CREATE INDEX IF NOT EXISTS idx_canonical_catalog_dept_price ON canonical_catalog (department, ref_price ASC)',
     'CREATE INDEX IF NOT EXISTS idx_canonical_catalog_barcode ON canonical_catalog (barcode)',
@@ -2989,8 +3114,6 @@ async function runExtendedTablesBootstrapLocalTest(db: D1Database): Promise<void
     'CREATE INDEX IF NOT EXISTS idx_etims_queue_uid_status ON etims_queue (uid, status, created DESC)',
     'CREATE INDEX IF NOT EXISTS idx_etims_queue_receipt ON etims_queue (uid, receipt_id)',
     'CREATE INDEX IF NOT EXISTS idx_events_county_date_feat ON events (county, event_date, is_featured DESC)',
-    'CREATE INDEX IF NOT EXISTS idx_vendor_listings_btype_loc_price ON vendor_listings (business_type, county, town, price ASC)',
-    'CREATE INDEX IF NOT EXISTS idx_vendor_listings_town_price ON vendor_listings (county, town, price ASC)',
     'CREATE INDEX IF NOT EXISTS idx_kv_store_expires ON kv_store (expires_at)',
     'CREATE INDEX IF NOT EXISTS idx_market_prices_canon_date ON market_prices (product, date DESC)',
     'CREATE INDEX IF NOT EXISTS idx_register_shifts_tenant_opened ON register_shifts (tenant_id, opened_at DESC)',
@@ -3037,16 +3160,7 @@ async function runExtendedTablesBootstrapLocalTest(db: D1Database): Promise<void
         "CREATE VIRTUAL TABLE IF NOT EXISTS vendor_listings_fts USING fts5(listing_id UNINDEXED, product, brand, category, specs, shop_name, county, town, tokenize='unicode61')"
       )
       .run();
-    const hasFts = await db
-      .prepare('SELECT listing_id FROM vendor_listings_fts LIMIT 1')
-      .first<{ listing_id: string }>();
-    if (!hasFts) {
-      await db
-        .prepare(
-          "INSERT INTO vendor_listings_fts (listing_id, product, brand, category, specs, shop_name, county, town) SELECT id, product, COALESCE(brand, ''), category, COALESCE(specs, ''), shop_name, county, town FROM vendor_listings"
-        )
-        .run();
-    }
+    await ensureKeyedListingsFts(db, true);
   } catch {
     // Non-fatal if FTS5 not enabled in local SQLite mock
   }
@@ -4899,7 +5013,7 @@ function validateSyncChange(change: unknown): SyncChange {
 
 // ---------- Main Edge Router ----------
 setIotaHost({
-  sales: async (env, uid) => (await loadVendorStateForReport(env.DB, uid)).sales,
+  sales: async (env, uid) => (await loadVendorStateForReport(env.DB, uid, { products: false })).sales,
   products: (env, uid) => loadCatalogue(env.DB, uid),
   async household(env, uid) {
     const row = await env.DB.prepare('SELECT payload FROM household_ledgers WHERE uid = ?')
@@ -6539,23 +6653,24 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           );
         }
 
+        // A canonical key, a town or wholesale-only is narrower than county or category: "+" keeps SQLite
+        // off their indexes so it uses the narrower one.
+        const narrower = Boolean(canonicalKey || town || b2bOnly);
         const whereParts: string[] = [];
         const binds: unknown[] = [];
         if (b2bOnly) {
-          whereParts.push(
-            "(LOWER(COALESCE(business_type, '')) LIKE '%wholesal%' OR LOWER(COALESCE(business_type, '')) LIKE '%distributor%' OR COALESCE(verified_b2b_supplier, 0) = 1)"
-          );
+          whereParts.push(B2B_LISTING_SQL);
         }
         if (canonicalKey) {
           whereParts.push('canonical_key = ?');
           binds.push(canonicalKey);
         }
         if (category) {
-          whereParts.push('LOWER(category) = LOWER(?)');
+          whereParts.push(narrower ? 'LOWER(+category) = LOWER(?)' : 'LOWER(category) = LOWER(?)');
           binds.push(category);
         }
         if (county) {
-          whereParts.push('LOWER(county) = LOWER(?)');
+          whereParts.push(narrower ? 'LOWER(+county) = LOWER(?)' : 'LOWER(county) = LOWER(?)');
           binds.push(county);
         }
         if (town) {
@@ -6592,23 +6707,40 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           : '';
         if (ftsTokens) {
           try {
-            const ftsWhere: string[] = ['id IN (SELECT listing_id FROM vendor_listings_fts WHERE vendor_listings_fts MATCH ?)'];
-            const ftsBinds: unknown[] = [ftsTokens];
+            // A common word can match most of the marketplace, and reading every match to sort it by price
+            // costs several rows per listing. Past the cap, walk listings in price order and stop at a full page.
+            const matched = await env.DB.prepare(
+              `SELECT COUNT(*) AS n FROM (SELECT 1 FROM vendor_listings_fts WHERE vendor_listings_fts MATCH ? LIMIT ${SEARCH_MATCH_CAP + 1})`
+            )
+              .bind(ftsTokens)
+              .first<{ n: number }>();
+            const common = Number(matched?.n || 0) > SEARCH_MATCH_CAP;
+            const ftsWhere: string[] = [];
+            const ftsBinds: unknown[] = [];
+            if (common) {
+              for (const word of q.replace(/[^\w\s]/g, ' ').trim().toLowerCase().split(/\s+/).filter(Boolean)) {
+                ftsWhere.push(
+                  `(${SEARCHED_COLUMNS.map((column) => `LOWER(COALESCE(${column}, '')) LIKE ?`).join(' OR ')})`
+                );
+                ftsBinds.push(...SEARCHED_COLUMNS.map(() => `%${word}%`));
+              }
+            } else {
+              ftsWhere.push('id IN (SELECT listing_id FROM vendor_listings_fts WHERE vendor_listings_fts MATCH ?)');
+              ftsBinds.push(ftsTokens);
+            }
             if (b2bOnly) {
-              ftsWhere.push(
-                "(LOWER(COALESCE(business_type, '')) LIKE '%wholesal%' OR LOWER(COALESCE(business_type, '')) LIKE '%distributor%' OR COALESCE(verified_b2b_supplier, 0) = 1)"
-              );
+              ftsWhere.push(B2B_LISTING_SQL);
             }
             if (canonicalKey) {
               ftsWhere.push('canonical_key = ?');
               ftsBinds.push(canonicalKey);
             }
             if (category) {
-              ftsWhere.push('LOWER(category) = LOWER(?)');
+              ftsWhere.push(common && !narrower ? 'LOWER(category) = LOWER(?)' : 'LOWER(+category) = LOWER(?)');
               ftsBinds.push(category);
             }
             if (county) {
-              ftsWhere.push('LOWER(county) = LOWER(?)');
+              ftsWhere.push(common && !narrower ? 'LOWER(county) = LOWER(?)' : 'LOWER(+county) = LOWER(?)');
               ftsBinds.push(county);
             }
             if (town) {
@@ -7411,7 +7543,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           ? await mutateVendorStateEdge(env.DB, user.uid, () => ({ changed: true, result: undefined }), undefined, NO_ROWS)
           : loaded;
         const [{ state, version }, ads, staff, policies, subPayRows] = await Promise.all([
-          current,
+          adoptRowStore(env, user.uid, businessType, await current),
           listOwnerAdsEdge(env.DB, user.uid),
           listShopStaffEdge(env.DB, user.uid),
           getPolicies(env.DB),
@@ -7646,6 +7778,12 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           if (deleteIds.size > 0) {
             s.skus = s.skus.filter((item) => !deleteIds.has(item.id));
           }
+          // Index existing and newly-added products once. Repeated findIndex() calls
+          // made a 4,000-row import quadratic and repeated unshift() copied the array.
+          const existingSkuIndexes = new Map<string, number>();
+          s.skus.forEach((item, index) => existingSkuIndexes.set(item.id, index));
+          const newSkuIndexes = new Map<string, number>();
+          const newSkus: VendorSku[] = [];
           for (const { id, raw: r, name } of preparedRows) {
             touchedIds.add(id);
             const sentCode = String(r.sku_code || '').trim().slice(0, 40);
@@ -7653,8 +7791,14 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             const sell = Number(r.sell_price ?? 0);
             const units = Number(r.units_remaining ?? 0);
             const reorder = Number(r.reorder_level ?? 5);
-            const existingIdx = s.skus.findIndex((item) => item.id === id);
-            const existingSku = existingIdx >= 0 ? s.skus[existingIdx] : undefined;
+            const existingIdx = existingSkuIndexes.get(id);
+            const newIdx = newSkuIndexes.get(id);
+            const existingSku =
+              existingIdx !== undefined
+                ? s.skus[existingIdx]
+                : newIdx !== undefined
+                  ? newSkus[newIdx]
+                  : undefined;
             // A device with an old copy may still send the code this product had before renumbering.
             const skuCode =
               existingSku && (!sentCode || sentCode === existingSku.previous_code) ? existingSku.sku_code : sentCode;
@@ -7774,9 +7918,17 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
               ...(qtyUnitCd ? { qty_unit_cd: qtyUnitCd } : {}),
               updated: stamp,
             };
-            if (existingIdx >= 0) s.skus[existingIdx] = sku;
-            else s.skus.unshift(sku);
+            if (existingIdx !== undefined) {
+              s.skus[existingIdx] = sku;
+            } else if (newIdx !== undefined) {
+              newSkus[newIdx] = sku;
+            } else {
+              newSkuIndexes.set(id, newSkus.length);
+              newSkus.push(sku);
+            }
           }
+          // Preserve the previous unshift ordering without copying the array per row.
+          if (newSkus.length > 0) s.skus = [...newSkus.reverse(), ...s.skus];
           return { changed: true, result: undefined };
         }, undefined, productRows);
         if (state.rows_store) {
@@ -11012,9 +11164,15 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           if (target && (id === staffActor.staffId || !canManageRole(staffActor.actorRole, target.role))) {
             return json({ error: 'You cannot remove yourself or someone at or above your own role.', code: 'ROLE_ABOVE_CLEARANCE' }, 403);
           }
-          await env.DB.prepare('DELETE FROM shop_staff WHERE id = ? AND shop_uid = ?')
-            .bind(id, user.uid)
-            .run();
+          // Keep the operational identity inactive so HR and payroll history remains linked.
+          await env.DB.batch!([
+            env.DB.prepare(
+              "UPDATE shop_staff SET active = 0, status = 'inactive', credentials_version = COALESCE(credentials_version, 1) + 1 WHERE id = ? AND shop_uid = ?"
+            ).bind(id, user.uid),
+            env.DB.prepare(
+              "UPDATE hr_employees SET status = 'SUSPENDED', updated_at = ? WHERE business_id = ? AND staff_id = ? AND status = 'ACTIVE'"
+            ).bind(stamp, user.uid, id),
+          ]);
           await env.DB.prepare(
             'UPDATE role_assignments SET active = 0, updated_at = ? WHERE business_id = ? AND (subject_uid = ? OR staff_id = ?)'
           )
@@ -11118,29 +11276,37 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
             ? existingVersion + 1
             : existingVersion
           : Math.max(2, Math.floor(Date.now() / 1000));
-        await env.DB.prepare(
-          // An update, not a replace: a replace would wipe the company ID, password and lockout columns.
+        // Provision one deterministic ERP employee identity for each operational staff identity.
+        const identityHash = await sha256Hex(user.uid + ':' + id);
+        const employeeId = 'emp_staff_' + identityHash.slice(0, 24);
+        const employeeCode = 'EMP-' + identityHash.slice(0, 16).toUpperCase();
+        const employeeStatus = active ? 'ACTIVE' : 'SUSPENDED';
+        const staffWrite = env.DB.prepare(
           `INSERT INTO shop_staff (id, shop_uid, name, role, pin_salt, pin_hash, active, status, created, credentials_version, contract_end)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(id) DO UPDATE SET name = excluded.name, role = excluded.role, pin_salt = excluded.pin_salt,
              pin_hash = excluded.pin_hash, active = excluded.active, status = excluded.status,
              credentials_version = excluded.credentials_version, contract_end = excluded.contract_end
            WHERE shop_staff.shop_uid = excluded.shop_uid`
-        )
-          .bind(
-            id,
-            user.uid,
-            name,
-            role,
-            pinSalt,
-            pinHash,
-            active,
-            active ? 'active' : 'inactive',
-            existing?.created || stamp,
-            nextVersion,
-            contractEnd
-          )
-          .run();
+        ).bind(
+          id, user.uid, name, role, pinSalt, pinHash, active, active ? 'active' : 'inactive',
+          existing?.created || stamp, nextVersion, contractEnd
+        );
+        const hrWrite = env.DB.prepare(
+          `INSERT INTO hr_employees (
+             id, business_id, branch_id, staff_id, employee_code, full_name, department, job_title,
+             employment_type, payment_method, hire_date, status, verification_status, created_by,
+             created_at, updated_at
+           ) VALUES (?, ?, 'main', ?, ?, ?, 'Operations', ?, 'PERMANENT', 'MPESA', ?, ?, 'NEEDS_VERIFICATION', ?, ?, ?)
+           ON CONFLICT(business_id, staff_id) WHERE staff_id IS NOT NULL AND trim(staff_id) <> ''
+           DO UPDATE SET full_name = excluded.full_name, status = CASE WHEN hr_employees.status = 'TERMINATED' THEN 'TERMINATED' WHEN excluded.status = 'SUSPENDED' THEN 'SUSPENDED' ELSE hr_employees.status END, updated_at = excluded.updated_at`
+        ).bind(
+          employeeId, user.uid, id, employeeCode, name,
+          role.replace(/_/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase()),
+          stamp.slice(0, 10), employeeStatus, staffActor.staffId || user.uid, stamp, stamp
+        );
+        await env.DB.batch!([staffWrite, hrWrite]);
+
         if (active) {
           await env.DB.prepare(
             'UPDATE role_assignments SET role_id = ?, updated_at = ? WHERE business_id = ? AND (subject_uid = ? OR staff_id = ?)'
@@ -11274,6 +11440,69 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         return json({ ok: true });
       }
 
+      // Staff complete their own password setup using the one-time code issued by HR/IT.
+      if (pathname === '/api/business/staff/complete-setup' && request.method === 'POST') {
+        const { user } = await requireSession(request, env, body, { allowSignin: true });
+        if (user.role !== 'vendor' || !parseVendorProfile(user.vendor_profile)) {
+          return json({ error: 'A Business account is required for staff sign-in.', code: 'BUSINESS_ACCOUNT_REQUIRED' }, 403);
+        }
+        const companyId = normaliseCompanyId(body.company_id);
+        const setupCode = typeof body.setup_code === 'string' ? body.setup_code.trim() : '';
+        const password = typeof body.password === 'string' ? body.password : '';
+        const passwordCheck = checkOwnerCompanyPassword(password, companyId);
+        if (!passwordCheck.ok) return json({ error: passwordCheck.message, code: passwordCheck.code }, 400);
+        const { userKey, ipKey } = await gateLoginLimit(request, env.DB, `${user.username}:staff-setup:${companyId}`);
+        const invite = COMPANY_ID_PATTERN.test(companyId)
+          ? await env.DB.prepare(
+              `SELECT i.id, i.token_hash, i.expires_at, i.used_at, s.id AS staff_id
+               FROM staff_credential_invites i
+               JOIN shop_staff s ON s.id = i.staff_id AND s.shop_uid = i.business_id
+               WHERE i.business_id = ? AND s.company_id = ? AND s.active = 1
+                 AND i.used_at IS NULL AND i.expires_at > ?
+               ORDER BY i.created_at DESC, i.id DESC LIMIT 1`
+            ).bind(user.uid, companyId, Math.floor(Date.now() / 1000)).first<{ id: string; token_hash: string; expires_at: number; used_at: number | null; staff_id: string }>()
+          : null;
+        const nowSec = Math.floor(Date.now() / 1000);
+        const candidateHash = await sha256Hex(setupCode);
+        const valid = Boolean(
+          invite &&
+          invite.used_at === null &&
+          Number(invite.expires_at) > nowSec &&
+          constantTimeEqualText(candidateHash, invite.token_hash)
+        );
+        if (!valid || !invite) {
+          await kvCountFailure(env.DB, `rl:${userKey}`, WINDOW_SECONDS);
+          await kvCountFailure(env.DB, `rl:${ipKey}`, WINDOW_SECONDS);
+          return json({ error: 'Company ID or setup code is not recognised or has expired.' }, 401);
+        }
+        const salt = randomHex(16);
+        const hash = await hashPasswordWeb(password, salt);
+        const results = await env.DB.batch!([
+          env.DB.prepare(
+            `UPDATE shop_staff SET password_salt = ?, password_hash = ?, password_set_at = ?,
+               credentials_version = COALESCE(credentials_version, 1) + 1,
+               lock_stage = 0, failed_attempts = 0, locked_until = NULL, permanently_locked = 0
+             WHERE shop_uid = ? AND id = ? AND company_id = ? AND active = 1
+               AND EXISTS (
+                 SELECT 1 FROM staff_credential_invites i
+                 WHERE i.id = ? AND i.business_id = ? AND i.staff_id = shop_staff.id
+                   AND i.token_hash = ? AND i.used_at IS NULL AND i.expires_at > ?
+               )
+             RETURNING id`
+          ).bind(salt, hash, nowSec, user.uid, invite.staff_id, companyId, invite.id, user.uid, candidateHash, nowSec),
+          env.DB.prepare(
+            'UPDATE staff_credential_invites SET used_at = ? WHERE id = ? AND business_id = ? AND staff_id = ? AND token_hash = ? AND used_at IS NULL AND expires_at > ? RETURNING id'
+          ).bind(nowSec, invite.id, user.uid, invite.staff_id, candidateHash, nowSec),
+        ]);
+        if (
+          (results[0]?.results?.length ?? 0) !== 1 ||
+          (results[1]?.results?.length ?? 0) !== 1
+        ) {
+          return json({ error: 'Company ID or setup code is not recognised or has expired.' }, 401);
+        }
+        return json({ ok: true, company_id: companyId });
+      }
+
       // Company ID and password for staff (step 1). The business device session must already exist.
       // A wrong ID, an unknown person and a wrong password return the same 401.
       if (pathname === '/api/business/staff/company-login' && request.method === 'POST') {
@@ -11383,19 +11612,38 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           if (!taken) companyId = candidate;
         }
         if (!companyId) return json({ error: 'Could not issue a unique company ID. Try again.' }, 503);
-        const password = generatePassword(secureRandomIndex);
-        const saltBytes = new Uint8Array(16);
-        crypto.getRandomValues(saltBytes);
-        const salt = [...saltBytes].map((b) => b.toString(16).padStart(2, '0')).join('');
-        const hash = await hashPasswordWeb(password, salt);
-        await env.DB.prepare(
-          `UPDATE shop_staff SET company_id = ?, password_salt = ?, password_hash = ?, password_set_at = ?,
-             lock_stage = 0, failed_attempts = 0, locked_until = NULL, permanently_locked = 0
-           WHERE shop_uid = ? AND id = ?`
-        )
-          .bind(companyId, salt, hash, Math.floor(Date.now() / 1000), ctx.business_id, member.id)
-          .run();
-        return json({ ok: true, company_id: companyId, password, shown_once: true });
+        // The employee chooses their own password. This code is random, short-lived and stored only as a hash.
+        const setupCode = generatePassword(secureRandomIndex);
+        const nowSec = Math.floor(Date.now() / 1000);
+        const inviteId = `sci_${randomHex(16)}`;
+        const tokenHash = await sha256Hex(setupCode);
+        const expiresAt = nowSec + 24 * 60 * 60;
+        const results = await env.DB.batch!([
+          env.DB.prepare(
+            'UPDATE staff_credential_invites SET used_at = ? WHERE business_id = ? AND staff_id = ? AND used_at IS NULL'
+          ).bind(nowSec, ctx.business_id, member.id),
+          env.DB.prepare(
+            `UPDATE shop_staff SET company_id = ?, password_salt = NULL, password_hash = NULL, password_set_at = NULL,
+               credentials_version = COALESCE(credentials_version, 1) + 1,
+               lock_stage = 0, failed_attempts = 0, locked_until = NULL, permanently_locked = 0
+             WHERE shop_uid = ? AND id = ? AND active = 1
+             RETURNING id`
+          ).bind(companyId, ctx.business_id, member.id),
+          env.DB.prepare(
+            'INSERT INTO staff_credential_invites (id, business_id, staff_id, token_hash, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+          ).bind(inviteId, ctx.business_id, member.id, tokenHash, expiresAt, nowSec),
+        ]);
+        if ((results[1]?.results?.length ?? 0) !== 1) {
+          await env.DB.prepare('UPDATE staff_credential_invites SET used_at = ? WHERE business_id = ? AND staff_id = ? AND id = ?').bind(nowSec, ctx.business_id, member.id, inviteId).run();
+          return json({ error: 'Staff member changed while issuing the setup code. Retry.' }, 409);
+        }
+        return json({
+          ok: true,
+          company_id: companyId,
+          setup_code: setupCode,
+          expires_at: new Date(expiresAt * 1000).toISOString(),
+          shown_once: true,
+        });
       }
 
       // Owner company sign-in: first-time setup, and recovery of a lost ID or password. Every computer
@@ -18108,7 +18356,8 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           : todayIso(env).slice(0, 7);
 
         const [state, entitlements] = await Promise.all([
-          loadVendorStateForReport(env.DB, user.uid),
+          // Nothing in this summary is computed from the product list.
+          loadVendorStateForReport(env.DB, user.uid, { products: false }),
           computeVendorEntitlementsEdge(env.DB, user),
         ]);
         const prof = parseVendorProfile(user.vendor_profile);

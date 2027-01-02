@@ -120,9 +120,10 @@ export async function applyStocktakeToBlob(
                rev = biz_products.rev + 1, changed = ?
              FROM json_each(?) AS e
              WHERE biz_products.business_id = ? AND biz_products.id = json_extract(e.value, '$[0]')
+               AND biz_products.id IN (SELECT json_extract(value, '$[0]') FROM json_each(?))
                AND EXISTS (SELECT 1 FROM vendor_states WHERE uid = ? AND updated = ?)`
           )
-          .bind(doc.row_seq, changes, businessId, businessId, row.updated),
+          .bind(doc.row_seq, changes, businessId, changes, businessId, row.updated),
         db
           .prepare('UPDATE vendor_states SET payload = ?, updated = ? WHERE uid = ? AND updated = ?')
           .bind(encode(doc), next, businessId, row.updated),
@@ -168,4 +169,84 @@ export async function applyStocktakeToBlob(
     return;
   }
   throw new GuardError(409, 'STORE_BUSY', 'The store is saving another change. Please post again.');
+}
+
+export interface WarehouseProduct {
+  id: string;
+  sku_code: string;
+  barcode: string | null;
+  name: string;
+  category: string;
+  unit: string;
+  cost_price_minor: number;
+  reorder_level: number;
+}
+
+type ProductDoc = BlobSku & { sku_code?: string; unit?: string; reorder_level?: number };
+
+/** How many products one warehouse screen lists. */
+const PRODUCT_LIST_LIMIT = 1000;
+
+/**
+ * The products a warehouse route works with, from wherever this business keeps them.
+ * `mainStock` holds main-branch, default-warehouse quantities when the product record is what
+ * carries them; it is null for a business on the normalized tables, whose stock rows do.
+ */
+export async function loadWarehouseProducts(
+  db: Env['DB'],
+  businessId: string,
+  ids?: string[]
+): Promise<{ products: WarehouseProduct[]; mainStock: Map<string, number> | null; rowStore: boolean }> {
+  const only = ids ? JSON.stringify(ids) : null;
+  const row = await readRow(db, businessId);
+  if (!row || row.state_mode === 'tables') {
+    const res = await db
+      .prepare(
+        `SELECT id, sku_code, barcode, name, category, unit, cost_price_minor, reorder_level FROM vendor_skus
+         WHERE business_id = ? AND deleted_at IS NULL${only ? ' AND id IN (SELECT value FROM json_each(?))' : ''}
+         ORDER BY name ASC LIMIT ?`
+      )
+      .bind(businessId, ...(only ? [only] : []), PRODUCT_LIST_LIMIT)
+      .all<WarehouseProduct>();
+    return { products: res.results || [], mainStock: null, rowStore: false };
+  }
+  const doc = decode(row.payload);
+  let found: ProductDoc[];
+  if (doc.rows_store) {
+    // Named products are primary key lookups; a listing walks the name index and stops at the limit.
+    const statement = only
+      ? db
+          .prepare('SELECT id, sku_code, stock, doc FROM biz_products WHERE business_id = ? AND id IN (SELECT value FROM json_each(?))')
+          .bind(businessId, only)
+      : db
+          .prepare('SELECT id, sku_code, stock, doc FROM biz_products WHERE business_id = ? ORDER BY name_key LIMIT ?')
+          .bind(businessId, PRODUCT_LIST_LIMIT);
+    const res = await statement.all<{ id: string; sku_code: string; stock: number; doc: string }>();
+    found = (res.results || []).map((r) => ({
+      ...(JSON.parse(r.doc) as ProductDoc),
+      id: r.id,
+      sku_code: r.sku_code,
+      units_remaining: r.stock,
+    }));
+  } else {
+    const wanted = ids ? new Set(ids) : null;
+    found = ((doc.skus || []) as ProductDoc[])
+      .filter((sku) => sku && sku.id && (!wanted || wanted.has(sku.id)))
+      .sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')))
+      .slice(0, PRODUCT_LIST_LIMIT);
+  }
+  return {
+    products: found.map((sku) => ({
+      id: sku.id,
+      sku_code: sku.sku_code || '',
+      barcode: sku.barcode || null,
+      name: sku.name || sku.id,
+      category: sku.category || 'General',
+      unit: sku.unit || 'unit(s)',
+      cost_price_minor: Math.round(Number(sku.cost_price || 0) * 100),
+      reorder_level: Number(sku.reorder_level || 0),
+    })),
+    mainStock: new Map(found.map((sku) => [sku.id, Number(sku.units_remaining || 0)])),
+    rowStore: Boolean(doc.rows_store),
+  };
 }

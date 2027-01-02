@@ -1405,10 +1405,80 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
       staff_id: 'stf_b_mgr',
       employee_code: 'EB01',
       full_name: 'Beta Emp',
+      national_id: '12345678',
       department: 'Ops',
     },
   });
   assert.equal(empBRes.status, 201);
+
+  const empBUpdate = await reqJson(env, {
+    method: 'POST',
+    path: '/api/v2/payroll/employees',
+    token: tokB,
+    idempotencyKey: 'emp-b-update-preserve-hr-fields',
+    body: {
+      id: 'emp_b_1',
+      branch_id: 'main',
+      staff_id: 'stf_b_mgr',
+      employee_code: 'EB01',
+      full_name: 'Beta Employee Updated',
+    },
+  });
+  assert.equal(empBUpdate.status, 201);
+  const preservedEmployee = sqlite.prepare(
+    'SELECT national_id, department FROM hr_employees WHERE business_id = ? AND id = ?'
+  ).get(bizB, 'emp_b_1') as { national_id: string | null; department: string };
+  assert.equal(preservedEmployee.national_id, '12345678');
+  assert.equal(preservedEmployee.department, 'Ops');
+
+  const duplicateStaffIdentity = await reqJson(env, {
+    method: 'POST',
+    path: '/api/v2/payroll/employees',
+    token: tokB,
+    idempotencyKey: 'emp-b-duplicate-staff',
+    body: {
+      id: 'emp_b_duplicate_staff',
+      branch_id: 'main',
+      staff_id: 'stf_b_mgr',
+      employee_code: 'EB02',
+      full_name: 'Different Person',
+    },
+  });
+  assert.equal(duplicateStaffIdentity.status, 409);
+  assert.equal(
+    (sqlite.prepare('SELECT COUNT(*) AS count FROM hr_employees WHERE business_id = ? AND staff_id = ?').get(bizB, 'stf_b_mgr') as { count: number }).count,
+    1
+  );
+
+  const duplicateNationalId = await reqJson(env, {
+    method: 'POST',
+    path: '/api/v2/payroll/employees',
+    token: tokB,
+    idempotencyKey: 'emp-b-duplicate-national-id',
+    body: {
+      id: 'emp_b_duplicate_national',
+      branch_id: 'main',
+      staff_id: 'stf_b_hr',
+      employee_code: 'EB03',
+      full_name: 'Another Person',
+      national_id: '12345678',
+    },
+  });
+  assert.equal(duplicateNationalId.status, 409);
+
+  const duplicateEmployeeCode = await reqJson(env, {
+    method: 'POST',
+    path: '/api/v2/payroll/employees',
+    token: tokB,
+    idempotencyKey: 'emp-b-duplicate-code',
+    body: {
+      id: 'emp_b_duplicate_code',
+      branch_id: 'main',
+      employee_code: 'EB01',
+      full_name: 'Third Person',
+    },
+  });
+  assert.equal(duplicateEmployeeCode.status, 409);
 
   const managerEmployeeDenied = await reqJson(env, {
     method: 'POST',
@@ -1466,7 +1536,7 @@ test('TASK 04B-1 (Payroll & HR): all 29 payroll routes enforce tenant, branch, a
   );
   assert.equal(
     (sqlite.prepare('SELECT full_name FROM hr_employees WHERE id = ?').get('emp_b_1') as { full_name: string }).full_name,
-    'Beta Emp'
+    'Beta Employee Updated'
   );
   assert.equal(
     (

@@ -619,7 +619,7 @@ test('04B-10 inventory and warehouse route handlers keep tenant, branch and pare
     'resolveConsolidatedOrBranchScope', 'require consolidated access',
   ]);
   assertRouteContains(warehouse, 'POST', '/api/v2/warehouse/reorder-rules', [
-    'resolveConsolidatedOrBranchScope', 'vendor_skus', 'id = ? AND branch_id = ? AND active = 1',
+    'resolveConsolidatedOrBranchScope', 'loadWarehouseProducts(env.DB, businessId, [skuId])', 'id = ? AND branch_id = ? AND active = 1',
   ]);
   assertRouteContains(warehouse, 'POST', '/api/v2/warehouse/transfers', [
     'resolveBranchId(ctx, body.from_branch_id)', 'resolveBranchId(ctx, body.to_branch_id)',
@@ -697,7 +697,7 @@ test('04B-10 inventory and warehouse route handlers keep tenant, branch and pare
 test('warehouse transfer receive batches distinct SKU valuation and persists each final SKU state once', () => {
   const warehouse = readFileSync(new URL('../worker/modules/warehouse/routes.ts', import.meta.url), 'utf8');
   const block = routeBlock(warehouse, 'POST', '/api/v2/warehouse/transfers/:id/receive');
-  assert.ok(block.includes('loadWarehouseSkuStates(env.DB'));
+  assert.ok(block.includes('loadMoveStates(env.DB'));
   assert.ok(block.includes('skuIds: resolvedReceiveItems.map'));
   assert.ok(block.includes('lastStateIndexBySku'));
   assert.ok(!block.includes('loadWarehouseSkuState(env.DB'));

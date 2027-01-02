@@ -11,13 +11,17 @@ export interface SearchableOption {
 export function filterSearchableOptions(
   options: readonly SearchableOption[],
   query: string,
-  opts: { emptyLabel: string; includeEmpty: boolean }
+  opts: { emptyLabel: string; includeEmpty: boolean; maxResults?: number }
 ): SearchableOption[] {
   const q = query.trim().toLocaleLowerCase();
   const base: SearchableOption[] = opts.includeEmpty ? [{ value: '', label: opts.emptyLabel }] : [];
-  const matches = options.filter((option) =>
-    !q || `${option.label} ${option.searchText ?? ''}`.toLocaleLowerCase().includes(q)
-  );
+  const matches: SearchableOption[] = [];
+  for (const option of options) {
+    if (!q || `${option.label} ${option.searchText ?? ''}`.toLocaleLowerCase().includes(q)) {
+      matches.push(option);
+      if (opts.maxResults && matches.length >= opts.maxResults) break;
+    }
+  }
   return [...base, ...matches];
 }
 
@@ -33,6 +37,7 @@ interface SearchableSelectProps {
   disabled?: boolean;
   name?: string;
   id?: string;
+  maxResults?: number;
 }
 
 export function SearchableSelect({
@@ -47,6 +52,7 @@ export function SearchableSelect({
   disabled = false,
   name,
   id,
+  maxResults,
 }: SearchableSelectProps) {
   const listId = useId();
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -57,8 +63,8 @@ export function SearchableSelect({
 
   const selected = options.find((option) => option.value === value);
   const shown = useMemo(
-    () => filterSearchableOptions(options, query, { emptyLabel, includeEmpty }),
-    [options, query, emptyLabel, includeEmpty]
+    () => filterSearchableOptions(options, query, { emptyLabel, includeEmpty, maxResults }),
+    [options, query, emptyLabel, includeEmpty, maxResults]
   );
   const enabledIndexes = useMemo(
     () => shown.flatMap((option, index) => option.disabled ? [] : [index]),

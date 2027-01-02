@@ -350,13 +350,17 @@ test('Worker webhook tokens live 90 days (not 5 years), rotate with a 48h grace 
   const newRow = kvRow(sqlite, `daraja_wh:${newToken}`);
   assert.ok(newRow);
   assert.equal(newRow!.v, 'biz_f07_a');
-  const newTtl = newRow!.expires_at! - nowSec;
+  // Use a fresh reference time after rotation; the operation may cross a
+  // wall-clock second boundary after the initial token TTL assertion.
+  const rotatedNowSec = Math.floor(Date.now() / 1000);
+  const newTtl = newRow!.expires_at! - rotatedNowSec;
   assert.ok(newTtl > WEBHOOK_TOKEN_TTL_SECONDS - 120 && newTtl <= WEBHOOK_TOKEN_TTL_SECONDS);
 
   const oldRow = kvRow(sqlite, `daraja_wh:${token}`);
   assert.ok(oldRow, 'previous token must remain mapped during the grace window');
   assert.equal(oldRow!.v, 'biz_f07_a');
-  const graceTtl = oldRow!.expires_at! - nowSec;
+  const graceNowSec = Math.floor(Date.now() / 1000);
+  const graceTtl = oldRow!.expires_at! - graceNowSec;
   assert.ok(graceTtl > WEBHOOK_GRACE_SECONDS - 120 && graceTtl <= WEBHOOK_GRACE_SECONDS);
 
   // Previous token still ingests within the grace window (live flows are not broken)

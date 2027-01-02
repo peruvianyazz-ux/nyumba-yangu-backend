@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, History, Plus, Send, Trash2, X } from 'lucide-react';
+import { ArrowLeft, Check, Copy, History, Plus, RotateCcw, Send, Trash2, X } from 'lucide-react';
 import { EnergyOrb } from './EnergyOrb.tsx';
 import { MazeSelect } from './MazeSelect.tsx';
 import { api } from '../lib/api.ts';
@@ -17,6 +17,30 @@ interface IotaPanelProps {
   /** Changes when the signed-in person changes, so nothing carries over. */
   identity: string;
 }
+
+interface StarterPrompt {
+  label: string;
+  text: string;
+  requiresData?: boolean;
+}
+
+const STARTER_PROMPTS: Record<IotaMode, StarterPrompt[]> = {
+  business: [
+    { label: 'Last 7 days sales', text: 'Summarize my sales for the last 7 days.', requiresData: true },
+    { label: 'Low stock items', text: 'Which products are at or below reorder level?', requiresData: true },
+    { label: 'Record an M-Pesa sale', text: 'How do I record an M-Pesa sale in Maze?' },
+  ],
+  household: [
+    { label: "This month's spending", text: 'Summarize my household spending this month.', requiresData: true },
+    { label: 'Shopping list', text: 'What is on my shopping list?', requiresData: true },
+    { label: 'Add bread to list', text: 'Add 1 loaf of bread to my shopping list.' },
+    { label: 'Compare prices', text: 'How do I compare prices across shops in Maze?' },
+  ],
+  admin: [
+    { label: 'Platform counts', text: 'Give me the current platform overview counts.', requiresData: true },
+    { label: 'Manage accounts', text: 'How do I manage vendor accounts and limits?' },
+  ],
+};
 
 const messageOf = (err: unknown) => (err instanceof Error && err.message ? err.message : 'Something went wrong. Try again.');
 
@@ -74,6 +98,8 @@ export function IotaPanel({ token, identity }: IotaPanelProps) {
   const [busy, setBusy] = useState(false);
   const [activity, setActivity] = useState<'idle' | 'processing' | 'action' | 'error'>('idle');
   const [error, setError] = useState('');
+  const [lastFailedMessage, setLastFailedMessage] = useState('');
+  const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
   /** What is waiting for a second tap: a chat id, or 'all'. */
   const [deleting, setDeleting] = useState('');
   const end = useRef<HTMLDivElement>(null);
@@ -83,6 +109,8 @@ export function IotaPanel({ token, identity }: IotaPanelProps) {
     setMessages([]);
     setActions([]);
     setError('');
+    setLastFailedMessage('');
+    setCopiedIndex(null);
     setView('chat');
   };
 
@@ -138,10 +166,11 @@ export function IotaPanel({ token, identity }: IotaPanelProps) {
     }
   };
 
-  const send = () => {
-    const message = draft.trim();
+  const send = (override?: string) => {
+    const message = (override ?? draft).trim();
     if (!message || busy) return;
     setDraft('');
+    setLastFailedMessage('');
     setMessages((list) => [...list, { role: 'user', text: message }]);
     void run(async () => {
       try {
@@ -159,11 +188,24 @@ export function IotaPanel({ token, identity }: IotaPanelProps) {
         // Put the question back so it can be sent again.
         setMessages((list) => list.slice(0, -1));
         setDraft(message);
+        setLastFailedMessage(message);
         throw err;
       } finally {
         setPartial('');
       }
     });
+  };
+
+  const copyReply = async (text: string, index: number) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedIndex(index);
+      window.setTimeout(() => {
+        setCopiedIndex((prev) => (prev === index ? null : prev));
+      }, 1500);
+    } catch {
+      // Clipboard API can be unavailable in restricted webviews.
+    }
   };
 
   const openSaved = (id: string) =>
@@ -196,7 +238,7 @@ export function IotaPanel({ token, identity }: IotaPanelProps) {
 
   if (!open) {
     return (
-      <div className="fixed bottom-20 right-3 z-40 scale-125 lg:bottom-6 lg:right-6">
+      <div className="fixed bottom-20 right-3 z-40 lg:bottom-6 lg:right-6">
         <EnergyOrb size="sm" activity="idle" />
       </div>
     );
@@ -204,18 +246,20 @@ export function IotaPanel({ token, identity }: IotaPanelProps) {
 
   const { day_percent: day, month_percent: month } = status.allowance;
   const usedUp = day >= 100 || month >= 100;
+  const starters = STARTER_PROMPTS[current].filter((prompt) => status.data_access || !prompt.requiresData);
+  const promptRadius = current === 'business' ? 'rounded-[8px]' : 'rounded-full';
 
   return (
     <div
       role="dialog"
       aria-label="Iota assistant"
       onKeyDown={(event) => event.key === 'Escape' && setOpen(false)}
-      className="fixed inset-0 z-[80] flex flex-col bg-[var(--maze-surface)] text-[var(--maze-text)] sm:inset-auto sm:bottom-6 sm:right-6 sm:h-[36rem] sm:max-h-[calc(100dvh-3rem)] sm:w-[26rem] sm:rounded-2xl sm:border sm:border-[var(--maze-surface-muted)] sm:shadow-2xl"
+      className="fixed inset-0 z-[80] flex flex-col bg-[var(--maze-surface)] text-[var(--maze-text)] safe-top sm:inset-auto sm:bottom-6 sm:right-6 sm:h-[38rem] sm:max-h-[calc(100dvh-3rem)] sm:w-[26rem] sm:rounded-[20px] sm:border sm:border-[var(--maze-border)]"
     >
-      <header className="flex items-center gap-1 border-b border-[var(--maze-surface-muted)] px-2 py-1">
+      <header className="flex items-center gap-1.5 border-b border-[var(--maze-border)] px-2.5 py-1.5">
         {view === 'history' ? (
           <button type="button" onClick={() => setView('chat')} aria-label="Back to chat" className={iconButton}>
-            <ArrowLeft aria-hidden="true" className="h-4 w-4" />
+            <ArrowLeft aria-hidden="true" strokeWidth={1.5} className="h-4 w-4" />
           </button>
         ) : (
           <span className="grid h-11 w-11 shrink-0 place-items-center">
@@ -223,7 +267,14 @@ export function IotaPanel({ token, identity }: IotaPanelProps) {
           </span>
         )}
         <div className="min-w-0 flex-1">
-          <h2 className="text-sm font-bold">{view === 'history' ? 'Your chats' : 'Iota'}</h2>
+          <div className="flex items-center gap-2">
+            <h2 className="text-sm font-bold leading-tight">{view === 'history' ? 'Your chats' : 'Iota'}</h2>
+            {view === 'history' ? null : (
+              <span className="rounded-[4px] bg-[var(--maze-surface-muted)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--maze-text-muted)]">
+                {status.data_access ? 'Data on' : 'Help only'}
+              </span>
+            )}
+          </div>
           {view === 'history' ? null : status.modes.length > 1 ? (
             <MazeSelect
               aria-label="Assistant"
@@ -257,14 +308,14 @@ export function IotaPanel({ token, identity }: IotaPanelProps) {
             aria-label="Your chats"
             className={iconButton}
           >
-            <History aria-hidden="true" className="h-4 w-4" />
+            <History aria-hidden="true" strokeWidth={1.5} className="h-4 w-4" />
           </button>
         ) : null}
         <button type="button" onClick={clear} disabled={busy} aria-label="New chat" className={iconButton}>
-          <Plus aria-hidden="true" className="h-4 w-4" />
+          <Plus aria-hidden="true" strokeWidth={1.5} className="h-4 w-4" />
         </button>
         <button type="button" onClick={() => setOpen(false)} aria-label="Close Iota" className={iconButton}>
-          <X aria-hidden="true" className="h-4 w-4" />
+          <X aria-hidden="true" strokeWidth={1.5} className="h-4 w-4" />
         </button>
       </header>
 
@@ -342,29 +393,69 @@ export function IotaPanel({ token, identity }: IotaPanelProps) {
           ) : null}
         </div>
       ) : (
-        <div className="flex-1 space-y-2 overflow-y-auto px-3 py-3 text-sm" aria-live="polite">
+        <div className="flex-1 space-y-2.5 overflow-y-auto px-3 py-3 text-sm" aria-live="polite">
           {messages.length === 0 ? (
-            <div className="space-y-2">
-              <p className="text-base font-semibold">
-                {status.data_access ? 'Ask about your records or how Maze works.' : 'Ask how to do something in Maze.'}
-              </p>
-              {status.data_access ? null : <p>Iota cannot see your records yet.</p>}
+            <div className="space-y-3 py-1">
+              <div className="space-y-1">
+                <p className="text-base font-semibold tracking-tight">
+                  {status.data_access ? 'Ask about your records or how Maze works.' : 'Ask how to do something in Maze.'}
+                </p>
+                {status.data_access ? null : (
+                  <p className="text-xs text-[var(--maze-text-muted)]">Iota cannot see your account records yet.</p>
+                )}
+              </div>
+              {starters.length ? (
+                <div className="flex flex-wrap gap-1.5" aria-label="Suggested prompts">
+                  {starters.map((prompt) => (
+                    <button
+                      key={prompt.label}
+                      type="button"
+                      disabled={busy || usedUp}
+                      onClick={() => send(prompt.text)}
+                      className={`min-h-[36px] border border-[var(--maze-border)] bg-[var(--maze-surface-muted)] px-3 text-xs font-medium text-[var(--maze-text)] hover:border-[var(--maze-text-muted)] disabled:opacity-40 ${promptRadius} ${focusRing}`}
+                    >
+                      {prompt.label}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
               <p className="text-xs text-[var(--maze-text-muted)]">
                 Messages are processed by Google Gemini. Do not type passwords, PINs or ID numbers.
               </p>
             </div>
           ) : null}
           {messages.map((item, index) => (
-            <p
-              key={index}
-              className={`w-fit max-w-[85%] whitespace-pre-wrap break-words rounded-2xl px-3 py-2 ${
-                item.role === 'user'
-                  ? 'ml-auto bg-[var(--maze-msg-sent-bg)] text-[var(--maze-msg-sent-text)]'
-                  : 'bg-[var(--maze-msg-received-bg)] text-[var(--maze-msg-received-text)]'
-              }`}
-            >
-              {item.text}
-            </p>
+            <div key={index} className={`flex flex-col ${item.role === 'user' ? 'items-end' : 'items-start'}`}>
+              <p
+                className={`w-fit max-w-[85%] whitespace-pre-wrap break-words rounded-2xl px-3 py-2 ${
+                  item.role === 'user'
+                    ? 'bg-[var(--maze-msg-sent-bg)] text-[var(--maze-msg-sent-text)]'
+                    : 'bg-[var(--maze-msg-received-bg)] text-[var(--maze-msg-received-text)]'
+                }`}
+              >
+                {item.text}
+              </p>
+              {item.role === 'assistant' ? (
+                <button
+                  type="button"
+                  onClick={() => void copyReply(item.text, index)}
+                  aria-label={copiedIndex === index ? 'Copied reply' : 'Copy reply'}
+                  className={`mt-1 inline-flex min-h-[28px] items-center gap-1 rounded-[6px] px-1.5 text-[11px] text-[var(--maze-text-muted)] hover:bg-[var(--maze-surface-muted)] hover:text-[var(--maze-text)] ${focusRing}`}
+                >
+                  {copiedIndex === index ? (
+                    <>
+                      <Check aria-hidden="true" strokeWidth={1.5} className="h-3.5 w-3.5" />
+                      <span>Copied</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy aria-hidden="true" strokeWidth={1.5} className="h-3.5 w-3.5" />
+                      <span>Copy</span>
+                    </>
+                  )}
+                </button>
+              ) : null}
+            </div>
           ))}
           {actions.map((action) => (
             <section
@@ -404,16 +495,30 @@ export function IotaPanel({ token, identity }: IotaPanelProps) {
             </p>
           ) : null}
           {error ? (
-            <p role="alert" className="text-xs text-[var(--maze-danger)]">
-              {error}
-            </p>
+            <div
+              role="alert"
+              className="flex items-center justify-between gap-2 rounded-[10px] border border-[var(--maze-danger)]/30 bg-[var(--maze-surface-muted)] px-3 py-2 text-xs text-[var(--maze-danger)]"
+            >
+              <span className="min-w-0 flex-1">{error}</span>
+              {lastFailedMessage ? (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => send(lastFailedMessage)}
+                  className={`inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-[6px] border border-[var(--maze-border)] bg-[var(--maze-surface)] px-2.5 text-xs font-semibold text-[var(--maze-text)] disabled:opacity-40 ${focusRing}`}
+                >
+                  <RotateCcw aria-hidden="true" strokeWidth={1.5} className="h-3.5 w-3.5" />
+                  <span>Retry</span>
+                </button>
+              ) : null}
+            </div>
           ) : null}
           <div ref={end} />
         </div>
       )}
 
       {view === 'chat' ? (
-        <div className="border-t border-[var(--maze-surface-muted)] p-2 safe-bottom">
+        <div className="border-t border-[var(--maze-border)] p-2 safe-bottom">
           {day >= 80 || month >= 80 ? (
             <p role="status" className="mb-2 text-xs text-[var(--maze-warning)]">
               {usedUp
@@ -449,7 +554,7 @@ export function IotaPanel({ token, identity }: IotaPanelProps) {
               aria-label="Send"
               className={`grid h-11 w-11 shrink-0 place-items-center rounded-full bg-[var(--maze-accent)] text-[var(--maze-surface)] disabled:opacity-40 ${focusRing}`}
             >
-              <Send aria-hidden="true" className="h-4 w-4" />
+              <Send aria-hidden="true" strokeWidth={1.5} className="h-4 w-4" />
             </button>
           </form>
         </div>

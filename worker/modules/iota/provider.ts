@@ -28,6 +28,8 @@ export interface AiTurn {
   text: string;
   calls: AiCall[];
   usage?: AiUsage;
+  /** The actual model identifier that answered this turn (may differ from primary on fallback). */
+  model?: string;
 }
 
 export interface AiSession {

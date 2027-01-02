@@ -21,6 +21,8 @@ database_id = "05123ace-cc87-4b64-864a-cb6286bdc55b"
 # bucket_name = "maze-e2ee-vaults"
 
 [vars]
+# Products and sales live in biz_*; a business still on the single record moves when its app next loads.
+ROW_STORE_MOVES = "on"
 ENVIRONMENT = "production"
 MPESA_ENV = "production"
 KRA_ETIMS_ENV = "production"
@@ -46,6 +48,8 @@ crons = ["*/5 * * * *"]
 name = "nyumba-yangu-backend-staging"
 
 [env.staging.vars]
+# Products and sales live in biz_*; a business still on the single record moves when its app next loads.
+ROW_STORE_MOVES = "on"
 ENVIRONMENT = "staging"
 MPESA_ENV = "sandbox"
 KRA_ETIMS_ENV = "sandbox"
@@ -59,6 +63,8 @@ crons = []
 name = "nyumba-yangu-backend-preview"
 
 [env.preview.vars]
+# Products and sales live in biz_*; a business still on the single record moves when its app next loads.
+ROW_STORE_MOVES = "on"
 ENVIRONMENT = "preview"
 MPESA_ENV = "sandbox"
 KRA_ETIMS_ENV = "sandbox"

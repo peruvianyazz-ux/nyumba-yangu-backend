@@ -1139,3 +1139,69 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 
 ## SIGNUP-2: owner unlock code (31 Dec 2026, branch feat/owner-unlock-code)
 - A paused owner sign-in can be reopened with a six-digit code sent to the verified account email (15 minutes, one use, rate limited). Owner row only. No migration.
+## Bulk import D1 reads (31 Dec 2026)
+- Cause: vendor_listings_fts has listing_id UNINDEXED, and the save ran one DELETE by listing_id per product, each scanning the whole index.
+- Done: one DELETE per save. Row store (off by default): sale/edit statements now look rows up by primary key or code index instead of walking the business's catalogue.
+- Files: worker/index.ts, worker/modules/rowStore/salesStore.ts, tests/bulk-import-reads.test.ts.
+- Open: real D1 rows-read NOT MEASURED. server.ts has no FTS table. A single product edit still scans the index once.
+
+## biz_* consolidation, step 1: schema (1 Jan 2027, branch feat/biz-schema-step1)
+- Done: biz_daily (per product per day, kept by triggers) and biz_stock_levels (locations other than main/default).
+- Files: migrations/0127, 0128, tests/biz-daily-summary.test.ts.
+- Open: nothing reads either table yet. Next: move product and stock modules to biz_*. Real D1 NOT RUN.
+
+## biz_* consolidation, step 2a: warehouse product reads (1 Jan 2027, branch feat/biz-warehouse)
+- Done: stock list, reorder rules, reservations and transfers find products in the product record or biz_products, not only vendor_skus. Main/default stock is listed from the product.
+- Open: reserving or transferring out of main/default stock still checks vendor_stock_levels only; non-main levels not yet in biz_stock_levels. Both need the write paths moved together.
+
+## biz_* consolidation, step 2b: main-location moves (1 Jan 2027, branch feat/biz-warehouse-moves)
+- Done: for rows_store businesses, reservations and transfers use biz_products stock for main/default, changed in the same batch as the ledger. Goods in Transit (1320) is now in the chart template and topped up on older charts.
+- Not done for non-rows_store businesses (they move to biz_* next). Stocktake is unchanged. Layer costing is not applied to main/default moves (product cost is used).
+- Correction: vendor_stock_levels stays as the other-location stock table. biz_stock_levels (0128) duplicates it and is unused; dropping it needs approval.
+- Found, open: etims routes JSON.parse the vendor_states payload, which fails on the compressed form.
+
+## biz_* is the default (1 Jan 2027, branch feat/biz-default)
+- Done: ROW_STORE_MOVES=on in wrangler.toml; a business still on the single record moves when its app next loads.
+- Measured on local D1, one business, 5,000 products (rows read / written): import new 10,009 / 75,008; re-import unchanged 15,010 / 4; second sale 143 / 67; first sale 5,241 / 368; edit one product 5,023 / 22; app load 625 / 0; idle poll 4 / 0.
+- Open: import writes are high (vendor_listings has 8 indexes); a product edit scans the whole FTS table; first-sale reads not traced. Production D1 NOT RUN.
+
+## 2027-01-01 Listing writes and search-index reads (feat/listing-writes)
+
+- Migration 0129 drops five `vendor_listings` indexes no query uses; their runtime `CREATE INDEX` lines are removed too.
+- Search-index rows are keyed by a hash of `listing_id`, so saves no longer scan the whole index. Existing rows are rebuilt once, on the next product save (flag `migration:listings_fts_keyed_rowid_v1`).
+- Measured on local D1, 5,000 products, rows read / written, before -> after: import new 20,013 / 75,008 -> 15,012 / 50,008; re-import 15,010 / 4 unchanged; edit one product 5,024 / 22 -> 22 / 16. Production: NOT RUN.
+- Noted, not fixed: marketplace text filters scan all listings; `pricingAnalytics/routes.ts` updates `vendor_listings.updated_at`, a column I found no definition for.
+
+## 2027-01-01 Browse, cold-start and import reads (feat/import-costs)
+
+- Migration 0130: price index for marketplace browsing; the canonical index now skips listings with no canonical product.
+- Schema checks look tables up with `pragma_table_info` instead of scanning `sqlite_master`.
+- Imports join ids straight to the `biz_products` primary key.
+- Price suggestions now update the marketplace price (the statement wrote a missing column and the error was swallowed).
+- Measured on local D1, 5,000 products, rows read before -> after: marketplace page 10,312 -> 911; first request 3,223 -> 675; first sale 5,233 -> 60; import 15,012 -> 10,012. Rows written unchanged. Production: NOT RUN.
+- Left: a browse filter that matches few listings still walks all of them; app load reads ~625, mostly plan tables.
+
+## 2027-01-01 Reads at marketplace scale (feat/scale-reads)
+
+- Migration 0131: category, county and county+category indexes on listings (+3 written rows per listing saved).
+- Storefront reads newest listings in rowid order (last published or edited; a sale no longer moves a listing up).
+- A search word matching over 2,000 listings walks the price order with LIKE instead of reading every match.
+- Plan catalogue cached 60s per isolate.
+- Measured on local D1, 80,000 listings, rows read before -> after: storefront 160,040 -> 411; search "item" 320,339 -> 2,948; county or category with no match 80,047 -> 5; repeat app load 625 -> 7.
+- Open: z-report and ERP summary load every product (~22,000 reads at 20,000 products); town and business-type filters still walk listings; a 20,000-product upload writes ~260,000 rows, over the free plan's 100,000 a day.
+
+## 2027-01-01 Report reads (feat/report-reads)
+
+- ERP summary and the sales export no longer load the product list (neither uses it). Local D1, 20,000 products: ERP summary 22,947 -> 2,946 rows read on first open, 22,284 -> 2,283 after.
+- `/api/business/reports/z-report` still loads every product for stock totals. No component calls it (`getShopZReport` is only defined in `src/lib/api.ts`).
+
+## 2027-01-02 Sale reads, sale writes, town and wholesale filters (feat/filter-and-sale-writes)
+
+- Sale lookups now name their partial index (`INDEXED BY`). SQLite was walking the `biz_sales` primary key, so each sale read the whole sales history. Local D1, 20,000 past sales: 40,196 -> 202 rows read.
+- Listing stock updates no longer name `price` in SET, so a sale rewrites no listing index. Writes for a 10-line sale: 158 -> 138.
+- Migration 0134: town index (+1 written row per listing saved) and a wholesale-only partial index. A town filter with no match reads 5 rows; wholesale-only reads 948 of 80,000 listings.
+- Full test suite left to CI for this change.
+
+## 2027-01-02 Bulk updates find rows by id (feat/bulk-update-reads)
+
+- Changing earlier sales and posting a stock count walked every sale or product of the business. Both updates now pass the ids as an IN list; `tests/bulk-update-plans.test.ts` checks the query plans. Rows read not measured.

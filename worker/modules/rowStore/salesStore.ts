@@ -54,11 +54,27 @@ interface ProductRow {
   doc: string;
 }
 
+const SALE_INDEXES: Record<string, string> = {
+  sale_uuid: 'idx_biz_sales_uuid',
+  receipt_id: 'idx_biz_sales_receipt',
+  payment_ref: 'idx_biz_sales_payment',
+  c2b_ref: 'idx_biz_sales_c2b',
+  credit_of: 'idx_biz_sales_credit_of',
+  shift_id: 'idx_biz_sales_shift',
+  repaid_on: 'idx_biz_sales_repaid',
+};
+
 export async function readSaleContext(db: Db, businessId: string, lookup: SaleLookup): Promise<SaleContext> {
   const list = (values: string[] | undefined) => JSON.stringify([...new Set(values || [])]);
   // One branch per thing asked for, so each uses its own index and absent ones read nothing.
-  const branches: Array<{ where: string; args: string[] }> = [];
-  const by = (where: string, ...args: string[]) => branches.push({ where, args: [businessId, ...args] });
+  // The index is named because, left to itself, SQLite walks the primary key instead of these partial
+  // indexes whenever it also needs doc, which reads every sale the business has ever made.
+  const branches: Array<{ from: string; where: string; args: string[] }> = [];
+  const by = (where: string, ...args: string[]) => {
+    const column = where.slice(0, where.indexOf(' '));
+    const index = SALE_INDEXES[column];
+    branches.push({ from: index ? `biz_sales INDEXED BY ${index}` : 'biz_sales', where, args: [businessId, ...args] });
+  };
   if (lookup.saleUuid) by('sale_uuid = ?', lookup.saleUuid);
   if (lookup.receiptId) by('receipt_id = ?', lookup.receiptId);
   for (const ref of [...new Set(lookup.paymentRefs || [])].slice(0, 4)) {
@@ -85,7 +101,7 @@ export async function readSaleContext(db: Db, businessId: string, lookup: SaleLo
   if (lookup.shiftId) by('shift_id = ?', lookup.shiftId);
   if (lookup.repaidSince) by('repaid_on >= ?', lookup.repaidSince);
 
-  const saleSql = branches.map((branch) => `SELECT id, doc FROM biz_sales WHERE business_id = ? AND ${branch.where}`).join(' UNION ');
+  const saleSql = branches.map((branch) => `SELECT id, doc FROM ${branch.from} WHERE business_id = ? AND ${branch.where}`).join(' UNION ');
   const saleArgs = branches.flatMap((branch) => branch.args);
   const fromSales = Boolean(lookup.productsOfSales) && branches.length > 0;
   const statements = [];
@@ -99,7 +115,7 @@ export async function readSaleContext(db: Db, businessId: string, lookup: SaleLo
   }
   if (lookup.productCodes?.length) {
     sources.push({
-      sql: 'SELECT id FROM biz_products WHERE business_id = ? AND sku_code COLLATE NOCASE IN (SELECT value FROM json_each(?))',
+      sql: 'SELECT id FROM biz_products INDEXED BY idx_biz_products_code WHERE business_id = ? AND sku_code COLLATE NOCASE IN (SELECT value FROM json_each(?))',
       args: [businessId, list(lookup.productCodes)],
     });
   }
@@ -116,12 +132,19 @@ export async function readSaleContext(db: Db, businessId: string, lookup: SaleLo
   if (fromSales) sources.push({ sql: `SELECT json_extract(doc, '$.sku_id') FROM (${saleSql})`, args: saleArgs });
   const wantsProducts = sources.length > 0;
   if (wantsProducts) {
+    // Ids alone (every import) join straight to the primary key: 2 rows read per product instead of 3.
     statements.push(
-      db
-        .prepare(
-          `SELECT id, sku_code, stock, rev, doc FROM biz_products WHERE business_id = ? AND id IN (${sources.map((source) => source.sql).join(' UNION ')})`
-        )
-        .bind(businessId, ...sources.flatMap((source) => source.args))
+      sources.length === 1 && lookup.productIds.length
+        ? db
+            .prepare(
+              'SELECT p.id, p.sku_code, p.stock, p.rev, p.doc FROM json_each(?) AS e CROSS JOIN biz_products AS p ON p.id = e.value WHERE p.business_id = ?'
+            )
+            .bind(sources[0].args[0], businessId)
+        : db
+            .prepare(
+              `SELECT id, sku_code, stock, rev, doc FROM biz_products WHERE business_id = ? AND id IN (${sources.map((source) => source.sql).join(' UNION ')})`
+            )
+            .bind(businessId, ...sources.flatMap((source) => source.args))
     );
   }
   if (branches.length > 0) statements.push(db.prepare(saleSql).bind(...saleArgs));
@@ -246,7 +269,7 @@ export async function commitSale(db: Db, businessId: string, commit: SaleCommit)
     db
       .prepare(
         `SELECT CASE WHEN
-           (SELECT COUNT(*) FROM json_each(?1) AS e JOIN biz_products AS p
+           (SELECT COUNT(*) FROM json_each(?1) AS e CROSS JOIN biz_products AS p
               ON p.business_id = ?2 AND p.id = json_extract(e.value, '$[0]') AND p.rev = json_extract(e.value, '$[1]')) = ?3
            AND NOT EXISTS (SELECT 1 FROM biz_sales WHERE business_id = ?2 AND sale_uuid = ?4)
            AND NOT EXISTS (SELECT 1 FROM biz_sales WHERE business_id = ?2 AND receipt_id = ?5)
@@ -269,9 +292,10 @@ export async function commitSale(db: Db, businessId: string, commit: SaleCommit)
           `UPDATE biz_products SET stock = json_extract(e.value, '$[2]'), rev = biz_products.rev + 1, changed = ?,
              doc = json_set(biz_products.doc, '$.updated', coalesce(?, json_extract(biz_products.doc, '$.updated')))
            FROM json_each(?) AS e
-           WHERE biz_products.business_id = ? AND biz_products.id = json_extract(e.value, '$[0]')`
+           WHERE biz_products.business_id = ? AND biz_products.id = json_extract(e.value, '$[0]')
+             AND biz_products.id IN (SELECT json_extract(value, '$[0]') FROM json_each(?))`
         )
-        .bind(seq, commit.stamp ?? null, expected, businessId)
+        .bind(seq, commit.stamp ?? null, expected, businessId, expected)
     );
   }
   if (commit.replace) {
@@ -290,7 +314,9 @@ export async function commitSale(db: Db, businessId: string, commit: SaleCommit)
       tombstones('p', removed.map((line) => line.id))
     );
   }
-  if (updated.length > 0) {
+  // Chunked for D1's value size limit. The IN list makes each row a primary key lookup;
+  // without it SQLite walks every product the business has.
+  for (const chunk of jsonChunks(updated.map((line) => productRow(line.product)))) {
     statements.push(
       db
         .prepare(
@@ -298,9 +324,10 @@ export async function commitSale(db: Db, businessId: string, commit: SaleCommit)
              stock = json_extract(e.value, '$[3]'), doc = json_extract(e.value, '$[4]'), rev = biz_products.rev + 1,
              barcode_key = json_extract(e.value, '$[5]'), prev_code_key = json_extract(e.value, '$[6]'), changed = ?
            FROM json_each(?) AS e
-           WHERE biz_products.business_id = ? AND biz_products.id = json_extract(e.value, '$[0]')`
+           WHERE biz_products.business_id = ? AND biz_products.id = json_extract(e.value, '$[0]')
+             AND biz_products.id IN (SELECT json_extract(value, '$[0]') FROM json_each(?))`
         )
-        .bind(seq, JSON.stringify(updated.map((line) => productRow(line.product))), businessId)
+        .bind(seq, chunk, businessId, chunk)
     );
   }
   for (const chunk of jsonChunks((commit.newProducts || []).map(productRow))) {
@@ -338,9 +365,10 @@ export async function commitSale(db: Db, businessId: string, commit: SaleCommit)
              shift_id = json_extract(e.value, '$[5]'), repaid_on = json_extract(e.value, '$[6]'),
              doc = json_extract(e.value, '$[7]'), credit_of = json_extract(e.value, '$[8]'), changed = ?
            FROM json_each(?) AS e
-           WHERE biz_sales.business_id = ? AND biz_sales.id = json_extract(e.value, '$[0]')`
+           WHERE biz_sales.business_id = ? AND biz_sales.id = json_extract(e.value, '$[0]')
+             AND biz_sales.id IN (SELECT json_extract(value, '$[0]') FROM json_each(?))`
         )
-        .bind(seq, JSON.stringify(commit.updatedSales.map(saleRow)), businessId)
+        .bind(seq, JSON.stringify(commit.updatedSales.map(saleRow)), businessId, JSON.stringify(commit.updatedSales.map(saleRow)))
     );
   }
   if (commit.removedSaleIds?.length) {

@@ -699,6 +699,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   }>({ open: false, target: 'sku' });
   const [deletedSkuIds, setDeletedSkuIds] = useState<string[]>([]);
   const [skuFilter, setSkuFilter] = useState('');
+  const [skuDisplayLimit, setSkuDisplayLimit] = useState(100);
   const [lowStockOnly, setLowStockOnly] = useState(false);
   const [expandedDesktopSkuIds, setExpandedDesktopSkuIds] = useState<Record<string, boolean>>({});
   const [expandedMobileSkuIds, setExpandedMobileSkuIds] = useState<Record<string, boolean>>({});
@@ -2753,12 +2754,20 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         return;
       }
 
+      // Build lookup indexes once. Calling skus.find() for every imported row made
+      // large CSV imports O(existing SKUs × imported rows).
+      const existingBySkuCode = new Map<string, VendorSku>();
+      const existingByName = new Map<string, VendorSku>();
+      for (const sku of skus) {
+        const code = String(sku.sku_code || '').trim().toLowerCase();
+        const name = String(sku.name || '').trim().toLowerCase();
+        if (code && !existingBySkuCode.has(code)) existingBySkuCode.set(code, sku);
+        if (name && !existingByName.has(name)) existingByName.set(name, sku);
+      }
       const imported: Partial<VendorSku>[] = parsed.rows.map((row) => {
-        const existing = skus.find(
-          (s) =>
-            (row.sku_code && s.sku_code.toLowerCase() === row.sku_code.toLowerCase()) ||
-            s.name.toLowerCase() === row.name.toLowerCase()
-        );
+        const existing =
+          (row.sku_code ? existingBySkuCode.get(row.sku_code.trim().toLowerCase()) : undefined) ||
+          existingByName.get(row.name.trim().toLowerCase());
         const impCanon = suggestCanonicalTitle(
           row.name,
           row.brand || existing?.brand || '',
@@ -4020,18 +4029,69 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
     [itemModelBySku, saleDate, vertical.capabilities]
   );
 
+  // Build normalized lookup fields once per catalogue update, not on every keystroke.
+  const posSkuSearchIndex = useMemo(
+    () => skus.map((sku) => ({
+      sku,
+      name: (sku.name || '').toLocaleLowerCase(),
+      skuCode: (sku.sku_code || '').toLocaleLowerCase(),
+      barcode: (sku.barcode || '').toLocaleLowerCase(),
+    })),
+    [skus]
+  );
+  const posSkuOptions = useMemo(
+    () => posSkuSearchIndex.map(({ sku, name, skuCode, barcode }) => ({
+      value: sku.id,
+      label: `${sku.name} (${sku.sku_code}) — Stock: ${sku.units_remaining} @ ${formatMoney(sku.sell_price)}`,
+      searchText: `${name} ${skuCode} ${barcode}`,
+    })),
+    [posSkuSearchIndex]
+  );
+  const posSkuById = useMemo(
+    () => new Map(skus.map((sku) => [sku.id, sku] as const)),
+    [skus]
+  );
+  const tillDepartments = useMemo(
+    () => skus.map((sku) => categoryBySku.get(sku.id)?.department),
+    [categoryBySku, skus]
+  );
+  const tillCategoryNames = useMemo(
+    () => tillDepartment
+      ? skus
+          .map((sku) => categoryBySku.get(sku.id))
+          .filter((category) => category?.department === tillDepartment)
+          .map((category) => category!.name)
+      : [],
+    [categoryBySku, skus, tillDepartment]
+  );
+  const quickTapSkus = useMemo(() => {
+    const limit = tillDepartment ? 90 : 18;
+    const matches: VendorSku[] = [];
+    for (const sku of skus) {
+      if (
+        matchesDepartment(categoryBySku.get(sku.id)?.department, tillDepartment) &&
+        (!tillCategory || categoryBySku.get(sku.id)?.name === tillCategory)
+      ) {
+        matches.push(sku);
+        if (matches.length >= limit) break;
+      }
+    }
+    return matches;
+  }, [categoryBySku, skus, tillCategory, tillDepartment]);
+
   const scanSuggestions = useMemo(() => {
-    const q = scanInput.trim().toLowerCase();
+    const q = scanInput.trim().toLocaleLowerCase();
     if (!q) return [];
-    return skus
-      .filter(
-        (s) =>
-          s.sku_code.toLowerCase().includes(q) ||
-          (s.barcode || '').toLowerCase().includes(q) ||
-          s.name.toLowerCase().includes(q)
-      )
-      .slice(0, 6);
-  }, [scanInput, skus]);
+    const matches: VendorSku[] = [];
+    // Stop as soon as the six visible suggestions are found; avoid filtering the full catalogue.
+    for (const entry of posSkuSearchIndex) {
+      if (entry.skuCode.includes(q) || entry.barcode.includes(q) || entry.name.includes(q)) {
+        matches.push(entry.sku);
+        if (matches.length === 6) break;
+      }
+    }
+    return matches;
+  }, [posSkuSearchIndex, scanInput]);
 
   const handleScanLookup = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -5578,6 +5638,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         receiptId: primary.receipt_id,
         receiptNo: primary.receipt_no || primary.id.toUpperCase().slice(0, 10),
         date: primary.date,
+        createdAt: primary.created_at,
         shopName: profile.shop_name || session.username,
         shopPhone: profile.contact_info || undefined,
         kraPin: etimsConfig.tin || profile.kra_pin || undefined,
@@ -6002,6 +6063,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         receiptId,
         receiptNo,
         date: saleDate,
+        createdAt: new Date().toISOString(),
         shopName: profile.shop_name || session.username,
         shopPhone: profile.contact_info || undefined,
         kraPin: etimsConfig.tin || profile.kra_pin || undefined,
@@ -7455,6 +7517,15 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       );
     });
   }, [lowStockOnly, skuDrafts, skuFilter, categoryBySku, stockDepartment, stockCategory]);
+
+  useEffect(() => {
+    setSkuDisplayLimit(100);
+  }, [skuFilter, lowStockOnly, stockDepartment, stockCategory]);
+
+  const visibleSkus = useMemo(
+    () => filteredSkus.slice(0, skuDisplayLimit),
+    [filteredSkus, skuDisplayLimit]
+  );
 
   const filteredListings = useMemo(() => {
     const q = marketSearch.trim().toLowerCase();
@@ -10978,6 +11049,20 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           </tbody>
                         </table>
                       </div>
+                      {filteredSkus.length > visibleSkus.length && (
+                        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--maze-border)] pt-3 text-sm">
+                          <span className="text-[var(--maze-text-muted)]">
+                            Showing {visibleSkus.length.toLocaleString()} of {filteredSkus.length.toLocaleString()} products
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setSkuDisplayLimit((current) => Math.min(current + 100, filteredSkus.length))}
+                            className="min-h-10 rounded-lg border border-[var(--maze-border)] px-4 font-semibold text-[var(--maze-text)] hover:bg-[var(--maze-surface-muted)]"
+                          >
+                            Load 100 more
+                          </button>
+                        </div>
+                      )}
                     </>
                   )}
                 </section>
@@ -11429,7 +11514,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                     <>
                       {/* Mobile Stacked Inventory Cards (< 768px) */}
                       <div className="md:hidden space-y-3">
-                        {filteredSkus.map((row) => {
+                        {visibleSkus.map((row) => {
                           const liveUnits = Math.max(0, Number(row.units_remaining || 0));
                           const low = liveUnits <= Number(row.reorder_level || 0);
                           const intel = skuIntelligence[row.id];
@@ -12144,7 +12229,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-slate-100">
-                            {filteredSkus.map((row) => {
+                            {visibleSkus.map((row) => {
                               const low =
                                 Number(row.units_remaining || 0) <= Number(row.reorder_level || 0);
                               const intel = skuIntelligence[row.id];
@@ -13436,7 +13521,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                           </span>
                         </div>
                         <CategoryChips
-                          departments={skus.map((s) => categoryBySku.get(s.id)?.department)}
+                          departments={tillDepartments}
                           value={tillDepartment}
                           onChange={(value) => {
                             setTillDepartment(value);
@@ -13445,20 +13530,13 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                         />
                         {tillDepartment && (
                           <CategoryChips
-                            departments={skus
-                              .map((s) => categoryBySku.get(s.id))
-                              .filter((c) => c?.department === tillDepartment)
-                              .map((c) => c!.name)}
+                            departments={tillCategoryNames}
                             value={tillCategory}
                             onChange={setTillCategory}
                           />
                         )}
                         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                          {skus
-                            .filter((s) => matchesDepartment(categoryBySku.get(s.id)?.department, tillDepartment))
-                            .filter((s) => !tillCategory || categoryBySku.get(s.id)?.name === tillCategory)
-                            .slice(0, tillDepartment ? 90 : 18)
-                            .map((sku) => {
+                          {quickTapSkus.map((sku) => {
                             const outOfStock = Number(sku.units_remaining || 0) <= 0;
                             return (
                               <button
@@ -13549,7 +13627,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                         </div>
                         <div className="space-y-2 max-h-[340px] overflow-y-auto overscroll-contain pr-1">
                         {saleRows.map((row) => {
-                          const rowSku = skus.find((s) => s.id === row.sku_id);
+                          const rowSku = posSkuById.get(row.sku_id);
                           const rowBundle = rowSku ? itemModelBySku[rowSku.id] || null : null;
                           const rowResolved = rowSku
                             ? resolvePosCartLinePricing({
@@ -13611,11 +13689,16 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                       imageUrl={rowSku?.image_url}
                                       size="sm"
                                     />
-                                    <MazeSelect
+                                    <SearchableSelect
+                                      ariaLabel="Select sale product"
                                       value={row.sku_id}
-                                      onChange={(e) => {
-                                        const sid = e.target.value;
-                                        const found = skus.find((s) => s.id === sid);
+                                      options={posSkuOptions}
+                                      emptyLabel="Select product..."
+                                      placeholder="Search name, SKU or barcode..."
+                                      maxResults={60}
+                                      className="w-full min-w-0 flex-1"
+                                      onChange={(sid) => {
+                                        const found = posSkuById.get(sid);
                                         const b = found ? itemModelBySku[found.id] || null : null;
                                         const res = found
                                           ? resolvePosCartLinePricing({
@@ -13644,16 +13727,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                           )
                                         );
                                       }}
-                                      className="w-full min-w-0 flex-1 rounded-[7px] border border-[#CBD5E1] bg-white px-2.5 py-1.5 text-xs min-h-[36px]"
-                                    >
-                                      <option value="">Select product...</option>
-                                      {skus.map((s) => (
-                                        <option key={s.id} value={s.id}>
-                                          {s.name} ({s.sku_code}) — Stock: {s.units_remaining} @{' '}
-                                          {formatMoney(s.sell_price)}
-                                        </option>
-                                      ))}
-                                    </MazeSelect>
+                                    />
                                   </div>
                                 </div>
 
