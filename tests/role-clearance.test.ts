@@ -123,6 +123,10 @@ test('the server enforces clearance when saving staff and issuing sign-in detail
     hr_employee_id: 'emp_hr_only', name: 'Amina HR', role: 'accountant',
   });
   assert.equal(duplicateReverseLink.status, 409, JSON.stringify(duplicateReverseLink.json));
+  const unauthorizedReverseLink = await post('st_mgr', '/api/business/staff/save', {
+    hr_employee_id: 'emp_hr_only', name: 'Amina HR', role: 'accountant',
+  });
+  assert.equal(unauthorizedReverseLink.status, 403, JSON.stringify(unauthorizedReverseLink.json));
 
   // More → Staff provisions exactly one ERP employee and subsequent edits sync only shared fields.
   const firstHr = sqlite.prepare(
