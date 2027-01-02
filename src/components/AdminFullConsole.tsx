@@ -23,6 +23,7 @@ import {
   Settings,
   Shield,
   Sliders,
+  Sparkles,
   Star,
   Tag,
   Trash2,
@@ -42,6 +43,7 @@ import { TenantStoragePanel } from './storage/TenantStoragePanel.tsx';
 import { CanonicalCatalogModerationPanel } from './canonicalCatalog/CanonicalCatalogModerationPanel.tsx';
 import { PartnerAffiliateConsole } from './partnerAffiliate/PartnerAffiliateConsole.tsx';
 import { ProductThumbnail } from './ProductThumbnail.tsx';
+import { IotaAssistantModal } from './IotaAssistantModal.tsx';
 import {
   SUBSCRIPTION_TIER_ORDER,
   defaultPolicies,
@@ -133,6 +135,7 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
   onDataMutated,
 }) => {
   const [section, setSection] = useState<AdminConsoleSection>('summary');
+  const [iotaOpen, setIotaOpen] = useState(false);
   const [isHeaderCompact, setIsHeaderCompact] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
@@ -1229,6 +1232,16 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
             >
               <Download className="w-3.5 h-3.5 text-[#1F5FCF]" />
               <span className="hidden sm:inline">Executive PDF</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setIotaOpen(true)}
+              aria-label="Ask Iota"
+              title="Iota Platform Admin Copilot"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Ask Iota</span>
             </button>
             <button
               type="button"
@@ -4313,6 +4326,12 @@ export const AdminFullConsole: React.FC<AdminFullConsoleProps> = ({
           )}
         </div>
       </main>
+      <IotaAssistantModal
+        open={iotaOpen}
+        onClose={() => setIotaOpen(false)}
+        token={session.token}
+        experience="platform_admin"
+      />
     </div>
   );
 };

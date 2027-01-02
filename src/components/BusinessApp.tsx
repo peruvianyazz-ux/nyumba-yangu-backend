@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActionButton } from './ui/ActionButton';
+import { BusinessDashboardSkeleton } from './BusinessDashboardSkeleton';
 import { ERP_NAV_CATEGORIES } from './erp/erpNavCategories';
 import { t } from '../lib/i18n';
 import {
@@ -52,6 +53,7 @@ import {
   ShieldCheck,
   ShoppingBag,
   Smartphone,
+  Sparkles,
   Store,
   Tag,
   Ticket,
@@ -400,6 +402,7 @@ interface BusinessAppProps {
   onUpdateSessionProfile: (next: Partial<SessionInfo>) => void;
   onRefreshVendorMarket: () => Promise<void>;
   onOpenChat: (target?: { uid: string; username: string; topic?: string }) => void;
+  onOpenIota?: () => void;
   onOpenAccount: (tab?: 'account' | 'help' | 'admin') => void;
   onOpenGlobalSearch?: () => void;
   requestedSearchTab?: { tab: MazeBusinessTab; erpTab?: string; nonce: number } | null;
@@ -603,6 +606,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   onUpdateSessionProfile,
   onRefreshVendorMarket,
   onOpenChat,
+  onOpenIota,
   onOpenAccount,
   onOpenGlobalSearch,
   requestedSearchTab,
@@ -7721,6 +7725,20 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                   <span className="hidden 2xl:inline">POS Sync</span>
                 </ActionButton>
 
+                {onOpenIota && (
+                  <ActionButton
+                    type="button"
+                    hint="Open Iota Business Copilot."
+                    onClick={onOpenIota}
+                    aria-label="Ask Iota"
+                    title="Iota Business Copilot"
+                    className="maze-action-pill inline-flex items-center rounded-[6px] border border-[#0F5132]/30 dark:border-[#86EFAC]/30 bg-[#ECFDF5] dark:bg-[#052E16] font-semibold text-[#0F5132] dark:text-[#86EFAC] hover:opacity-90 min-h-[36px] transition-colors"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                    <span className="hidden xl:inline">Iota</span>
+                  </ActionButton>
+                )}
+
                 <ActionButton
                   type="button"
                   hint="Open customer and support messages."
@@ -8248,9 +8266,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         )}
 
         {loading ? (
-          <div className="bg-white/95 rounded-2xl border border-slate-200 p-8 text-center text-sm text-slate-500 shadow-sm">
-            Loading store workspace...
-          </div>
+          <BusinessDashboardSkeleton />
         ) : (
           <>
             {/* Legacy account onboarding: prompt business type if none saved yet */}

@@ -18,6 +18,7 @@ import {
   Shield,
   ShoppingBag,
   ShoppingCart,
+  Sparkles,
   Store,
   User,
   Wallet,
@@ -35,6 +36,7 @@ import { PurchasesView, type PurchasePrefill } from './components/PurchasesView.
 import { resolveProductThumbnailUrl } from './components/ProductThumbnail.tsx';
 import { SummaryView } from './components/SummaryView.tsx';
 import { SupportChatModal } from './components/SupportChatModal.tsx';
+import { IotaAssistantModal } from './components/IotaAssistantModal.tsx';
 import { VaultUnlockModal } from './components/VaultUnlockModal.tsx';
 import { PermissionsHardwareModal } from './components/PermissionsHardwareModal.tsx';
 import { FloatingNav } from './components/ui/FloatingNav.tsx';
@@ -225,6 +227,8 @@ export default function App() {
   const [syncing, setSyncing] = useState(false);
   const [chatLoading, setChatLoading] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
+  const [iotaOpen, setIotaOpen] = useState(false);
+  const [iotaExperience, setIotaExperience] = useState<'household' | 'business'>('household');
   const [activeThreadId, setActiveThreadId] = useState('');
   const [chatInitialTopic, setChatInitialTopic] = useState('');
   const [pendingPeerThreads, setPendingPeerThreads] = useState<Record<string, ChatThreadSummary>>({});
@@ -1619,6 +1623,10 @@ export default function App() {
                   refreshChat();
                 }
               }}
+              onOpenIota={() => {
+                setIotaExperience('business');
+                setIotaOpen(true);
+              }}
               onOpenAccount={(tab) => setAccountModal({ open: true, tab: tab || 'account' })}
               onNotify={notify}
             />
@@ -1892,6 +1900,20 @@ export default function App() {
                     {syncing ? 'Syncing' : pendingCount > 0 ? `Sync (${pendingCount})` : 'Synced'}
                   </span>
                 </ActionButton>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIotaExperience('household');
+                    setIotaOpen(true);
+                  }}
+                  aria-label="Ask Iota"
+                  title="Iota Household Assistant"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-[#E5E5E7] dark:border-[#2C2C2E] bg-[#141414] dark:bg-white text-xs font-semibold text-white dark:text-[#141414] hover:opacity-85 transition-opacity"
+                >
+                  <Sparkles className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
+                  <span className="hidden xl:inline">Ask Iota</span>
+                </button>
 
                 <button
                   type="button"
@@ -2421,6 +2443,13 @@ export default function App() {
         }}
         onRefresh={() => refreshChat(currentThreadId)}
         onSendMessage={handleSendChat}
+      />
+
+      <IotaAssistantModal
+        open={iotaOpen}
+        onClose={() => setIotaOpen(false)}
+        token={session.token}
+        experience={iotaExperience}
       />
 
       <PermissionsHardwareModal

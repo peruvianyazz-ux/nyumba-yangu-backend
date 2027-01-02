@@ -2946,4 +2946,211 @@ export interface ReleasesInfo {
   windowsZip: ReleaseAssetInfo | null;
 }
 
+export type IotaExperience = 'business' | 'household' | 'platform_admin';
+
+export interface IotaCapability {
+  id: string;
+  label: string;
+  description: string;
+  kind: 'read' | 'action';
+  allowed: boolean;
+  requiredPermission?: string;
+  samplePrompt: string;
+}
+
+export interface IotaStatusResponse {
+  ok: boolean;
+  iota: {
+    name: string;
+    version: string;
+    provider: 'gemini' | 'openai';
+    model: string;
+    configured: boolean;
+    experience: IotaExperience;
+    tenantId: string;
+    role?: string;
+    capabilities?: IotaCapability[];
+  };
+}
+
+export interface IotaThreadSummary {
+  id: string;
+  experience: IotaExperience;
+  tenant_id: string;
+  user_id: string;
+  title: string;
+  provider: string;
+  model: string;
+  last_interaction_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface IotaActionProposal {
+  id: string;
+  threadId: string;
+  experience: IotaExperience;
+  tenantId: string;
+  userId: string;
+  actionType: string;
+  title: string;
+  summary: string;
+  payload: Record<string, unknown>;
+  status: 'pending' | 'confirmed' | 'rejected' | 'executed' | 'failed';
+  result?: unknown;
+  createdAt: string;
+  decidedAt?: string;
+  decidedBy?: string;
+}
+
+export interface IotaChatMessage {
+  id: string;
+  role: 'user' | 'assistant' | 'tool';
+  content: string;
+  toolCalls?: Array<{ callId: string; name: string; arguments: Record<string, unknown> }>;
+  pendingActions?: IotaActionProposal[];
+  followUpSuggestions?: string[];
+  createdAt: string;
+}
+
+export interface IotaStreamHandlers {
+  onStatus?: (event: { stage: string; label: string }) => void;
+  onToolCall?: (tc: { callId: string; name: string; arguments: Record<string, unknown> }) => void;
+  onMeta?: (meta: { threadId: string; messageId: string }) => void;
+  onToken?: (delta: string) => void;
+  onActions?: (pendingActions: IotaActionProposal[]) => void;
+  onDone?: (payload: { threadId: string; message: IotaChatMessage }) => void;
+  onError?: (err: { code: string; message: string }) => void;
+}
+
+export const iotaApi = {
+  getStatus: (token: string | null, experience: IotaExperience) =>
+    requestJson<IotaStatusResponse>('GET', '/api/v2/iota/status', undefined, token, {
+      'x-iota-experience': experience,
+    }),
+
+  listThreads: (token: string | null, experience: IotaExperience) =>
+    requestJson<{ threads: IotaThreadSummary[] }>('GET', '/api/v2/iota/threads', undefined, token, {
+      'x-iota-experience': experience,
+    }),
+
+  getThread: (token: string | null, experience: IotaExperience, threadId: string) =>
+    requestJson<{
+      thread: IotaThreadSummary;
+      messages: IotaChatMessage[];
+      actions: IotaActionProposal[];
+    }>('GET', `/api/v2/iota/threads/${encodeURIComponent(threadId)}`, undefined, token, {
+      'x-iota-experience': experience,
+    }),
+
+  sendChat: (
+    token: string | null,
+    experience: IotaExperience,
+    payload: { threadId?: string; message: string }
+  ) =>
+    requestJson<{ threadId: string; message: IotaChatMessage }>(
+      'POST',
+      '/api/v2/iota/chat',
+      payload,
+      token,
+      { 'x-iota-experience': experience },
+      45_000
+    ),
+
+  streamChat: async (
+    token: string | null,
+    experience: IotaExperience,
+    payload: { threadId?: string; message: string },
+    handlers: IotaStreamHandlers,
+    signal?: AbortSignal
+  ): Promise<void> => {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream',
+      'x-iota-experience': experience,
+    };
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+
+    const response = await fetch(resolveApiUrl('/api/v2/iota/chat/stream'), {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+      signal,
+    });
+
+    if (!response.ok || !response.body) {
+      let msg = `Iota returned HTTP ${response.status}.`;
+      try {
+        const parsed = (await response.json()) as { error?: { message?: string }; message?: string };
+        msg = parsed?.error?.message || parsed?.message || msg;
+      } catch {
+        // ignore JSON parse error
+      }
+      handlers.onError?.({ code: 'STREAM_HTTP_ERROR', message: msg });
+      return;
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+
+      let sepIndex = buffer.indexOf('\n\n');
+      while (sepIndex !== -1) {
+        const rawBlock = buffer.slice(0, sepIndex).trim();
+        buffer = buffer.slice(sepIndex + 2);
+        sepIndex = buffer.indexOf('\n\n');
+        if (!rawBlock) continue;
+
+        let eventName = 'message';
+        let dataStr = '';
+        for (const line of rawBlock.split('\n')) {
+          if (line.startsWith('event:')) {
+            eventName = line.slice(6).trim();
+          } else if (line.startsWith('data:')) {
+            dataStr += line.slice(5).trim();
+          }
+        }
+        if (!dataStr) continue;
+        try {
+          const parsed = JSON.parse(dataStr);
+          if (eventName === 'status') handlers.onStatus?.(parsed);
+          else if (eventName === 'tool_call') handlers.onToolCall?.(parsed);
+          else if (eventName === 'meta') handlers.onMeta?.(parsed);
+          else if (eventName === 'token') handlers.onToken?.(String(parsed?.delta ?? ''));
+          else if (eventName === 'actions') handlers.onActions?.(parsed?.pendingActions ?? []);
+          else if (eventName === 'done') handlers.onDone?.(parsed);
+          else if (eventName === 'error') handlers.onError?.(parsed);
+        } catch {
+          // ignore malformed SSE chunk
+        }
+      }
+    }
+  },
+
+  confirmAction: (token: string | null, experience: IotaExperience, actionId: string) =>
+    requestJson<{ actionId: string; status: string; result?: unknown }>(
+      'POST',
+      `/api/v2/iota/actions/${encodeURIComponent(actionId)}/confirm`,
+      {},
+      token,
+      { 'x-iota-experience': experience }
+    ),
+
+  rejectAction: (token: string | null, experience: IotaExperience, actionId: string) =>
+    requestJson<{ actionId: string; status: string }>(
+      'POST',
+      `/api/v2/iota/actions/${encodeURIComponent(actionId)}/reject`,
+      {},
+      token,
+      { 'x-iota-experience': experience }
+    ),
+};
+
 export { stripStaticProducts };

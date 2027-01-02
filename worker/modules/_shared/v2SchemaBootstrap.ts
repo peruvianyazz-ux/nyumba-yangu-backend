@@ -3386,7 +3386,18 @@ const V2_BOOTSTRAP_STEPS: readonly BootstrapStep[] = [
       "CREATE INDEX IF NOT EXISTS idx_fixed_assets_dep_sched ON fixed_assets (status, last_depreciated_ym, business_id, branch_id)",
       "CREATE INDEX IF NOT EXISTS idx_re_leases_rent_sched ON re_leases (last_billed_period_ym, billing_day, start_date, end_date, business_id, branch_id) WHERE status = 'ACTIVE'",
       "CREATE INDEX IF NOT EXISTS idx_price_alerts_status_updated ON price_alerts (status, updated_at DESC)",
-      "CREATE INDEX IF NOT EXISTS idx_partners_sync_sched ON partners (status, last_feed_sync_at ASC, feed_format, feed_url, id, business_id, branch_id, sync_interval_minutes) WHERE status = 'ACTIVE' AND feed_url IS NOT NULL"
+      "CREATE INDEX IF NOT EXISTS idx_partners_sync_sched ON partners (status, last_feed_sync_at ASC, feed_format, feed_url, id, business_id, branch_id, sync_interval_minutes) WHERE status = 'ACTIVE' AND feed_url IS NOT NULL",
+      "CREATE TABLE IF NOT EXISTS marketplace_product_reviews ( id TEXT PRIMARY KEY, listing_id TEXT NOT NULL, vendor_uid TEXT NOT NULL, reviewer_uid TEXT NOT NULL, rating INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5), review_text TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'published' CHECK (status IN ('published', 'hidden')), created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE (listing_id, reviewer_uid) )",
+      "CREATE INDEX IF NOT EXISTS idx_marketplace_product_reviews_listing ON marketplace_product_reviews (listing_id, status, created_at DESC)",
+      "CREATE INDEX IF NOT EXISTS idx_marketplace_product_reviews_vendor ON marketplace_product_reviews (vendor_uid, status, created_at DESC)",
+      "CREATE INDEX IF NOT EXISTS idx_3way_match_biz_supplier ON procurement_three_way_matches (business_id, supplier_id)",
+      "CREATE INDEX IF NOT EXISTS idx_accounting_sched_lines_schedule_pending_seq ON accounting_schedule_lines (business_id, schedule_id, status, seq, release_date)",
+      "CREATE TABLE IF NOT EXISTS iota_threads ( id TEXT PRIMARY KEY, experience TEXT NOT NULL CHECK (experience IN ('business', 'household', 'platform_admin')), tenant_id TEXT NOT NULL, user_id TEXT NOT NULL, title TEXT NOT NULL, provider TEXT NOT NULL DEFAULT 'gemini', model TEXT NOT NULL, last_interaction_id TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL )",
+      "CREATE INDEX IF NOT EXISTS idx_iota_threads_scope ON iota_threads (experience, tenant_id, user_id, updated_at DESC)",
+      "CREATE TABLE IF NOT EXISTS iota_messages ( id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, tenant_id TEXT NOT NULL, role TEXT NOT NULL CHECK (role IN ('user', 'assistant', 'tool')), content TEXT NOT NULL, tool_calls_json TEXT, pending_actions_json TEXT, provider_interaction_id TEXT, created_at TEXT NOT NULL )",
+      "CREATE INDEX IF NOT EXISTS idx_iota_messages_thread ON iota_messages (thread_id, tenant_id, created_at ASC)",
+      "CREATE TABLE IF NOT EXISTS iota_action_proposals ( id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, experience TEXT NOT NULL CHECK (experience IN ('business', 'household', 'platform_admin')), tenant_id TEXT NOT NULL, user_id TEXT NOT NULL, action_type TEXT NOT NULL, title TEXT NOT NULL, summary TEXT NOT NULL, payload_json TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'confirmed', 'rejected', 'executed', 'failed')), result_json TEXT, created_at TEXT NOT NULL, decided_at TEXT, decided_by TEXT )",
+      "CREATE INDEX IF NOT EXISTS idx_iota_actions_scope ON iota_action_proposals (thread_id, tenant_id, status, created_at DESC)"
     ]
   }
 ];

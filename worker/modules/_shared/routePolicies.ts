@@ -946,6 +946,13 @@ export const ROUTE_POLICIES: Record<string, RoutePolicy> = {
   "POST /api/v2/admin/entitlements/addons": {"kind":"platform_admin"},
   "POST /api/v2/admin/entitlements/discounts": {"kind":"platform_admin"},
   "POST /api/v2/admin/entitlements/tax-rules": {"kind":"platform_admin"},
+  "GET /api/v2/iota/status": {"kind":"session"},
+  "GET /api/v2/iota/threads": {"kind":"session"},
+  "GET /api/v2/iota/threads/:id": {"kind":"session"},
+  "POST /api/v2/iota/chat": {"kind":"session"},
+  "POST /api/v2/iota/chat/stream": {"kind":"session"},
+  "POST /api/v2/iota/actions/:id/confirm": {"kind":"session"},
+  "POST /api/v2/iota/actions/:id/reject": {"kind":"session"},
 };
 
 export function getRoutePolicy(

@@ -771,3 +771,18 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Validation: pending MALL-3 pull-request GitHub Actions. Browser widths 320/375/768/1280: NOT RUN.
 
 - Validation update: GitHub Actions run #1501 on `a4bcd931825f7e117fe464f7fc7db446007b94cf` completed successfully. `npm run lint` PASS (`tsc --noEmit`); `npm test` PASS (869 tests, 869 passed, 0 failed); `npm run build` PASS (Vite 8.4.4, built in 1.42s); Python analytics tests PASS; Cloudflare Worker dry run PASS (no deployment). The exact branch `package.json` content was checked with `grep -c '"packageManager"'`: output `1`. Browser widths 320/375/768/1280 remain NOT RUN.
+
+## IOTA-MVP — unified AI assistant with role-aware experiences and shared AI gateway (2026-12-29)
+- Added D1 migration `0091_iota_ai_assistant.sql` creating tenant-isolated `iota_threads`, `iota_messages`, and `iota_action_proposals`.
+- Implemented replaceable AI gateway under `worker/modules/iota/`:
+  - `provider.ts`: `IotaProvider` interface with Google AI Studio `GeminiInteractionsProvider` using the Gemini Interactions API (`/v1beta/interactions`) and clean extension points for OpenAI or other providers.
+  - `tools.ts`: Role-aware tools (`get_business_summary`, `get_inventory_levels`, `get_household_overview`, `get_platform_system_status`, `search_maze_help`, and approval action proposers). All tools enforce existing RBAC permissions.
+  - `routes.ts`: `iotaModule` registered in `worker/modules/registry.ts` exposing `/api/v2/iota/status`, `/threads`, `/chat`, and `/actions/:id/confirm|reject`.
+- Added React chat interface `IotaAssistantModal` with EnergyOrb visual integration, conversation history, and explicit confirm/reject buttons for proposed actions.
+- Wired entry points for all three role-aware experiences:
+  - Business Copilot in `BusinessApp.tsx`
+  - Household Assistant in `App.tsx`
+  - Platform Admin Copilot in `AdminFullConsole.tsx`
+- Added comprehensive unit and integration tests in `tests/iota-assistant.test.ts` covering provider REST request building, tool segregation, auth/admin guardrails, tenant isolation, and proposal confirmation.
+- Documented full configuration and setup instructions in `docs/maze/IOTA_SETUP.md`.
+- Validation: `npm run check:migrations` PASS (92 migrations); `npm run lint` PASS (`tsc --noEmit`); `npx tsx --test tests/iota-assistant.test.ts` PASS (4 tests passed).

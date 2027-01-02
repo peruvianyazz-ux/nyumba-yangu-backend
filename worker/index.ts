@@ -375,6 +375,11 @@ export interface Env {
   REQUIRE_STAFF_TOKEN?: string;
   KRA_ETIMS_ENV?: string;
   KRA_ETIMS_OSCU_BASE_URL?: string;
+  GEMINI_API_KEY?: string;
+  IOTA_PROVIDER?: string;
+  IOTA_GEMINI_MODEL?: string;
+  OPENAI_API_KEY?: string;
+  IOTA_OPENAI_MODEL?: string;
 }
 
 const MAX_ENCRYPTED_BLOB_WIRE_BYTES = 2 * 1024 * 1024 + 4096;

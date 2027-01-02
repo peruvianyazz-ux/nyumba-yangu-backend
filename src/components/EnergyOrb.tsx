@@ -105,18 +105,20 @@ export const EnergyOrb: React.FC<EnergyOrbProps> = ({
       const cy = px * 0.5;
       const baseR = px * 0.345;
 
-      // Subtle deep-space backdrop glow inside the obsidian orb
+      // Vibrant layered core glow inside the obsidian orb
+      const boost = activeRef.current || hoverRef.current ? 1.25 : 1.0;
       const coreGlow = ctx.createRadialGradient(
-        cx - px * 0.08,
-        cy - px * 0.1,
-        px * 0.04,
+        cx - px * 0.06,
+        cy - px * 0.08,
+        px * 0.02,
         cx,
         cy,
-        px * 0.48
+        px * 0.49
       );
-      coreGlow.addColorStop(0, 'rgba(56, 189, 248, 0.20)');
-      coreGlow.addColorStop(0.55, 'rgba(99, 102, 241, 0.12)');
-      coreGlow.addColorStop(0.85, 'rgba(168, 85, 247, 0.08)');
+      coreGlow.addColorStop(0, `rgba(125, 211, 252, ${(0.34 * Math.min(boost, 1.2)).toFixed(3)})`);
+      coreGlow.addColorStop(0.38, `rgba(56, 189, 248, ${(0.24 * Math.min(boost, 1.2)).toFixed(3)})`);
+      coreGlow.addColorStop(0.7, `rgba(99, 102, 241, ${(0.16 * Math.min(boost, 1.2)).toFixed(3)})`);
+      coreGlow.addColorStop(0.92, `rgba(168, 85, 247, ${(0.10 * Math.min(boost, 1.2)).toFixed(3)})`);
       coreGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
       ctx.fillStyle = coreGlow;
       ctx.beginPath();
@@ -167,23 +169,30 @@ export const EnergyOrb: React.FC<EnergyOrbProps> = ({
       // Painter's sort back-to-front for clean 3D depth layering
       projected.sort((a, b) => a.z - b.z);
 
+      // Subtle luminous dot glow bloom on front-facing particles
+      const isLive = activeRef.current || hoverRef.current;
+      ctx.save();
+      ctx.shadowBlur = isLive ? (size === 'sm' ? 8 : 14) : size === 'sm' ? 5 : 9;
+      ctx.shadowColor = 'rgba(56, 189, 248, 0.78)';
+
       for (let i = 0; i < projected.length; i += 1) {
         const pt = projected[i];
         const depth = Math.max(0, Math.min(1, (pt.z + 1.1) / 2.2));
-        const alpha = 0.14 + depth * 0.84;
-        const radius = (0.45 + depth * 0.85 + pt.crest * 0.18) * cfg.dotScale;
+        const alpha = 0.2 + depth * 0.8;
+        const radius = (0.48 + depth * 0.88 + pt.crest * 0.2) * cfg.dotScale;
 
-        // Smooth electric cyan (top/crests) -> sky/cobalt -> deep slate-blue (bottom/folds)
-        const depthMix = Math.max(0, Math.min(1, pt.yNorm * 0.92 + (1 - pt.crest) * 0.28 - 0.15));
-        const rCol = Math.round(56 + depthMix * (148 - 56) + pt.crest * (1 - depthMix) * 85);
-        const gCol = Math.round(210 - depthMix * (210 - 163) + pt.crest * 28);
-        const bCol = Math.round(252 - depthMix * 24);
+        // Smooth luminous cyan (top/crests) -> sky/cobalt -> indigo-slate (bottom/folds)
+        const depthMix = Math.max(0, Math.min(1, pt.yNorm * 0.88 + (1 - pt.crest) * 0.26 - 0.14));
+        const rCol = Math.round(72 + depthMix * (158 - 72) + pt.crest * (1 - depthMix) * 95);
+        const gCol = Math.round(220 - depthMix * (220 - 172) + pt.crest * 32);
+        const bCol = Math.round(255 - depthMix * 16);
 
-        ctx.fillStyle = `rgba(${Math.min(255, rCol)}, ${Math.min(255, gCol)}, ${Math.min(255, bCol)}, ${alpha.toFixed(3)})`;
+        ctx.fillStyle = `rgba(${Math.min(255, rCol)}, ${Math.min(255, gCol)}, ${Math.min(255, bCol)}, ${Math.min(1, alpha).toFixed(3)})`;
         ctx.beginPath();
         ctx.arc(pt.sx, pt.sy, radius, 0, Math.PI * 2);
         ctx.fill();
       }
+      ctx.restore();
     };
 
     const tick = (now: number) => {
@@ -218,19 +227,34 @@ export const EnergyOrb: React.FC<EnergyOrbProps> = ({
       }}
       className={`relative inline-flex items-center justify-center select-none rounded-full bg-black overflow-visible ${cfg.cls} ${className}`}
       style={{
-        boxShadow:
-          size === 'sm'
-            ? '0 0 14px rgba(56, 189, 248, 0.36), inset 0 0 8px rgba(168, 85, 247, 0.24)'
-            : '0 0 36px rgba(56, 189, 248, 0.28), 0 12px 32px rgba(124, 58, 237, 0.26), inset 0 0 18px rgba(56, 189, 248, 0.14)',
-        border: '1px solid rgba(125, 211, 252, 0.26)',
+        boxShadow: active
+          ? size === 'sm'
+            ? '0 0 20px rgba(56, 189, 248, 0.72), 0 0 38px rgba(99, 102, 241, 0.48), inset 0 0 12px rgba(125, 211, 252, 0.45)'
+            : '0 0 46px rgba(56, 189, 248, 0.62), 0 0 82px rgba(99, 102, 241, 0.42), 0 12px 36px rgba(168, 85, 247, 0.34), inset 0 0 26px rgba(125, 211, 252, 0.34)'
+          : size === 'sm'
+            ? '0 0 16px rgba(56, 189, 248, 0.52), 0 0 28px rgba(99, 102, 241, 0.3), inset 0 0 10px rgba(125, 211, 252, 0.3)'
+            : '0 0 38px rgba(56, 189, 248, 0.46), 0 0 68px rgba(99, 102, 241, 0.32), 0 12px 34px rgba(168, 85, 247, 0.28), inset 0 0 22px rgba(56, 189, 248, 0.24)',
+        border: active
+          ? '1px solid rgba(186, 230, 253, 0.65)'
+          : '1px solid rgba(125, 211, 252, 0.44)',
       }}
     >
-      {/* Subtle outer cyan/sky atmospheric halo */}
+      {/* Multi-layer luminous atmospheric aura */}
       <div
-        className="maze-orb-pulse pointer-events-none absolute -inset-2.5 rounded-full blur-xl opacity-70"
+        className={`${active ? 'maze-orb-glow-active' : 'maze-orb-glow'} pointer-events-none rounded-full absolute ${
+          size === 'sm' ? '-inset-2' : '-inset-4'
+        }`}
+        style={{
+          background: active
+            ? 'radial-gradient(circle, rgba(125,211,252,0.58) 0%, rgba(56,189,248,0.42) 34%, rgba(99,102,241,0.32) 62%, rgba(168,85,247,0.2) 82%, rgba(0,0,0,0) 100%)'
+            : 'radial-gradient(circle, rgba(56,189,248,0.46) 0%, rgba(99,102,241,0.3) 48%, rgba(168,85,247,0.18) 74%, rgba(0,0,0,0) 100%)',
+        }}
+      />
+      <div
+        className="pointer-events-none absolute inset-0 rounded-full"
         style={{
           background:
-            'radial-gradient(circle, rgba(56,189,248,0.34) 0%, rgba(99,102,241,0.22) 52%, rgba(168,85,247,0.14) 76%, rgba(0,0,0,0) 100%)',
+            'radial-gradient(circle at 30% 25%, rgba(255,255,255,0.22) 0%, rgba(125,211,252,0.08) 28%, rgba(0,0,0,0) 60%)',
         }}
       />
       <canvas
