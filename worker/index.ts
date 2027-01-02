@@ -11217,6 +11217,9 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const existing = await env.DB.prepare('SELECT * FROM shop_staff WHERE id = ? AND shop_uid = ?')
           .bind(id, user.uid)
           .first<ShopStaffRow>();
+        if (linkedHrEmployee && existing) {
+          return json({ error: 'A new staff identity is required to link this employee record.', code: 'STAFF_IDENTITY_EXISTS' }, 409);
+        }
         // Ids are unique across all businesses, so never write over another business's row.
         if (!existing && (await env.DB.prepare('SELECT 1 AS taken FROM shop_staff WHERE id = ?').bind(id).first())) {
           return json({ error: 'Staff member not found.' }, 404);
