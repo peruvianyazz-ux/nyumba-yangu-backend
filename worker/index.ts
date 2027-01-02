@@ -11184,7 +11184,27 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           });
           return json({ staff: nextStaff });
         }
-        const id = String(body.id || '').trim() || `st_${randomHex(5)}`;
+        const requestedHrEmployeeId = typeof body.hr_employee_id === 'string' ? body.hr_employee_id.trim().slice(0, 64) : '';
+        const linkedHrEmployee = requestedHrEmployeeId
+          ? await env.DB.prepare(
+              'SELECT id, staff_id, employee_code, branch_id, status FROM hr_employees WHERE id = ? AND business_id = ? LIMIT 1'
+            ).bind(requestedHrEmployeeId, user.uid).first<{
+              id: string; staff_id: string | null; employee_code: string; branch_id: string; status: string;
+            }>()
+          : null;
+        if (requestedHrEmployeeId && !linkedHrEmployee) {
+          return json({ error: 'Employee record not found.', code: 'EMPLOYEE_NOT_FOUND' }, 404);
+        }
+        if (linkedHrEmployee?.staff_id) {
+          return json({ error: 'This employee already has a linked staff account.', code: 'EMPLOYEE_ALREADY_LINKED' }, 409);
+        }
+        if (linkedHrEmployee?.status === 'TERMINATED') {
+          return json({ error: 'A terminated employee cannot be provisioned for staff sign-in.', code: 'EMPLOYEE_TERMINATED' }, 409);
+        }
+        if (linkedHrEmployee) {
+          await requireLegacyPermission(request, env, 'staff.manage', linkedHrEmployee.branch_id);
+        }
+        const id = String(body.id || '').trim() || `st_${requestedHrEmployeeId ? randomHex(16) : randomHex(5)}`;
         const name = String(body.name || '').trim().slice(0, 60);
         if (!name) return json({ error: 'Staff member name is required' }, 400);
         const requested = body.role === undefined || body.role === '' ? 'cashier' : body.role;
@@ -11257,8 +11277,8 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           : Math.max(2, Math.floor(Date.now() / 1000));
         // Provision one deterministic ERP employee identity for each operational staff identity.
         const identityHash = await sha256Hex(user.uid + ':' + id);
-        const employeeId = 'emp_staff_' + identityHash.slice(0, 24);
-        const employeeCode = 'EMP-' + identityHash.slice(0, 16).toUpperCase();
+        const employeeId = linkedHrEmployee?.id || ('emp_staff_' + identityHash.slice(0, 24));
+        const employeeCode = linkedHrEmployee?.employee_code || ('EMP-' + identityHash.slice(0, 16).toUpperCase());
         const employeeStatus = active ? 'ACTIVE' : 'SUSPENDED';
         const staffWrite = env.DB.prepare(
           `INSERT INTO shop_staff (id, shop_uid, name, role, pin_salt, pin_hash, active, status, created, credentials_version, contract_end)
@@ -11271,20 +11291,39 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           id, user.uid, name, role, pinSalt, pinHash, active, active ? 'active' : 'inactive',
           existing?.created || stamp, nextVersion, contractEnd
         );
-        const hrWrite = env.DB.prepare(
-          `INSERT INTO hr_employees (
-             id, business_id, branch_id, staff_id, employee_code, full_name, department, job_title,
-             employment_type, payment_method, hire_date, status, verification_status, created_by,
-             created_at, updated_at
-           ) VALUES (?, ?, 'main', ?, ?, ?, 'Operations', ?, 'PERMANENT', 'MPESA', ?, ?, 'NEEDS_VERIFICATION', ?, ?, ?)
-           ON CONFLICT(business_id, staff_id) WHERE staff_id IS NOT NULL AND trim(staff_id) <> ''
-           DO UPDATE SET full_name = excluded.full_name, status = CASE WHEN hr_employees.status = 'TERMINATED' THEN 'TERMINATED' WHEN excluded.status = 'SUSPENDED' THEN 'SUSPENDED' ELSE hr_employees.status END, updated_at = excluded.updated_at`
-        ).bind(
-          employeeId, user.uid, id, employeeCode, name,
-          role.replace(/_/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase()),
-          stamp.slice(0, 10), employeeStatus, staffActor.staffId || user.uid, stamp, stamp
-        );
+        const hrWrite = linkedHrEmployee
+          ? env.DB.prepare(
+              `UPDATE hr_employees
+               SET staff_id = ?, updated_at = ?
+               WHERE id = ? AND business_id = ? AND staff_id IS NULL AND status <> 'TERMINATED'
+                 AND EXISTS (SELECT 1 FROM shop_staff WHERE id = ? AND shop_uid = ?)`
+            ).bind(id, stamp, employeeId, user.uid, id, user.uid)
+          : env.DB.prepare(
+              `INSERT INTO hr_employees (
+                 id, business_id, branch_id, staff_id, employee_code, full_name, department, job_title,
+                 employment_type, payment_method, hire_date, status, verification_status, created_by,
+                 created_at, updated_at
+               ) VALUES (?, ?, 'main', ?, ?, ?, 'Operations', ?, 'PERMANENT', 'MPESA', ?, ?, 'NEEDS_VERIFICATION', ?, ?, ?)
+               ON CONFLICT(business_id, staff_id) WHERE staff_id IS NOT NULL AND trim(staff_id) <> ''
+               DO UPDATE SET full_name = excluded.full_name, status = CASE WHEN hr_employees.status = 'TERMINATED' THEN 'TERMINATED' WHEN excluded.status = 'SUSPENDED' THEN 'SUSPENDED' ELSE hr_employees.status END, updated_at = excluded.updated_at`
+            ).bind(
+              employeeId, user.uid, id, employeeCode, name,
+              role.replace(/_/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase()),
+              stamp.slice(0, 10), employeeStatus, staffActor.staffId || user.uid, stamp, stamp
+            );
         await env.DB.batch!([staffWrite, hrWrite]);
+        if (linkedHrEmployee) {
+          const confirmedLink = await env.DB.prepare(
+            'SELECT staff_id FROM hr_employees WHERE id = ? AND business_id = ? LIMIT 1'
+          ).bind(employeeId, user.uid).first<{ staff_id: string | null }>();
+          const confirmedStaff = await env.DB.prepare(
+            'SELECT id FROM shop_staff WHERE id = ? AND shop_uid = ? LIMIT 1'
+          ).bind(id, user.uid).first<{ id: string }>();
+          if (confirmedLink?.staff_id !== id || !confirmedStaff) {
+            await env.DB.prepare('DELETE FROM shop_staff WHERE id = ? AND shop_uid = ? AND company_id IS NULL').bind(id, user.uid).run();
+            return json({ error: 'The employee record changed during linking. Refresh and try again.', code: 'EMPLOYEE_LINK_CONFLICT' }, 409);
+          }
+        }
 
         if (active) {
           await env.DB.prepare(
