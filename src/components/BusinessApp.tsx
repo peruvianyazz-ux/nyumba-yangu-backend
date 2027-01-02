@@ -12993,6 +12993,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                                       target: 'sku',
                                                       rowId: row.id,
                                                     })
+                                                  }
                                                   className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold hover:bg-slate-50"
                                                 >
                                                   <Camera className="w-3.5 h-3.5 text-[#0F5132]" />
