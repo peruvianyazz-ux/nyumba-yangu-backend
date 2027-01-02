@@ -57,6 +57,7 @@ import {
   Settings,
   ShieldAlert,
   ShieldCheck,
+  Sparkles,
   ShoppingBag,
   Smartphone,
   Store,
@@ -678,6 +679,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
   const [saving, setSaving] = useState(false);
   const [savingSkuId, setSavingSkuId] = useState<string | null>(null);
   const [justSavedSkuId, setJustSavedSkuId] = useState<string | null>(null);
+  const [generatingSkuImageId, setGeneratingSkuImageId] = useState<string | null>(null);
 
   const [profile, setProfile] = useState<VendorProfile>(
     session.vendor_profile || {
@@ -2376,7 +2378,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       setExpandedMobileSkuIds((prev) => ({ ...prev, [newId]: true }));
   };
 
-  const handleUploadSkuPhoto = async (rowId: string, file: File) => {
+  const handleUploadSkuPhoto = async (rowId: string, file: File, source: 'upload' | 'ai' = 'upload') => {
     if (!vertical.allowPhotoUpload) return;
     try {
       const result = await compressMediaForStorageMode(file, 'product', mediaStorageMode);
@@ -2415,13 +2417,44 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         prev.map((d) => (d.id === rowId ? { ...d, image_url: finalUrl } : d))
       );
       onNotify(
-        `Product photo compressed (${result.width}×${result.height}, ${Math.max(
-          1,
-          Math.round(result.bytes / 1024)
-        )} KB) — click Save All Changes to sync`
+        source === 'ai'
+          ? 'AI photo ready. Verify it matches the product, then Save All Changes to sync.'
+          : `Product photo compressed (${result.width}×${result.height}, ${Math.max(
+              1,
+              Math.round(result.bytes / 1024)
+            )} KB) — click Save All Changes to sync`
       );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Unable to compress product photo', 'err');
+    }
+  };
+
+  const handleGenerateSkuPhoto = async (rowId: string) => {
+    if (!vertical.allowPhotoUpload || generatingSkuImageId) return;
+    const draft = skuDrafts.find((item) => item.id === rowId);
+    const productName = String(draft?.name || '').trim();
+    if (!productName) {
+      onNotify('Enter the product name before generating its photo.', 'err');
+      return;
+    }
+    setGeneratingSkuImageId(rowId);
+    try {
+      const generated = await api.generateProductImage(session.token, {
+        product: productName,
+        category: draft?.category || vertical.id,
+      });
+      const binary = atob(generated.image_base64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+      const mimeType = generated.mime_type || 'image/jpeg';
+      const blob = new Blob([bytes.buffer as ArrayBuffer], { type: mimeType });
+      const safeName = productName.replace(/[^a-zA-Z0-9_-]+/g, '-').slice(0, 48) || 'product';
+      const file = new File([blob], `${safeName}-generated${mimeType === 'image/png' ? '.png' : '.jpg'}`, { type: mimeType });
+      await handleUploadSkuPhoto(rowId, file, 'ai');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Unable to generate the product photo. Try again.', 'err');
+    } finally {
+      setGeneratingSkuImageId(null);
     }
   };
 
@@ -11577,6 +11610,17 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                       </label>
                                       <button
                                         type="button"
+                                        disabled={Boolean(generatingSkuImageId)}
+                                        onClick={() => void handleGenerateSkuPhoto(row.id)}
+                                        title="Generate a realistic product photo with AI"
+                                        aria-label={`Generate product photo for ${row.name || 'item'}`}
+                                        className="inline-flex min-h-8 items-center justify-center gap-1 rounded-lg border border-[var(--maze-border)] bg-[var(--maze-surface)] px-2 text-[10px] font-semibold text-[var(--maze-text)] hover:bg-[var(--maze-surface-muted)] disabled:opacity-50"
+                                      >
+                                        <Sparkles className="h-3.5 w-3.5" />
+                                        <span>{generatingSkuImageId === row.id ? 'Working…' : 'Generate'}</span>
+                                      </button>
+                                      <button
+                                        type="button"
                                         onClick={() => setPhotoCameraState({ open: true, target: 'sku', rowId: row.id })}
                                         title="Take product photo with camera"
                                         aria-label="Take product photo"
@@ -12933,6 +12977,16 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
                                                     }}
                                                   />
                                                 </label>
+                                                <button
+                                                  type="button"
+                                                  disabled={Boolean(generatingSkuImageId)}
+                                                  onClick={() => void handleGenerateSkuPhoto(row.id)}
+                                                  title="Generate a realistic product photo with AI"
+                                                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold hover:bg-slate-50 disabled:opacity-50"
+                                                >
+                                                  <Sparkles className="w-3.5 h-3.5" />
+                                                  {generatingSkuImageId === row.id ? 'Generating…' : 'Generate Photo'}
+                                                </button>
                                                 <button
                                                   type="button"
                                                   onClick={() =>
