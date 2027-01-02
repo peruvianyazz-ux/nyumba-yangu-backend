@@ -2378,7 +2378,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       setExpandedMobileSkuIds((prev) => ({ ...prev, [newId]: true }));
   };
 
-  const handleUploadSkuPhoto = async (rowId: string, file: File) => {
+  const handleUploadSkuPhoto = async (rowId: string, file: File, source: 'upload' | 'ai' = 'upload') => {
     if (!vertical.allowPhotoUpload) return;
     try {
       const result = await compressMediaForStorageMode(file, 'product', mediaStorageMode);
@@ -2417,10 +2417,12 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
         prev.map((d) => (d.id === rowId ? { ...d, image_url: finalUrl } : d))
       );
       onNotify(
-        `Product photo compressed (${result.width}×${result.height}, ${Math.max(
-          1,
-          Math.round(result.bytes / 1024)
-        )} KB) — click Save All Changes to sync`
+        source === 'ai'
+          ? 'AI photo ready. Verify it matches the product, then Save All Changes to sync.'
+          : `Product photo compressed (${result.width}×${result.height}, ${Math.max(
+              1,
+              Math.round(result.bytes / 1024)
+            )} KB) — click Save All Changes to sync`
       );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Unable to compress product photo', 'err');
@@ -2448,7 +2450,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       const blob = new Blob([bytes.buffer], { type: mimeType });
       const safeName = productName.replace(/[^a-zA-Z0-9_-]+/g, '-').slice(0, 48) || 'product';
       const file = new File([blob], `${safeName}-generated${mimeType === 'image/png' ? '.png' : '.jpg'}`, { type: mimeType });
-      await handleUploadSkuPhoto(rowId, file);
+      await handleUploadSkuPhoto(rowId, file, 'ai');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Unable to generate the product photo. Try again.', 'err');
     } finally {

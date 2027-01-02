@@ -15,7 +15,10 @@ async function checkGenerationCooldown(request: Request): Promise<boolean> {
     'authenticated-session';
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(credential));
   const key = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
-  const cacheKey = new Request(`https://maze-image-generation-rate-limit.invalid/${key}`);
+  const cacheUrl = new URL(request.url);
+  cacheUrl.pathname = `/__internal-rate-limit/product-images/${key}`;
+  cacheUrl.search = '';
+  const cacheKey = new Request(cacheUrl.toString());
   const cache = caches.default;
   if (await cache.match(cacheKey)) return true;
   await cache.put(cacheKey, new Response('1'), { expirationTtl: 20 });
@@ -83,7 +86,7 @@ export const productImagesModule: WorkerModule = {
         if (!imageBase64 || imageBase64.length > MAX_IMAGE_BASE64_CHARS || !/^[A-Za-z0-9+/]+={0,2}$/.test(imageBase64)) {
           return jsonResponse({ error: 'The image model returned an invalid image. Please try again.' }, 502);
         }
-        const prefix = atob(imageBase64.slice(0, 32));
+        const prefix = atob(imageBase64.slice(0, 16));
         const isPng = prefix.charCodeAt(0) === 0x89 && prefix.charCodeAt(1) === 0x50 &&
           prefix.charCodeAt(2) === 0x4e && prefix.charCodeAt(3) === 0x47;
         return jsonResponse({
