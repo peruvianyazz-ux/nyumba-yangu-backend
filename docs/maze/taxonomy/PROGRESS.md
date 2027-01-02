@@ -87,6 +87,13 @@ Next step: get explicit approval to build, then release 1 of the batch 3 plan (c
 - Recovery: redeploy the previous Worker. Saved values stay in the database.
 - Waiting for owner review and merge approval.
 
+## Release 9: guided adoption (27 Dec 2026)
+- Release 8 above is merged (PR 325).
+- Branch feat/taxonomy-adoption. No migration, no new routes. Inventory shows how many products have no category and steps through them by suggested category. Nothing is filed until confirmed.
+- Screen 8 (category update) is not built: only list version v1 exists. Build it, with per-business version acceptance, together with v2.
+- Recovery: redeploy the previous Worker.
+- Waiting for owner merge approval.
+
 ## Release 9: product intelligence, store aisles and Mall category navigation (27 Dec 2026)
 - PR 330 adds category suggestions using product name, brand, description and structured product details; suggestions remain advisory and require confirmation.
 - Adds English and Kiswahili aliases for common Kenyan retail terms, published as taxonomy v2. A platform admin must publish v2 after deployment; v1 remains immutable.

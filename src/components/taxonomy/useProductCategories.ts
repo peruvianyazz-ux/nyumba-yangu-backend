@@ -7,6 +7,7 @@ const CHANGED = 'maze:product-categories';
 /** Which category each product is filed under. A copy stays on the device for offline use. */
 export function useProductCategories(token: string | null, businessKey: string) {
   const storageKey = `maze.productCategories.${businessKey}`;
+  const [loaded, setLoaded] = useState(false);
   const [assignments, setAssignments] = useState<ProductCategory[]>(() => {
     try {
       return JSON.parse(localStorage.getItem(storageKey) || '[]');
@@ -20,6 +21,7 @@ export function useProductCategories(token: string | null, businessKey: string) 
       .productCategories(token)
       .then((res) => {
         setAssignments(res.assignments);
+        setLoaded(true);
         try {
           localStorage.setItem(storageKey, JSON.stringify(res.assignments));
         } catch {
@@ -54,5 +56,5 @@ export function useProductCategories(token: string | null, businessKey: string) 
     },
     [token]
   );
-  return { bySku, assign, assignMany };
+  return { bySku, assign, assignMany, loaded };
 }

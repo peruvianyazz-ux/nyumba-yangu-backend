@@ -348,3 +348,19 @@ test('history stays within its limits and can be cleared', async () => {
     sqlite.close();
   }
 });
+
+test('upstream 503 returns 503 with a clear temporary-busy message instead of a generic failure', async () => {
+  const { sqlite, env } = setup({ IOTA_FALLBACK_MODELS: '' });
+  const real = globalThis.fetch;
+  globalThis.fetch = (async () =>
+    Response.json({ error: { status: 'SERVICE_UNAVAILABLE' } }, { status: 503 })) as typeof fetch;
+  try {
+    const res = await send(env, 'token_home', 'POST', '/api/iota/chat', { message: 'Hello' });
+    assert.equal(res.status, 503);
+    assert.equal(res.json.error?.code, 'MODEL_UNAVAILABLE');
+    assert.match(String(res.json.error?.message), /temporarily busy/i);
+  } finally {
+    globalThis.fetch = real;
+    sqlite.close();
+  }
+});

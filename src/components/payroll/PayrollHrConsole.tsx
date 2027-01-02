@@ -283,7 +283,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
               {shopName} · Kenyan Payroll, Statutory &amp; HR Ledger ({periodYm})
             </p>
             <h3 className="text-lg font-bold text-slate-900">
-              Payroll, Leave, Attendance &amp; Statutory Returns
+              Payroll, Leave, Attendance &amp; Tax Records
             </h3>
           </div>
           <div className="flex items-center gap-2">
@@ -304,12 +304,11 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
             <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
             <div>
               <p className="font-semibold">
-                {unverifiedStatutoryCount} statutory rate / PAYE band table(s) are seeded as{' '}
-                <span className="font-mono">NEEDS_VERIFICATION</span> (0 bps / KES 0 placeholders).
+                {unverifiedStatutoryCount} statutory rate / PAYE band table(s) still need verification. Some are zero-value placeholders (0 bps / KES 0).
               </p>
               <p className="text-amber-800 mt-0.5">
                 Configure and verify effective-dated KRA PAYE bands, reliefs, NSSF, SHIF, Housing Levy,
-                and NITA rows in the Statutory &amp; Deductions tab before posting official payroll runs.
+                and NITA rows in the Tax &amp; Statutory Deductions tab before posting official payroll runs.
               </p>
             </div>
           </div>
@@ -380,7 +379,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                 className="rounded-xl border border-slate-200 bg-white p-5 space-y-3"
               >
                 <h4 className="text-sm font-bold text-slate-900">Add / Update Employee</h4>
-                <p className="text-xs text-slate-500">Link an existing More → Staff identity to update its ERP record. Staff identities already linked to payroll cannot be registered twice.</p>
+                <p className="text-xs text-slate-500">Connect an existing staff account to this employee record. Each staff account can be linked to only one employee record.</p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                   <MazeSelect
                     value={empStaffId}
@@ -493,7 +492,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                     className="px-3 py-2 rounded-lg border border-slate-200 bg-white"
                   >
                     <option value="NEEDS_VERIFICATION">Verification required</option>
-                    <option value="VERIFIED">Verified</option>
+                    <option value="VERIFIED">VERIFIED</option>
                   </MazeSelect>
                 </div>
                 <button

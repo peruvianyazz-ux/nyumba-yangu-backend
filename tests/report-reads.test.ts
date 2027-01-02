@@ -32,3 +32,28 @@ test('the business summary does not load the product list of a row-store busines
   assert.ok(queries.some((q) => q.startsWith('SELECT doc FROM biz_sales')), 'sales are still read');
   assert.deepEqual(queries.filter((q) => /FROM biz_products WHERE business_id = \?$/.test(q)), []);
 });
+
+test('a sale updates listing stock without naming price, and a price change still reaches the listing', async () => {
+  const { sqlite, env } = createTwoBusinessEnv();
+  seedOwnerBusiness(sqlite, { uid: 'biz_a', token: 'tok_a' });
+  sqlite.prepare("UPDATE users SET vendor_profile = ? WHERE uid = 'biz_a'").run(
+    JSON.stringify({ business_type: 'Shopping', county: 'Nairobi', town: 'CBD', exact_location: 'Main St' }));
+  const rice = { id: 'rice', name: 'Rice 1kg', cost_price: 100, sell_price: 150, units_remaining: 10 };
+  assert.equal((await call(env, 'POST', '/api/business/skus/bulk', { upserts: [rice] })).status, 200);
+  const listing = () => ({ ...(sqlite.prepare("SELECT price, units_remaining AS units FROM vendor_listings WHERE id = 'biz_a:rice'").get() as object) });
+
+  const queries: string[] = [];
+  const prepare = env.DB.prepare.bind(env.DB);
+  env.DB.prepare = ((sql: string) => {
+    queries.push(sql.replace(/\s+/g, ' '));
+    return prepare(sql);
+  }) as typeof env.DB.prepare;
+  assert.equal((await call(env, 'POST', '/api/business/sales', { items: [{ sku_id: 'rice', qty: 2, unit_price: 150 }], payment_method: 'cash' })).status, 200);
+  assert.deepEqual(listing(), { price: 150, units: 8 });
+  assert.ok(queries.some((q) => q.startsWith('UPDATE vendor_listings SET units_remaining')));
+  assert.deepEqual(queries.filter((q) => /UPDATE vendor_listings SET units_remaining.*[ ,]price =/.test(q)), []);
+
+  sqlite.prepare("UPDATE vendor_listings SET price = 1 WHERE id = 'biz_a:rice'").run();
+  assert.equal((await call(env, 'POST', '/api/business/sales', { items: [{ sku_id: 'rice', qty: 1, unit_price: 150 }], payment_method: 'cash' })).status, 200);
+  assert.deepEqual(listing(), { price: 150, units: 7 });
+});

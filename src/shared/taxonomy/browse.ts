@@ -205,3 +205,23 @@ export function suggestionLabel(category: TaxonomyCategory, list: TaxonomyCatego
   const parent = list.find((c) => c.id === category.parent_id);
   return parent?.parent_id ? `${parent.name}: ${category.name}` : category.name;
 }
+
+
+export interface SortGroup {
+  category: TaxonomyCategory | null;
+  ids: string[];
+}
+
+/** Products grouped by the category their names suggest, biggest first; no suggestion comes last. */
+export function sortGroups(products: Array<{ id: string; name: string }>, list: TaxonomyCategory[]): SortGroup[] {
+  const suggest = categorySuggester(list);
+  const groups = new Map<string, SortGroup>();
+  for (const product of products) {
+    const category = suggest(product.name);
+    const key = category?.id || '';
+    const group = groups.get(key) || { category, ids: [] };
+    group.ids.push(product.id);
+    groups.set(key, group);
+  }
+  return [...groups.values()].sort((a, b) => Number(!a.category) - Number(!b.category) || b.ids.length - a.ids.length);
+}

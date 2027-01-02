@@ -1014,6 +1014,9 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Protected: no authentication logic, permissions, routes, API contracts, database schema, migrations, dependencies or deployment configuration changed.
 - CI caught an incorrect relative import in AdminFullConsole; corrected it. Final automated tests, lint/typecheck, production build and Worker dry run are awaiting CI on the updated branch head; responsive browser review NOT RUN in this environment.
 
+## Taxonomy release 9 (27 Dec 2026)
+- Built on feat/taxonomy-adoption; details in docs/maze/taxonomy/PROGRESS.md. Waiting for owner merge approval.
+
 ## Role-based UI fit (27 Dec 2026, branch fix/role-ui-fit)
 - Done: hid remaining unpermitted shortcuts, quick actions and sale/dispatch/ad/eTIMS/M-Pesa/upgrade controls in BusinessApp; staff on a tab they cannot open move to the first one they can; button rows and the mobile bar now share the freed width (.maze-fit). No font sizes changed.
 - Files: src/components/BusinessApp.tsx, src/index.css, src/shared/orgRbac/uiAccess.ts, tests/ui-access.test.ts.
@@ -1192,3 +1195,14 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 
 - ERP summary and the sales export no longer load the product list (neither uses it). Local D1, 20,000 products: ERP summary 22,947 -> 2,946 rows read on first open, 22,284 -> 2,283 after.
 - `/api/business/reports/z-report` still loads every product for stock totals. No component calls it (`getShopZReport` is only defined in `src/lib/api.ts`).
+
+## 2027-01-02 Sale reads, sale writes, town and wholesale filters (feat/filter-and-sale-writes)
+
+- Sale lookups now name their partial index (`INDEXED BY`). SQLite was walking the `biz_sales` primary key, so each sale read the whole sales history. Local D1, 20,000 past sales: 40,196 -> 202 rows read.
+- Listing stock updates no longer name `price` in SET, so a sale rewrites no listing index. Writes for a 10-line sale: 158 -> 138.
+- Migration 0134: town index (+1 written row per listing saved) and a wholesale-only partial index. A town filter with no match reads 5 rows; wholesale-only reads 948 of 80,000 listings.
+- Full test suite left to CI for this change.
+
+## 2027-01-02 Bulk updates find rows by id (feat/bulk-update-reads)
+
+- Changing earlier sales and posting a stock count walked every sale or product of the business. Both updates now pass the ids as an IN list; `tests/bulk-update-plans.test.ts` checks the query plans. Rows read not measured.
