@@ -436,3 +436,37 @@ test('owner, HR and the IT admin can issue sign-ins; a manager or cashier cannot
   assert.equal((await call(env, 'GET', '/api/business/staff', 'tok_it_device', undefined, it)).status, 200);
   assert.equal((await call(env, 'POST', '/api/business/staff/save', 'tok_it_device', { id: 'stf_cash_1', name: 'x', role: 'cashier' }, it)).status, 403);
 });
+
+test('a paused owner reopens with a one-time code; nobody else and no other business can', async () => {
+  const { sqlite, env } = createEnv();
+  seedBusiness(sqlite, 'biz_a', 'tok_a_owner');
+  seedBusiness(sqlite, 'biz_b', 'tok_b_owner');
+  seedStaff(sqlite, 'biz_a', 'stf_own', 'owner');
+  seedStaff(sqlite, 'biz_a', 'stf_cash_1', 'cashier');
+  (env as unknown as Record<string, unknown>).BREVO_API_KEY = 'test-key';
+  const realFetch = globalThis.fetch;
+  let mail = '';
+  globalThis.fetch = (async (_url: unknown, init?: { body?: unknown }) => { mail = String(init?.body); return new Response('{}', { status: 201 }); }) as typeof fetch;
+  try {
+    const issue = async (staffId: string) => String((await call(env, 'POST', '/api/business/staff/credentials', 'tok_a_owner', { staff_id: staffId })).json.company_id);
+    const ownerId = await issue('stf_own');
+    const cashierId = await issue('stf_cash_1');
+    sqlite.prepare("UPDATE shop_staff SET permanently_locked = 1 WHERE id IN ('stf_own', 'stf_cash_1')").run();
+    const step = (name: string, token: string, extra: Record<string, unknown>) =>
+      call(env, 'POST', `/api/business/staff/owner-unlock/${name}`, token, extra);
+    const locked = (id: string) => (sqlite.prepare('SELECT permanently_locked AS p FROM shop_staff WHERE id = ?').get(id) as { p: number }).p;
+
+    assert.equal((await step('request', 'tok_a_owner', { company_id: cashierId })).status, 403);
+    assert.equal((await step('request', 'tok_b_owner', { company_id: ownerId })).status, 403);
+    assert.equal((await step('request', 'tok_a_owner', { company_id: ownerId })).status, 200);
+    const code = /\b(\d{6})\b/.exec(mail.replace(/#[0-9a-fA-F]{6}/g, ''))![1];
+    assert.equal((await step('confirm', 'tok_a_owner', { company_id: ownerId, code: code === '000000' ? '111111' : '000000' })).status, 400);
+    assert.equal(locked('stf_own'), 1);
+    assert.equal((await step('confirm', 'tok_a_owner', { company_id: ownerId, code })).status, 200);
+    assert.equal(locked('stf_own'), 0);
+    assert.equal(locked('stf_cash_1'), 1);
+    assert.equal((await step('confirm', 'tok_a_owner', { company_id: ownerId, code })).status, 400, 'a code works once');
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});

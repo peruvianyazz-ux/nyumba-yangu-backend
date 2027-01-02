@@ -1293,16 +1293,19 @@ function escapeEmailHtml(value: string): string {
 export function buildOtpEmailHtml(
   username: string,
   code: string,
-  purpose: 'verify' | 'reset' | 'owner'
+  purpose: 'verify' | 'reset' | 'owner' | 'unlock'
 ): string {
   const safeName = escapeEmailHtml(username);
   const safeCode = escapeEmailHtml(code);
   const heading = purpose === 'reset' ? 'Reset your password'
-    : purpose === 'owner' ? 'Confirm your owner sign-in' : 'Verify your email address';
+    : purpose === 'owner' ? 'Confirm your owner sign-in'
+      : purpose === 'unlock' ? 'Reopen your owner account' : 'Verify your email address';
   const explanation = purpose === 'reset'
     ? 'Use this code to securely reset your Maze password.'
     : purpose === 'owner'
       ? 'Use this code to finish setting up your Maze owner sign-in.'
+      : purpose === 'unlock'
+        ? 'Use this code to reopen your owner sign-in after too many wrong passwords.'
       : 'Use this code to finish verifying your email address and secure your Maze account.';
 
   return `<!doctype html>
@@ -1749,7 +1752,7 @@ async function issueOtpCode(
   uid: string,
   username: string,
   email: string,
-  purpose: 'verify' | 'reset' | 'owner'
+  purpose: 'verify' | 'reset' | 'owner' | 'unlock'
 ): Promise<void> {
   if (!mailerConfigured(env)) {
     throw new EdgeApiError(
@@ -1785,9 +1788,10 @@ async function issueOtpCode(
   const subject =
     purpose === 'verify' ? 'Your Maze login verification code'
       : purpose === 'owner' ? 'Your Maze owner sign-in code'
+        : purpose === 'unlock' ? 'Your Maze owner unlock code'
         : 'Your Maze password reset code';
   const purposeLabel = purpose === 'reset' ? 'password reset'
-    : purpose === 'owner' ? 'owner sign-in' : 'login verification';
+    : purpose === 'owner' ? 'owner sign-in' : purpose === 'unlock' ? 'owner unlock' : 'login verification';
   const body =
     `Hello ${username},\\n\\nYour Maze ${purposeLabel} code is:\\n\\n${code}\\n\\nThis code expires in 15 minutes. Never share it with anyone. If you did not request it, you can safely ignore this email.\\n`;
 
@@ -1804,7 +1808,7 @@ async function verifyOtpCode(
   uid: string,
   email: string,
   codeRaw: string,
-  purpose: 'verify' | 'reset' | 'owner'
+  purpose: 'verify' | 'reset' | 'owner' | 'unlock'
 ): Promise<void> {
   const code = String(codeRaw || '').replace(/\D+/g, '');
   const prefix = purpose === 'verify' ? 'otp' : purpose;
@@ -11467,6 +11471,29 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
           await saveApprovalSetting(env.DB, user.uid, change.action, change.required, aboveMinor);
         }
         return json({ settings: await listApprovalSettings(env.DB, user.uid) });
+      }
+
+      // The owner's own company sign-in is paused: a code to the verified account email reopens it.
+      if ((pathname === '/api/business/staff/owner-unlock/request' && request.method === 'POST')
+        || (pathname === '/api/business/staff/owner-unlock/confirm' && request.method === 'POST')) {
+        const { user } = await requireSession(request, env, body, { allowSignin: true });
+        if (user.role !== 'vendor' || !mailerConfigured(env) || !user.email || !user.email_verified) {
+          return json({ error: 'This account has no verified email. Use "forgot your ID or password" instead.', code: 'NO_EMAIL' }, 400);
+        }
+        const companyId = normaliseCompanyId(body.company_id);
+        const owner = COMPANY_ID_PATTERN.test(companyId)
+          ? await env.DB.prepare("SELECT id FROM shop_staff WHERE shop_uid = ? AND company_id = ? AND role = 'owner' AND active = 1 LIMIT 1")
+              .bind(user.uid, companyId)
+              .first<{ id: string }>()
+          : null;
+        if (!owner) return json({ error: 'Only the owner can reopen their sign-in this way.', code: 'OWNER_ONLY' }, 403);
+        if (pathname.endsWith('/request')) {
+          await issueOtpCode(env, user.uid, user.username, user.email, 'unlock');
+          return json({ ok: true, email: maskEmail(user.email) });
+        }
+        await verifyOtpCode(env.DB, user.uid, user.email, String(body.code || ''), 'unlock');
+        await saveLockState(env.DB, user.uid, owner.id, FRESH_LOCK_STATE);
+        return json({ ok: true });
       }
 
       // Staff complete their own password setup using the one-time code issued by HR/IT.

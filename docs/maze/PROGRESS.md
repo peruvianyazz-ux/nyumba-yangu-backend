@@ -1140,6 +1140,8 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 ## A-8: upload limit waiver (31 Dec 2026, branch feat/upload-limit-waiver)
 - Platform admin can lift the 20,000 daily limit for an Enterprise business (Admin console, business override panel). Applies only while the plan is Enterprise. The 5,000 per-request cap stays.
 
+## SIGNUP-2: owner unlock code (31 Dec 2026, branch feat/owner-unlock-code)
+- A paused owner sign-in can be reopened with a six-digit code sent to the verified account email (15 minutes, one use, rate limited). Owner row only. No migration.
 ## Bulk import D1 reads (31 Dec 2026)
 - Cause: vendor_listings_fts has listing_id UNINDEXED, and the save ran one DELETE by listing_id per product, each scanning the whole index.
 - Done: one DELETE per save. Row store (off by default): sale/edit statements now look rows up by primary key or code index instead of walking the business's catalogue.
