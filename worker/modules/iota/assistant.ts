@@ -54,7 +54,7 @@ export async function runAssistant(turn: Turn, onText?: (piece: string) => void)
           })
       );
       usage = reply.usage || { input: sent, output: estimateTokens([reply.text, reply.calls]), thought: 0 };
-      Object.assign(event, { ok: true, usage: reply.usage });
+      Object.assign(event, { name: reply.model || active.model, ok: true, usage: reply.usage });
       return reply;
     } catch (err) {
       billable = !(err instanceof AiProviderError && err.status === 429);

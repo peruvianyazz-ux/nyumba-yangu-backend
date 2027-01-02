@@ -31,6 +31,7 @@ test('Iota falls back through low-cost Gemini models after primary 503 exhaustio
   );
   const result = await provider.start(request).next();
   assert.equal(result.text, 'Fallback answer.');
+  assert.equal(result.model, 'gemini-3.5-flash-lite');
   assert.deepEqual(attempted, [
     'gemini-3.8-flash',
     'gemini-3.8-flash',
@@ -191,6 +192,45 @@ test('Gemini HTTP failures expose only a sanitized provider code', async () => {
       return true;
     }
   );
+});
+
+test('Gemini failure logs include the model name without leaking secrets or bodies', async () => {
+  const warnings: string[] = [];
+  const realWarn = console.warn;
+  console.warn = (...args: unknown[]) => warnings.push(args.map(String).join(' '));
+  try {
+    const provider = geminiProvider(
+      'never-log-this-key',
+      'gemini-3.8-flash',
+      async () => Response.json({ error: { status: 'SERVICE_UNAVAILABLE', message: 'private prompt content' } }, { status: 503 }),
+      async () => undefined,
+      1
+    );
+    await assert.rejects(provider.start(request).next());
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0]!, /model=gemini-3\.8-flash http_503 provider_SERVICE_UNAVAILABLE/);
+    assert.doesNotMatch(warnings[0]!, /never-log-this-key|private prompt content/);
+  } finally {
+    console.warn = realWarn;
+  }
+});
+
+test('Gemini retries a transient network error once before succeeding', async () => {
+  let calls = 0;
+  const provider = geminiProvider(
+    'secret',
+    DEFAULT_GEMINI_MODEL,
+    async () => {
+      calls += 1;
+      if (calls === 1) throw new TypeError('connection reset');
+      return Response.json({ steps: [{ type: 'model_output', content: [{ type: 'text', text: 'Recovered.' }] }] });
+    },
+    async () => undefined
+  );
+  const result = await provider.start(request).next();
+  assert.equal(result.text, 'Recovered.');
+  assert.equal(result.model, DEFAULT_GEMINI_MODEL);
+  assert.equal(calls, 2);
 });
 
 test('Gemini streaming errors retain the provider code without retaining its message', async () => {
