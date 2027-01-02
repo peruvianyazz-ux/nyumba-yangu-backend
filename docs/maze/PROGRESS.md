@@ -1203,3 +1203,8 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 ## 2027-01-02 Bulk updates find rows by id (feat/bulk-update-reads)
 
 - Changing earlier sales and posting a stock count walked every sale or product of the business. Both updates now pass the ids as an IN list; `tests/bulk-update-plans.test.ts` checks the query plans. Rows read not measured.
+
+## A-6: ad edit window (2 Jan 2027, branch feat/ad-edit-window)
+- A published ad's wording, media and audience can be changed for 45 minutes; budget, bid, schedule and status stay editable. Each such change keeps the previous version. Premium (ad_tier 'premium') stays open until premium_edit_until.
+- No migration (columns exist since 0091). Campaigns published before this have no deadline and stay editable.
+- NOT DONE: restore-a-version route, a way to buy premium, ad moderation (none exists), an edit screen (no UI calls the edit route).
