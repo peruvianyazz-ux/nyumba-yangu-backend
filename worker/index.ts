@@ -11283,17 +11283,31 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         const employeeId = linkedHrEmployee?.id || ('emp_staff_' + identityHash.slice(0, 24));
         const employeeCode = linkedHrEmployee?.employee_code || ('EMP-' + identityHash.slice(0, 16).toUpperCase());
         const employeeStatus = active ? 'ACTIVE' : 'SUSPENDED';
-        const staffWrite = env.DB.prepare(
-          `INSERT INTO shop_staff (id, shop_uid, name, role, pin_salt, pin_hash, active, status, created, credentials_version, contract_end)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-           ON CONFLICT(id) DO UPDATE SET name = excluded.name, role = excluded.role, pin_salt = excluded.pin_salt,
-             pin_hash = excluded.pin_hash, active = excluded.active, status = excluded.status,
-             credentials_version = excluded.credentials_version, contract_end = excluded.contract_end
-           WHERE shop_staff.shop_uid = excluded.shop_uid`
-        ).bind(
-          id, user.uid, name, role, pinSalt, pinHash, active, active ? 'active' : 'inactive',
-          existing?.created || stamp, nextVersion, contractEnd
-        );
+        const staffWrite = linkedHrEmployee
+          ? env.DB.prepare(
+              `INSERT INTO shop_staff (
+                 id, shop_uid, name, role, pin_salt, pin_hash, active, status, created, credentials_version, contract_end
+               )
+               SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+               WHERE EXISTS (
+                 SELECT 1 FROM hr_employees
+                 WHERE id = ? AND business_id = ? AND staff_id IS NULL AND status <> 'TERMINATED'
+               )`
+            ).bind(
+              id, user.uid, name, role, pinSalt, pinHash, active, active ? 'active' : 'inactive',
+              stamp, nextVersion, contractEnd, employeeId, user.uid
+            )
+          : env.DB.prepare(
+              `INSERT INTO shop_staff (id, shop_uid, name, role, pin_salt, pin_hash, active, status, created, credentials_version, contract_end)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(id) DO UPDATE SET name = excluded.name, role = excluded.role, pin_salt = excluded.pin_salt,
+                 pin_hash = excluded.pin_hash, active = excluded.active, status = excluded.status,
+                 credentials_version = excluded.credentials_version, contract_end = excluded.contract_end
+               WHERE shop_staff.shop_uid = excluded.shop_uid`
+            ).bind(
+              id, user.uid, name, role, pinSalt, pinHash, active, active ? 'active' : 'inactive',
+              existing?.created || stamp, nextVersion, contractEnd
+            );
         const hrWrite = linkedHrEmployee
           ? env.DB.prepare(
               `UPDATE hr_employees
