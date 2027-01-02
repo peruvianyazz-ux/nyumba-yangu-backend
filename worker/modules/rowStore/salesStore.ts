@@ -365,9 +365,10 @@ export async function commitSale(db: Db, businessId: string, commit: SaleCommit)
              shift_id = json_extract(e.value, '$[5]'), repaid_on = json_extract(e.value, '$[6]'),
              doc = json_extract(e.value, '$[7]'), credit_of = json_extract(e.value, '$[8]'), changed = ?
            FROM json_each(?) AS e
-           WHERE biz_sales.business_id = ? AND biz_sales.id = json_extract(e.value, '$[0]')`
+           WHERE biz_sales.business_id = ? AND biz_sales.id = json_extract(e.value, '$[0]')
+             AND biz_sales.id IN (SELECT json_extract(value, '$[0]') FROM json_each(?))`
         )
-        .bind(seq, JSON.stringify(commit.updatedSales.map(saleRow)), businessId)
+        .bind(seq, JSON.stringify(commit.updatedSales.map(saleRow)), businessId, JSON.stringify(commit.updatedSales.map(saleRow)))
     );
   }
   if (commit.removedSaleIds?.length) {

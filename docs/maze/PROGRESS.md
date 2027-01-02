@@ -1199,3 +1199,7 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Listing stock updates no longer name `price` in SET, so a sale rewrites no listing index. Writes for a 10-line sale: 158 -> 138.
 - Migration 0134: town index (+1 written row per listing saved) and a wholesale-only partial index. A town filter with no match reads 5 rows; wholesale-only reads 948 of 80,000 listings.
 - Full test suite left to CI for this change.
+
+## 2027-01-02 Bulk updates find rows by id (feat/bulk-update-reads)
+
+- Changing earlier sales and posting a stock count walked every sale or product of the business. Both updates now pass the ids as an IN list; `tests/bulk-update-plans.test.ts` checks the query plans. Rows read not measured.
