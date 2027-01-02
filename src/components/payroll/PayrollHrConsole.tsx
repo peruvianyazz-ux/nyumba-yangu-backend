@@ -234,7 +234,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
         if (active) setStaffMembers(res.staff || []);
       })
       .catch(() => {
-        // Payroll remains usable for HR-only employee records if the operational
+        // Payroll remains usable for employee records without staff accounts if the operational
         // staff directory is unavailable to the current session.
       });
     return () => {
@@ -405,7 +405,7 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                     }}
                     className="px-3 py-2 rounded-lg border border-slate-200 bg-white"
                   >
-                    <option value="">HR-only employee (no staff login)</option>
+                    <option value="">Employee record only — no staff account</option>
                     {staffMembers.map((member) => (
                       <option key={member.id} value={member.id}>
                         {member.name} · {member.role}{overview?.employees.some((employee) => employee.staff_id === member.id) ? ' · Linked' : ' · Not linked'}
@@ -492,8 +492,8 @@ export const PayrollHrConsole: React.FC<PayrollHrConsoleProps> = ({
                     onChange={(e) => setEmpVerifyStatus(e.target.value as PayrollVerificationStatus)}
                     className="px-3 py-2 rounded-lg border border-slate-200 bg-white"
                   >
-                    <option value="NEEDS_VERIFICATION">NEEDS_VERIFICATION</option>
-                    <option value="VERIFIED">VERIFIED</option>
+                    <option value="NEEDS_VERIFICATION">Verification required</option>
+                    <option value="VERIFIED">Verified</option>
                   </MazeSelect>
                 </div>
                 <button
