@@ -1014,6 +1014,9 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 - Protected: no authentication logic, permissions, routes, API contracts, database schema, migrations, dependencies or deployment configuration changed.
 - CI caught an incorrect relative import in AdminFullConsole; corrected it. Final automated tests, lint/typecheck, production build and Worker dry run are awaiting CI on the updated branch head; responsive browser review NOT RUN in this environment.
 
+## Taxonomy release 9 (27 Dec 2026)
+- Built on feat/taxonomy-adoption; details in docs/maze/taxonomy/PROGRESS.md. Waiting for owner merge approval.
+
 ## Role-based UI fit (27 Dec 2026, branch fix/role-ui-fit)
 - Done: hid remaining unpermitted shortcuts, quick actions and sale/dispatch/ad/eTIMS/M-Pesa/upgrade controls in BusinessApp; staff on a tab they cannot open move to the first one they can; button rows and the mobile bar now share the freed width (.maze-fit). No font sizes changed.
 - Files: src/components/BusinessApp.tsx, src/index.css, src/shared/orgRbac/uiAccess.ts, tests/ui-access.test.ts.
