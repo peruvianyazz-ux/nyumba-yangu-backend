@@ -2447,7 +2447,7 @@ export const BusinessApp: React.FC<BusinessAppProps> = ({
       const bytes = new Uint8Array(binary.length);
       for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
       const mimeType = generated.mime_type || 'image/jpeg';
-      const blob = new Blob([bytes.buffer], { type: mimeType });
+      const blob = new Blob([bytes.buffer as ArrayBuffer], { type: mimeType });
       const safeName = productName.replace(/[^a-zA-Z0-9_-]+/g, '-').slice(0, 48) || 'product';
       const file = new File([blob], `${safeName}-generated${mimeType === 'image/png' ? '.png' : '.jpg'}`, { type: mimeType });
       await handleUploadSkuPhoto(rowId, file, 'ai');

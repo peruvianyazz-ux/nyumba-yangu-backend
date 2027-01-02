@@ -20,8 +20,15 @@ async function checkGenerationCooldown(request: Request): Promise<boolean> {
   cacheUrl.search = '';
   const cacheKey = new Request(cacheUrl.toString());
   const cache = caches.default;
-  if (await cache.match(cacheKey)) return true;
-  await cache.put(cacheKey, new Response('1'), { expirationTtl: 20 });
+  try {
+    if (await cache.match(cacheKey)) return true;
+    await cache.put(
+      cacheKey,
+      new Response('1', { headers: { 'Cache-Control': 'max-age=20' } })
+    );
+  } catch {
+    // Cache is a best-effort cooldown only; generation must still work if edge cache is unavailable.
+  }
   return false;
 }
 
