@@ -1969,6 +1969,7 @@ export const api = {
       pin?: string;
       active?: boolean;
       contract_end?: string | null;
+      hr_employee_id?: string;
     }
   ) =>
     requestJson<{ staff: VendorStaffMember[]; state_version?: string | null }>(
