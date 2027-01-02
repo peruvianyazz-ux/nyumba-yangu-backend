@@ -1197,5 +1197,5 @@ No migrations/schema changes or production data changes. PR #21 remains open as 
 
 - Sale lookups now name their partial index (`INDEXED BY`). SQLite was walking the `biz_sales` primary key, so each sale read the whole sales history. Local D1, 20,000 past sales: 40,196 -> 202 rows read.
 - Listing stock updates no longer name `price` in SET, so a sale rewrites no listing index. Writes for a 10-line sale: 158 -> 138.
-- Migration 0132: town index (+1 written row per listing saved) and a wholesale-only partial index. A town filter with no match reads 5 rows; wholesale-only reads 948 of 80,000 listings.
+- Migration 0134: town index (+1 written row per listing saved) and a wholesale-only partial index. A town filter with no match reads 5 rows; wholesale-only reads 948 of 80,000 listings.
 - Full test suite left to CI for this change.

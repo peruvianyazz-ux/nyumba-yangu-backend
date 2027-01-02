@@ -3,7 +3,7 @@ REPO MAP (do not rediscover)
 - Production backend: worker/index.ts (about 16k lines) + worker/modules/<domain>. Second backend: server.ts + server/storage.ts (about 15k lines), also used by api/index.ts. Security fixes must cover both.
 - NEVER read those large files whole: grep, then read line ranges.
 - Guards: worker/modules/_shared/guards.ts (requireBusiness). Env: src/shared/runtimeEnv.ts, frontendEnv.ts. Passwords: src/shared/passwordHash.ts. Daraja: src/shared/darajaCrypto.ts, platformStk.ts.
-- Existing tables include users, sessions, roles, role_permissions, role_assignments, branches, approvals, audit_events, devices. Migrations: migrations/ (latest 0132; next 0133).
+- Existing tables include users, sessions, roles, role_permissions, role_assignments, branches, approvals, audit_events, devices. Migrations: migrations/ (latest 0134; next 0135).
 - Tests: npm test (node:test via tsx; local in-memory SQLite, no Cloudflare usage). Turso helpers (tests/helpers/testDb.ts) are optional and dev-only; never import them or @libsql from src/ or worker/. Types: npm run lint. Install: bun install --frozen-lockfile.
 - WP00-WP02 done. WP03 is implemented; H1-H7 and 04A-1 to 04A-3 are committed. Do not rebuild them.
 - WP04 is partly implemented (tests/wp04-auth-tenancy.test.ts). Tasks 04A/04B verify and finish it. Do not rewrite it.
