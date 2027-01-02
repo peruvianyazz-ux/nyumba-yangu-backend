@@ -6,8 +6,10 @@ import { buildProductImagePrompt, isRestrictedProductImage } from './prompt.ts';
 const PRODUCT_IMAGE_MODEL = '@cf/black-forest-labs/flux-2-klein-4b';
 const MAX_IMAGE_BASE64_CHARS = 8_000_000;
 
+const PRODUCT_IMAGE_COOLDOWN_MS = 20_000;
+const recentGenerationAt = new Map<string, number>();
+
 async function checkGenerationCooldown(request: Request): Promise<boolean> {
-  if (typeof caches === 'undefined' || !caches.default) return false;
   const credential =
     request.headers.get('authorization') ||
     request.headers.get('cookie') ||
@@ -15,19 +17,18 @@ async function checkGenerationCooldown(request: Request): Promise<boolean> {
     'authenticated-session';
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(credential));
   const key = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
-  const cacheUrl = new URL(request.url);
-  cacheUrl.pathname = `/__internal-rate-limit/product-images/${key}`;
-  cacheUrl.search = '';
-  const cacheKey = new Request(cacheUrl.toString());
-  const cache = caches.default;
-  try {
-    if (await cache.match(cacheKey)) return true;
-    await cache.put(
-      cacheKey,
-      new Response('1', { headers: { 'Cache-Control': 'max-age=20' } })
-    );
-  } catch {
-    // Cache is a best-effort cooldown only; generation must still work if edge cache is unavailable.
+  const now = Date.now();
+
+  for (const [entryKey, createdAt] of recentGenerationAt) {
+    if (now - createdAt >= PRODUCT_IMAGE_COOLDOWN_MS) recentGenerationAt.delete(entryKey);
+  }
+  const lastGeneratedAt = recentGenerationAt.get(key);
+  if (lastGeneratedAt && now - lastGeneratedAt < PRODUCT_IMAGE_COOLDOWN_MS) return true;
+
+  recentGenerationAt.set(key, now);
+  if (recentGenerationAt.size > 2_000) {
+    const oldestKey = recentGenerationAt.keys().next();
+    if (!oldestKey.done) recentGenerationAt.delete(oldestKey.value);
   }
   return false;
 }
