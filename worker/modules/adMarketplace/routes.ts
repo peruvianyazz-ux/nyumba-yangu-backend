@@ -5,6 +5,7 @@ import {
   selectSponsoredPlacementSlots,
   buildAdWalletRefundJournalData,
 } from '../../../src/shared/adMarketplace/engine.ts';
+import { canEditCreative, changedGuardedFields, isPublishedStatus, publishStamp, versionSnapshot } from './editRules.ts';
 import type {
   AdCampaignRecord,
   AdCampaignStatus,
@@ -775,8 +776,30 @@ export const adMarketplaceModule: WorkerModule = {
         updated_at: nowIso,
       };
 
+      const edited = changedGuardedFields(existing, updated);
+      if (edited.length && !canEditCreative(existing, Date.parse(nowIso))) {
+        throw new GuardError(403, 'EDIT_WINDOW_CLOSED', 'The 45-minute edit window for this ad has closed. Budget, schedule and status can still be changed.');
+      }
+      // Once published, each change to the ad itself keeps what it replaced.
+      const version = Number(existing.advertisement_version || 1);
+      const keepHistory = edited.length > 0 && Boolean(existing.published_at);
+      if (keepHistory) {
+        updated.advertisement_version = version + 1;
+        updated.last_edited_at = nowIso;
+      }
+
       const payload = { ok: true, campaign: updated };
       await runBatches(env.DB, [
+        ...(keepHistory
+          ? [
+              env.DB.prepare(
+                'INSERT INTO ad_campaign_versions (business_id, campaign_id, version, snapshot_json, edited_by, edited_at) VALUES (?, ?, ?, ?, ?, ?)'
+              ).bind(businessId, existing.id, version, versionSnapshot(existing), effectiveActorUid(ctx), nowIso),
+              env.DB.prepare(
+                'UPDATE ad_campaigns SET advertisement_version = ?, last_edited_at = ? WHERE id = ? AND business_id = ?'
+              ).bind(version + 1, nowIso, existing.id, businessId),
+            ]
+          : []),
         env.DB.prepare(
           `UPDATE ad_campaigns
            SET name = ?, placement_slot = ?, pricing_model = ?, bid_minor = ?,
@@ -845,12 +868,18 @@ export const adMarketplaceModule: WorkerModule = {
       }
 
       const nowIso = new Date().toISOString();
-      const updated = { ...existing, status: nextStatus, updated_at: nowIso };
+      // The edit window starts the first time the ad goes out, and pausing does not restart it.
+      const stamp = isPublishedStatus(nextStatus) && !existing.published_at ? publishStamp(nowIso) : null;
+      const updated = { ...existing, ...stamp, status: nextStatus, updated_at: nowIso };
       const payload = { ok: true, campaign: updated };
       await runBatches(env.DB, [
-        env.DB.prepare(
-          'UPDATE ad_campaigns SET status = ?, updated_at = ? WHERE id = ? AND business_id = ?'
-        ).bind(nextStatus, nowIso, existing.id, businessId),
+        stamp
+          ? env.DB.prepare(
+              'UPDATE ad_campaigns SET status = ?, updated_at = ?, published_at = ?, standard_edit_deadline = ? WHERE id = ? AND business_id = ?'
+            ).bind(nextStatus, nowIso, stamp.published_at, stamp.standard_edit_deadline, existing.id, businessId)
+          : env.DB.prepare(
+              'UPDATE ad_campaigns SET status = ?, updated_at = ? WHERE id = ? AND business_id = ?'
+            ).bind(nextStatus, nowIso, existing.id, businessId),
         buildIdempotencyStatement(
           env.DB,
           businessId,

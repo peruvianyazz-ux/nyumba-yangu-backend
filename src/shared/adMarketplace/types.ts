@@ -173,6 +173,12 @@ export interface AdCampaignRecord {
   created_by?: string | null;
   created_at: string;
   updated_at: string;
+  published_at?: string | null;
+  standard_edit_deadline?: string | null;
+  ad_tier?: string | null;
+  premium_edit_until?: string | null;
+  advertisement_version?: number | null;
+  last_edited_at?: string | null;
 }
 
 export type AdTelemetryEventType = 'IMPRESSION' | 'CLICK';

@@ -660,3 +660,51 @@ test('Advertising & Promotion Marketplace: rules, tenancy, M-Pesa wallet GL jour
   assert.ok(evtSlots.some((s) => s.target_event_id === 'evt_nbo_1' && s.sponsored_label === 'Promoted Event'));
   assert.ok(evtSlots.some((s) => s.target_event_id === 'evt_nbo_2' && s.sponsored_label === 'Promoted Event'));
 });
+
+test('a published ad can be reworded for 45 minutes; budget stays editable; history is kept per business', async () => {
+  const { sqlite, env } = createMigratedTestEnv();
+  seedAccount(sqlite, { uid: 'biz_a', username: 'biza', token: 'tok_a', role: 'vendor' });
+  seedAccount(sqlite, { uid: 'biz_b', username: 'bizb', token: 'tok_b', role: 'vendor' });
+  const make = async (status: string) => {
+    const res = await callApi(env, 'POST', '/api/v2/ads/campaigns', {
+      token: 'tok_a',
+      headers: { 'Idempotency-Key': `edit-${status}` },
+      body: { name: `Ad ${status}`, campaign_type: 'banner', pricing_model: 'CPC', bid_minor: 100000, total_budget_minor: 500000, status },
+    });
+    assert.equal(res.status, 201, JSON.stringify(res.json));
+    return res.json.campaign as { id: string };
+  };
+  let n = 0;
+  const patch = (id: string, body: unknown, token = 'tok_a') =>
+    callApi(env, 'PATCH', `/api/v2/ads/campaigns/${id}`, { token, headers: { 'Idempotency-Key': `patch-${++n}` }, body });
+  const row = (id: string) => sqlite.prepare('SELECT * FROM ad_campaigns WHERE id = ?').get(id) as Record<string, string | number | null>;
+  const versions = () => (sqlite.prepare('SELECT COUNT(*) AS n FROM ad_campaign_versions').get() as { n: number }).n;
+  const closeWindow = (id: string) =>
+    sqlite.prepare('UPDATE ad_campaigns SET standard_edit_deadline = ? WHERE id = ?').run(new Date(Date.now() - 60_000).toISOString(), id);
+
+  const live = await make('ACTIVE');
+  assert.equal(Date.parse(String(row(live.id).standard_edit_deadline)) - Date.parse(String(row(live.id).published_at)), 45 * 60_000);
+  assert.equal((await patch(live.id, { creative_title: 'New words' })).status, 200);
+  assert.equal(versions(), 1);
+  assert.equal(row(live.id).advertisement_version, 2);
+  assert.equal((await patch(live.id, { creative_title: 'Theirs' }, 'tok_b')).status, 404);
+
+  closeWindow(live.id);
+  const refused = await patch(live.id, { creative_title: 'Too late' });
+  assert.equal(refused.status, 403);
+  assert.match(JSON.stringify(refused.json), /EDIT_WINDOW_CLOSED/);
+  assert.equal((await patch(live.id, { total_budget_minor: 900000, creative_title: 'New words' })).status, 200);
+  assert.equal(versions(), 1);
+
+  sqlite.prepare("UPDATE ad_campaigns SET ad_tier = 'premium', premium_edit_until = ? WHERE id = ?")
+    .run(new Date(Date.now() + 3_600_000).toISOString(), live.id);
+  assert.equal((await patch(live.id, { creative_title: 'Premium words' })).status, 200);
+
+  const draft = await make('DRAFT');
+  assert.equal(row(draft.id).published_at, null);
+  const activated = await callApi(env, 'POST', `/api/v2/ads/campaigns/${draft.id}/status`, {
+    token: 'tok_a', headers: { 'Idempotency-Key': 'go' }, body: { status: 'ACTIVE' },
+  });
+  assert.equal(activated.status, 200);
+  assert.ok(row(draft.id).standard_edit_deadline);
+});

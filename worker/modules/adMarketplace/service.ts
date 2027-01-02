@@ -1,4 +1,5 @@
 import type { CoaAccountPostable, PostingJournalInput } from '../../../src/shared/accounting/posting.ts';
+import { isPublishedStatus, publishStamp } from './editRules.ts';
 import {
   isEnvironmentConfigError,
   isSecuritySecretError,
@@ -1942,6 +1943,7 @@ export function buildInsertCampaignStmt(
   c: AdCampaignRecord,
   idempotencyKey: string | null
 ): D1Statement {
+  const stamp = isPublishedStatus(c.status) ? publishStamp(c.created_at) : null;
   return db
     .prepare(
       `INSERT INTO ad_campaigns (
@@ -1954,8 +1956,8 @@ export function buildInsertCampaignStmt(
         creative_title, creative_description, creative_image_url, creative_media_type, creative_video_url, cta_label, cta_url,
         priority_score, impressions_count, valid_clicks_count, bot_filtered_count,
         conversions_count, attributed_revenue_minor, last_served_at, idempotency_key,
-        created_by, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        created_by, created_at, updated_at, published_at, standard_edit_deadline
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .bind(
       c.id,
@@ -2008,7 +2010,9 @@ export function buildInsertCampaignStmt(
       idempotencyKey,
       c.created_by || null,
       c.created_at,
-      c.updated_at
+      c.updated_at,
+      stamp?.published_at ?? null,
+      stamp?.standard_edit_deadline ?? null
     );
 }
 
