@@ -165,7 +165,8 @@ export function geminiProvider(
             ...(onText ? { stream: true } : {}),
           });
           let response: Response | undefined;
-          for (let attempt = 0; attempt < Math.max(1, Math.min(MAX_ATTEMPTS, maxAttempts)); attempt += 1) {
+          const attempts = Math.max(1, Math.min(MAX_ATTEMPTS, maxAttempts));
+          for (let attempt = 0; attempt < attempts; attempt += 1) {
             try {
               response = await fetcher(ENDPOINT, {
                 method: 'POST',
@@ -173,20 +174,29 @@ export function geminiProvider(
                 body: requestBody,
                 signal: AbortSignal.timeout(TIMEOUT_MS),
               });
-            } catch {
-              throw new AiProviderError(504, 'The model did not answer in time.');
+            } catch (err) {
+              const isTimeout = err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
+              if (!isTimeout && attempt < attempts - 1) {
+                await sleep(RETRY_DELAYS_MS[attempt] ?? RETRY_DELAYS_MS[RETRY_DELAYS_MS.length - 1]);
+                continue;
+              }
+              console.warn(`[iota] model request failed: model=${model} ${isTimeout ? 'timeout' : 'network_error'}`);
+              throw new AiProviderError(
+                isTimeout ? 504 : 503,
+                isTimeout ? 'The model did not answer in time.' : 'The model service could not be reached.'
+              );
             }
-            if (response.ok || !RETRYABLE_STATUSES.has(response.status) || attempt === Math.max(1, Math.min(MAX_ATTEMPTS, maxAttempts)) - 1) break;
+            if (response.ok || !RETRYABLE_STATUSES.has(response.status) || attempt === attempts - 1) break;
             const delay = retryAfterMs(response) ?? RETRY_DELAYS_MS[attempt];
             await response.body?.cancel().catch(() => undefined);
             await sleep(delay);
           }
           if (!response) throw new AiProviderError(502, 'The model request failed.');
           if (!response.ok) {
-            // Provider messages can contain submitted content. Persist/log only the status and
+            // Provider messages can contain submitted content. Persist/log only the model, status and
             // a sanitized machine code, never the response body or request data.
             const code = await httpErrorCode(response);
-            console.warn(`[iota] model request failed: http_${response.status}${code ? ` provider_${code}` : ''}`);
+            console.warn(`[iota] model request failed: model=${model} http_${response.status}${code ? ` provider_${code}` : ''}`);
             throw new AiProviderError(response.status, 'The model request failed.', code);
           }
           let body: { steps?: Step[]; usage?: Usage };
@@ -199,7 +209,7 @@ export function geminiProvider(
           const steps = body.steps || [];
           // Returned exactly as received: thinking steps carry signatures the next request needs.
           input.push(...steps);
-          const turn: AiTurn = { text: '', calls: [] };
+          const turn: AiTurn = { text: '', calls: [], model };
           if (body.usage) {
             turn.usage = {
               input: body.usage.total_input_tokens || 0,

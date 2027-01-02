@@ -65,9 +65,9 @@ export function geminiFallbackProvider(
               const turn = await sessions[index]!.session.next(results, onText);
               selected = index;
               if (index > 0) {
-                console.warn(`[iota] primary model unavailable; using fallback model ${sessions[index]!.model}`);
+                console.warn(`[iota] primary model unavailable (${primary}); using fallback model ${sessions[index]!.model}`);
               }
-              return turn;
+              return turn.model ? turn : { ...turn, model: sessions[index]!.model };
             } catch (error) {
               lastError = error;
               if (!(error instanceof AiProviderError) || !FALLBACK_STATUSES.has(error.status)) throw error;

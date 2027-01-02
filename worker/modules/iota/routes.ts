@@ -146,11 +146,24 @@ async function chat(request: Request, env: IotaEnv, active: ActiveProvider): Pro
       reply = await runAssistant(turn, onText);
     } catch (err) {
       if (!(err instanceof AiProviderError)) throw err;
-      throw new GuardError(
-        err.status === 429 ? 429 : 502,
-        'MODEL_UNAVAILABLE',
-        err.status === 429 ? 'Iota is busy. Try again in a minute.' : 'Iota could not answer. Try again.'
-      );
+      if (err.status === 429) {
+        throw new GuardError(429, 'MODEL_UNAVAILABLE', 'Iota is busy. Try again in a minute.');
+      }
+      if (err.status === 503 || err.status === 504) {
+        throw new GuardError(
+          503,
+          'MODEL_UNAVAILABLE',
+          'Iota is temporarily busy. Try again in a few seconds.'
+        );
+      }
+      if (err.status === 401 || err.status === 403) {
+        throw new GuardError(
+          502,
+          'MODEL_UNAVAILABLE',
+          'Iota could not connect to the AI service. Please contact an administrator.'
+        );
+      }
+      throw new GuardError(502, 'MODEL_UNAVAILABLE', 'Iota could not answer. Try again.');
     }
     reply ||= actions.length ? 'Please check and confirm below.' : 'I could not work out an answer. Try asking another way.';
     await store.saveTurn(env.DB, { id: conversation, uid: caller.uid, owner: caller.owner, mode, message, reply });
