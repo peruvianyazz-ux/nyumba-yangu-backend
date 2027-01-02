@@ -11240,7 +11240,7 @@ async function handleWorkerRequest(request: Request, env: Env): Promise<Response
         if (pinRaw) {
           return json({ error: 'Till PINs are no longer set. Save the staff member, then issue their company ID and password.' }, 400);
         }
-        const active = body.active === undefined ? 1 : body.active ? 1 : 0;
+        const active = linkedHrEmployee ? (linkedHrEmployee.status === 'ACTIVE' ? 1 : 0) : (body.active === undefined ? 1 : body.active ? 1 : 0);
         const previousEnd = (existing as { contract_end?: string | null } | null)?.contract_end || null;
         const requestedEnd = body.contract_end === undefined ? previousEnd : parseContractEnd(body.contract_end);
         if (requestedEnd === undefined) {
