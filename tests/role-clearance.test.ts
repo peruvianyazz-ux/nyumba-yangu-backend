@@ -80,6 +80,50 @@ test('the server enforces clearance when saving staff and issuing sign-in detail
   assert.equal(made.status, 200, JSON.stringify(made.json));
   assert.equal((sqlite.prepare("SELECT role FROM shop_staff WHERE id = 'st_new'").get() as { role: string }).role, 'procurement');
 
+  // ERP → More → Staff links to the existing HR row without replacing employee details.
+  sqlite.prepare(
+    `INSERT INTO hr_employees (
+      id, business_id, branch_id, employee_code, full_name, department, job_title,
+      employment_type, payment_method, hire_date, status, verification_status,
+      created_by, created_at, updated_at
+    ) VALUES ('emp_hr_only', 'biz_r', 'main', 'EMP-HR-001', 'Amina HR', 'Finance', 'Payroll Officer',
+      'CONTRACT', 'BANK', '2025-04-01', 'ACTIVE', 'VERIFIED', 'st_owner', ?, ?)`
+  ).run(now, now);
+  const reverseLinked = await post('st_owner', '/api/business/staff/save', {
+    hr_employee_id: 'emp_hr_only', name: 'Amina HR', role: 'accountant',
+  });
+  assert.equal(reverseLinked.status, 200, JSON.stringify(reverseLinked.json));
+  const linkedHr = sqlite.prepare(
+    "SELECT id, staff_id, employee_code, full_name, department, job_title, employment_type, payment_method, hire_date, verification_status FROM hr_employees WHERE id = 'emp_hr_only'"
+  ).get() as {
+    id: string; staff_id: string; employee_code: string; full_name: string; department: string;
+    job_title: string; employment_type: string; payment_method: string; hire_date: string; verification_status: string;
+  };
+  assert.ok(linkedHr.staff_id);
+  assert.equal(linkedHr.id, 'emp_hr_only');
+  assert.equal(linkedHr.employee_code, 'EMP-HR-001');
+  assert.equal(linkedHr.full_name, 'Amina HR');
+  assert.equal(linkedHr.department, 'Finance');
+  assert.equal(linkedHr.job_title, 'Payroll Officer');
+  assert.equal(linkedHr.employment_type, 'CONTRACT');
+  assert.equal(linkedHr.payment_method, 'BANK');
+  assert.equal(linkedHr.hire_date, '2025-04-01');
+  assert.equal(linkedHr.verification_status, 'VERIFIED');
+  assert.equal(
+    (sqlite.prepare("SELECT COUNT(*) AS count FROM hr_employees WHERE business_id = 'biz_r' AND staff_id = ?").get(linkedHr.staff_id) as { count: number }).count,
+    1,
+    'linking must not create a second ERP employee row'
+  );
+  assert.equal(
+    (sqlite.prepare('SELECT company_id FROM shop_staff WHERE id = ? AND shop_uid = ?').get(linkedHr.staff_id, 'biz_r') as { company_id: string | null }).company_id,
+    null,
+    'staff account creation must not issue sign-in details'
+  );
+  const duplicateReverseLink = await post('st_owner', '/api/business/staff/save', {
+    hr_employee_id: 'emp_hr_only', name: 'Amina HR', role: 'accountant',
+  });
+  assert.equal(duplicateReverseLink.status, 409, JSON.stringify(duplicateReverseLink.json));
+
   // More → Staff provisions exactly one ERP employee and subsequent edits sync only shared fields.
   const firstHr = sqlite.prepare(
     "SELECT id, employee_code, full_name FROM hr_employees WHERE business_id = 'biz_r' AND staff_id = 'st_new'"
